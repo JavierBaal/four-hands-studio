@@ -79,5 +79,6 @@ if (harness) {
   await windowBundle(dir);
   fs.copyFileSync(path.join(here, "..", "core", "test-data", "Dilatacion.mid"), path.join(dir, "Dilatacion.mid"));
   fs.copyFileSync(path.join(here, "test-fixtures", "boceto-dilatacion.json"), path.join(dir, "boceto-dilatacion.json"));
+  fs.copyFileSync(path.join(here, "demo", "Invasion.fourhands"), path.join(dir, "Invasion.fourhands"));
 }
 console.log("Four Hands built in", path.relative(process.cwd(), out) || out);

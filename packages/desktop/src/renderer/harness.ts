@@ -4,7 +4,7 @@
  *   window with capture 01 under the same conditions.
  * - otherwise: Dilatacion.mid imported, as the app opens it the first time.
  */
-import { PPQ, type Song, USER, ai, emptySong, importMidi, starterSong } from "@fourhands/core";
+import { PPQ, type Song, USER, ai, emptySong, importMidi, parseSongFile, starterSong } from "@fourhands/core";
 import type { AiState } from "../shared/protocol.js";
 
 interface Sketch {
@@ -77,6 +77,8 @@ export async function harnessSong(params: URLSearchParams): Promise<Song> {
     const d = (await (await fetch("boceto-dilatacion.json")).json()) as Sketch;
     return songFromSketch(d);
   }
+  // The demo (with its buses and mix), for the mixing and export shots.
+  if (params.get("song") === "invasion") return parseSongFile(await (await fetch("Invasion.fourhands")).text()).song;
   if (params.get("song") === "empty") return starterSong(params.get("lang") === "en" ? "Untitled" : "Sin título");
   const bytes = new Uint8Array(await (await fetch("Dilatacion.mid")).arrayBuffer());
   return importMidi(bytes).song;

@@ -7,7 +7,8 @@ import { ENGINE_OFF, type EngineLoadResult, type EngineMidiEvent, type EnginePlu
 import { NO_SOUND_PREFS, type SoundPrefs } from "../shared/sound-catalog.js";
 import { type LibraryCard, type LibraryCatalog, cleanCard } from "../shared/library-cards.js";
 import { SongDocument, USER, runCommands, type Song } from "@fourhands/core";
-import type { ExportDefaults, ExportPlan, ExportProgress, ExportRangeKind, ExportRequest, ExportResult } from "../shared/export.js";
+import { checkSum, stemChoices, stemFileName, stemsFolderName } from "../shared/stems.js";
+import type { ExportDefaults, ExportPlan, ExportProgress, ExportRangeKind, ExportRequest, ExportResult, ExportedStem } from "../shared/export.js";
 import { type AiApply, type AiState, type AiTone, DEFAULT_AI_APPLY, DEFAULT_AI_TONE, type FileState, type FolderKind, type Folders, type MenuAction, type ToolKind, NO_AI, type PatchMessage, type Reply, type Request, type SkillCardInfo, type SkillImportResult, type Snapshot, type SoundBankInfo, type ViewInfo, undoStateOf } from "../shared/protocol.js";
 
 export interface AppInfo {
@@ -376,7 +377,15 @@ export function memoryBridge(
       if (request.wav) files.push({ path: `${folder}\\${request.title}.wav`, format: "wav", bytes: Math.round((total + 2) * request.wav.rate * 2 * (request.wav.bits / 8)) });
       if (request.mp3) files.push({ path: `${folder}\\${request.title}.mp3`, format: "mp3", bytes: Math.round(((total + 2) * 320_000) / 8) });
       exportState.defaults = { ...exportState.defaults, artist: request.artist, wav: request.wav, mp3: request.mp3, folder };
-      return { ok: true, files, seconds: total + 2, lufs: -15.8, truePeak: -1.4 };
+      if (!request.stems) return { ok: true, files, seconds: total + 2, lufs: -15.8, truePeak: -1.4 };
+      // Stems: in the console's order, the built-in sounds' reverb last; the first muted one did not sound.
+      const { tracks, buses } = stemChoices(doc.song);
+      const chosen = [...tracks, ...buses].filter((c) => request.stems!.keys.includes(c.key));
+      const stemFolder = `${folder}\\${stemsFolderName(request.title)}`;
+      const stems: ExportedStem[] = chosen.map((c, i) => ({ name: c.name, path: `${stemFolder}\\${stemFileName(i + 1, c.name)}`, lufs: c.silent ? null : -18.5 - ((i * 3.7) % 9), peak: c.silent ? -120 : -4.2 - ((i * 2.3) % 6), silent: c.silent }));
+      stems.push({ name: "built-in", path: `${stemFolder}\\${stemFileName(stems.length + 1, "Reverb de los sonidos de serie")}`, lufs: null, peak: -21.3, silent: false });
+      const sums = checkSum(doc.song, new Set(request.stems.keys)).sums;
+      return { ok: true, files: request.stems.mix ? files : [], seconds: total + 2, lufs: -15.8, truePeak: -1.4, stems: { folder: stemFolder, files: stems, sums, residual: sums ? -142.3 : null } };
     },
     exportCancel: () => void (exportState.cancelled = true),
     onExportProgress: (l) => on(exportProgress, l),

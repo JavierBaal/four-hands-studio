@@ -3,6 +3,7 @@
  * gets back. The engine renders the song offline; the main process writes the files.
  */
 import type { EngineMidiEvent, EngineTransportPoint } from "./engine.js";
+import type { StemKey } from "./stems.js";
 
 export type ExportRangeKind = "song" | "loop";
 
@@ -39,6 +40,37 @@ export interface ExportChoices {
   artist: string;
   /** Where the files go; the default folder when absent. */
   folder?: string | undefined;
+  /**
+   * Stems (F2.4, second part; docs/audio-engine.md, 10.1): which tracks and buses, and whether the
+   * mix comes too. They are WAV only; the MP3, if asked for, is the mix's.
+   */
+  stems?: StemRequest | undefined;
+}
+
+export interface StemRequest {
+  keys: StemKey[];
+  mix: boolean;
+}
+
+export interface ExportedStem {
+  /** As the console shows it. */
+  name: string;
+  path: string;
+  /** Integrated loudness; null for the built-in sounds' own reverb (not measured apart). */
+  lufs: number | null;
+  /** Sample peak, dBFS. */
+  peak: number;
+  /** It never sounded: no file. */
+  silent: boolean;
+}
+
+export interface ExportedStems {
+  folder: string;
+  files: ExportedStem[];
+  /** The chosen stems add up to the mix before the Master (checkSum), and the engine's check. */
+  sums: boolean;
+  /** The engine's largest difference between their sum and the mix, dB; null when it does not apply. */
+  residual: number | null;
 }
 
 export interface ExportRequest extends ExportChoices {
@@ -63,6 +95,7 @@ export interface ExportResult {
   lufs: number;
   /** dBTP. */
   truePeak: number;
+  stems?: ExportedStems | undefined;
 }
 
 export type ExportPhase = "render" | "mp3";

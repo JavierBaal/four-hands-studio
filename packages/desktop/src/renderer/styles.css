@@ -864,3 +864,29 @@ input.inline.fxval.bad { border-color: var(--clip); }
 .lsegb.on { background: var(--bg-control-on); color: var(--text); }
 .lproblem { color: var(--rec); }
 .btn.primary { border-color: var(--line-on); color: var(--text); }
+/* Stems in Exportar audio (F2.4, second part; ESTUDIO_MEZCLA_MASTER.md, S1–S2): proposed 04/12/2026, pending Fran's approval. */
+.expstembox { display: flex; flex-direction: column; gap: 10px; margin-left: 26px; }
+.btn.sm { height: 28px; padding: 0 12px; font-size: 12px; }
+.expquick { display: flex; gap: 8px; }
+.expstemg { display: flex; flex-direction: column; gap: 4px; }
+.expstemh { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-2); }
+.expstemh > span:first-child { color: var(--text); }
+.expstemlinks { margin-left: auto; display: flex; gap: 10px; }
+.explink { all: unset; cursor: pointer; font-size: 12px; color: var(--text-2); }
+.explink:hover { color: var(--text); text-decoration: underline; }
+.explink:focus-visible { outline: 2px solid var(--proposal-line); outline-offset: 1px; }
+.expstems { display: flex; flex-direction: column; max-height: 176px; overflow-y: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--bg-app); }
+.expstem { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 8px; min-height: 28px; padding: 3px 10px; font-size: 12px; cursor: pointer; }
+.expstems .expstem + .expstem { border-top: 1px solid var(--line-soft); }
+.expstem:hover { background: var(--bg-control-hover); }
+.expstem:focus-visible { outline: 2px solid var(--proposal-line); outline-offset: -2px; }
+.expstem .expcheck { width: 14px; height: 14px; }
+.expstem.on > .expcheck { background: var(--text); border-color: var(--text); }
+.expstem.mix { padding: 0; min-height: 22px; }
+.expstem.mix:hover { background: none; }
+.expchip { width: 8px; height: 8px; border-radius: 2px; flex: none; }
+.expto { max-width: 120px; overflow: hidden; text-overflow: ellipsis; }
+.expnote.ok .dot { background: var(--meter); }
+.expstemfiles { max-height: 196px; overflow-y: auto; }
+.expstemfiles li { padding: 5px 0; font-size: 12px; }
+.expstemfiles li.off { color: var(--text-2); }

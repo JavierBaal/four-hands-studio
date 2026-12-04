@@ -5,8 +5,10 @@
  * exporting: the export goes on, and closing the window does not stop it).
  */
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { barAt, secondsBetween } from "@fourhands/core";
-import { type ExportDefaults, type ExportProgress, type ExportRangeKind, type ExportResult, type WavQuality, WAV_QUALITIES, exportBaseName } from "../../shared/export.js";
+import { barAt, insertName, secondsBetween, type Song } from "@fourhands/core";
+import { type ExportDefaults, type ExportProgress, type ExportRangeKind, type ExportResult, type ExportedStems, type WavQuality, WAV_QUALITIES, exportBaseName } from "../../shared/export.js";
+import { type StemChoice, type StemKey, type SumCheck, checkSum, groupsChoice, stemChoices, stemsFolderName, tracksChoice } from "../../shared/stems.js";
+import { trackColor } from "../theme.js";
 import type { Translate } from "../../shared/i18n.js";
 import { exportRange } from "../../audio/export-plan.js";
 import type { AudioLayer } from "../audio-layer.js";
@@ -55,6 +57,10 @@ export function ExportDialog({ audio }: { audio: AudioLayer }) {
   const [artist, setArtist] = useState("");
   const [folder, setFolder] = useState("");
   const [stage, setStage] = useState<Stage>({ kind: "choose" });
+  // Stems (F2.4, second part): off when the window opens; ticked, what reaches the Master.
+  const [stemsOn, setStemsOn] = useState(false);
+  const [picked, setPicked] = useState<ReadonlySet<StemKey>>(new Set());
+  const [withMix, setWithMix] = useState(true);
   const running = stage.kind === "running";
   const first = useRef<HTMLButtonElement>(null);
 
@@ -63,6 +69,7 @@ export function ExportDialog({ audio }: { audio: AudioLayer }) {
     if (!open || running) return;
     setStage({ kind: "choose" });
     setTitle(song.title || t("untitled"));
+    setPicked(new Set(groupsChoice(song)));
     if (!song.context.loop) setRange("song");
     void bridge.exportDefaults().then((d) => {
       setDefaults(d);
@@ -107,10 +114,13 @@ export function ExportDialog({ audio }: { audio: AudioLayer }) {
   const loop = lengthOf("loop");
   const engine = audio.engineStatus.state;
   const base = exportBaseName(title);
-  const names = [...(wavOn ? [`${base}.wav`] : []), ...(mp3 ? [`${base}.mp3`] : [])];
+  const mixOn = !stemsOn || withMix;
+  const names = mixOn ? [...(wavOn || stemsOn ? [`${base}.wav`] : []), ...(mp3 ? [`${base}.mp3`] : [])] : [];
+  const stemSum = stemsOn ? checkSum(song, picked) : null;
 
   const start = async () => {
-    if (!wavOn && !mp3) return setStage({ kind: "choose", problem: t("expNeedFormat") });
+    if (!stemsOn && !wavOn && !mp3) return setStage({ kind: "choose", problem: t("expNeedFormat") });
+    if (stemsOn && picked.size === 0) return setStage({ kind: "choose", problem: t("expStemsEmpty") });
     const made = audio.exportPlan(range);
     if ("error" in made) {
       const problem = made.error === "plugins" ? t("expWaitPlugins", { tracks: (made.tracks ?? []).join(", ") }) : made.error === "sounds" ? t("expWaitSounds") : made.error === "empty" ? t("expEmpty") : t("expEngineOff");
@@ -119,8 +129,10 @@ export function ExportDialog({ audio }: { audio: AudioLayer }) {
     setStage({ kind: "running", progress: null, mp3, title: title.trim() || base });
     const result = await bridge.exportAudio({
       range,
-      wav: wavOn ? wav : null,
-      mp3,
+      // Stems are WAV: with them, the quality chosen for WAV serves for every file.
+      wav: wavOn || stemsOn ? wav : null,
+      mp3: mp3 && mixOn,
+      stems: stemsOn ? { keys: [...picked], mix: withMix } : undefined,
       title: title.trim(),
       artist: artist.trim(),
       folder: defaults && folder === defaults.defaultFolder ? undefined : folder,
@@ -157,6 +169,8 @@ export function ExportDialog({ audio }: { audio: AudioLayer }) {
                 </button>
               </div>
 
+              <StemsSection song={song} on={stemsOn} setOn={setStemsOn} picked={picked} setPicked={setPicked} withMix={withMix} setWithMix={setWithMix} check={stemSum} />
+
               <div className="expsec">
                 <div className="exph">{t("expFormat")}</div>
                 <div className={wavOn ? "expcol on" : "expcol"}>
@@ -177,10 +191,10 @@ export function ExportDialog({ audio }: { audio: AudioLayer }) {
                     </>
                   )}
                 </div>
-                <button className={mp3 ? "expopt on" : "expopt"} role="checkbox" aria-checked={mp3} onClick={() => setMp3(!mp3)}>
-                  <span className="expcheck">{mp3 && <Check />}</span>
+                <button className={mp3 && mixOn ? "expopt on" : "expopt"} role="checkbox" aria-checked={mp3 && mixOn} disabled={!mixOn} onClick={() => setMp3(!mp3)}>
+                  <span className="expcheck">{mp3 && mixOn && <Check />}</span>
                   <span className="expt">MP3</span>
-                  <span className="expm">320 kbps</span>
+                  <span className="expm">{stemsOn ? `320 kbps · ${t("expStemsMp3")}` : "320 kbps"}</span>
                 </button>
               </div>
 
@@ -209,6 +223,7 @@ export function ExportDialog({ audio }: { audio: AudioLayer }) {
                   </button>
                 </div>
                 {names.length > 0 && <p className="exphint">{t("expSaveAs", { files: names.length === 2 ? t("expAnd", { a: names[0]!, b: names[1]! }) : names[0]! })}</p>}
+                {stemsOn && <p className="exphint">{t("expStemsWhere", { folder: stemsFolderName(base) })}</p>}
               </div>
 
               {engine !== "ready" ? (
@@ -233,7 +248,7 @@ export function ExportDialog({ audio }: { audio: AudioLayer }) {
                 {t("cancel")}
               </button>
               {engine === "ready" ? (
-                <button className="btn pri" disabled={!whole || (!wavOn && !mp3)} onClick={() => void start()}>
+                <button className="btn pri" disabled={!whole || (stemsOn ? picked.size === 0 : !wavOn && !mp3)} onClick={() => void start()}>
                   {t("expGo")}
                 </button>
               ) : (
@@ -299,7 +314,8 @@ export function ExportDialog({ audio }: { audio: AudioLayer }) {
                   </li>
                 ))}
               </ul>
-              <div className="expmeas">
+              {stage.result.stems && <StemsDone stems={stage.result.stems} lang={lang} />}
+              {stage.result.files.length > 0 && <div className="expmeas">
                 <div className="expmcard">
                   <div className="expv mono">
                     {stage.result.lufs.toLocaleString(lang, { minimumFractionDigits: 1, maximumFractionDigits: 1 }).replace("-", "−")}
@@ -314,14 +330,17 @@ export function ExportDialog({ audio }: { audio: AudioLayer }) {
                   </div>
                   <div className="expk">{t("expPeak")}</div>
                 </div>
-              </div>
-              <p className="exphint">{t("expRefHint")}</p>
+              </div>}
+              {stage.result.files.length > 0 && <p className="exphint">{t("expRefHint")}</p>}
             </div>
             <div className="expfoot">
               <button className="btn" onClick={close}>
                 {t("close")}
               </button>
-              <button className="btn pri" ref={first} onClick={() => stage.result.files[0] && bridge.exportShow(stage.result.files[0].path)}>
+              <button className="btn pri" ref={first} onClick={() => {
+                const shown = stage.result.files[0]?.path ?? stage.result.stems?.files.find((f) => !f.silent)?.path;
+                if (shown) bridge.exportShow(shown);
+              }}>
                 {t("expShow")}
               </button>
             </div>
@@ -365,3 +384,132 @@ function overall(s: Extract<Stage, { kind: "running" }>): number {
   return p.phase === "render" ? p.fraction * renderShare : renderShare + p.fraction * (1 - renderShare);
 }
 
+
+/** Why the chosen stems do not add up to the mix, or that they do. */
+function sumText(t: Translate, check: SumCheck, song: Song, lang: "es" | "en"): string {
+  if (check.sums) return t("expStemsSums");
+  if (check.reason === "twice") return t("expStemsTwice", { inner: check.inner, outer: check.outer });
+  if (check.reason === "missing") return t("expStemsMissing", { name: check.name });
+  if (check.reason === "changed") {
+    const fx = (song.buses?.[check.busId]?.inserts ?? []).filter((x) => !x.bypass).map((x) => insertName(x, lang));
+    if (!fx.length) return t("expStemsChanged", { name: check.name, bus: check.bus });
+    return t("expStemsChangedFx", { bus: check.bus, fx: fx.join(", ") }) + (check.group ? ` ${t("expStemsGroupNormal")}` : "");
+  }
+  return t("expStemsEmpty");
+}
+
+/**
+ * The Stems option (F2.4, second part; ESTUDIO_MEZCLA_MASTER.md, S1–S2): ticks for tracks and for
+ * buses, as in Studio One, the shortcut that picks what adds up to the mix, and the mix itself.
+ */
+function StemsSection(props: { song: Song; on: boolean; setOn: (on: boolean) => void; picked: ReadonlySet<StemKey>; setPicked: (k: ReadonlySet<StemKey>) => void; withMix: boolean; setWithMix: (on: boolean) => void; check: SumCheck | null }) {
+  const { t, lang } = useApp();
+  const { song, on, picked, setPicked, check } = props;
+  const { tracks, buses } = stemChoices(song);
+  const builtIn = song.trackOrder.some((id) => song.tracks[id] && !song.tracks[id]!.output);
+  const masterFx = (song.masterInserts ?? []).filter((x) => !x.bypass).map((x) => insertName(x, lang === "es" ? "es" : "en"));
+  const toggle = (k: StemKey) => {
+    const next = new Set(picked);
+    if (!next.delete(k)) next.add(k);
+    setPicked(next);
+  };
+  const setGroup = (group: StemChoice[], all: boolean) => {
+    const next = new Set(picked);
+    for (const c of group) all ? next.add(c.key) : next.delete(c.key);
+    setPicked(next);
+  };
+  const count = picked.size + (builtIn ? 1 : 0) + (props.withMix ? 1 : 0);
+  const group = (label: string, items: StemChoice[], allLabel: string, noneLabel: string) =>
+    items.length > 0 && (
+      <div className="expstemg">
+        <div className="expstemh">
+          <span>{label}</span>
+          <span className="expm mono">{t("expStemsOf", { n: items.filter((c) => picked.has(c.key)).length, total: items.length })}</span>
+          <span className="expstemlinks">
+            <button className="explink" onClick={() => setGroup(items, true)}>{allLabel}</button>
+            <button className="explink" onClick={() => setGroup(items, false)}>{noneLabel}</button>
+          </span>
+        </div>
+        <div className="expstems" role="group" aria-label={label}>
+          {items.map((c) => (
+            <button key={c.key} className={picked.has(c.key) ? "expstem on" : "expstem"} role="checkbox" aria-checked={picked.has(c.key)} onClick={() => toggle(c.key)}>
+              <span className="expcheck">{picked.has(c.key) && <Check />}</span>
+              <span className="expchip" style={{ background: trackColor(c.color) }} />
+              <span className="expt">{c.name}</span>
+              {c.silent && <span className="expm">{t("expStemsSilent")}</span>}
+              <span className="expm expto">{`→ ${c.to ?? t("expStemsToMaster")}`}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+    );
+  return (
+    <div className="expsec">
+      <div className="exph">{t("expApart")}</div>
+      <div className={on ? "expcol on" : "expcol"}>
+        <button className="exptop" role="checkbox" aria-checked={on} onClick={() => props.setOn(!on)}>
+          <span className="expcheck">{on && <Check />}</span>
+          <span className="expt">{t("expStems")}</span>
+          {on && <span className="expm mono">{t("expStemsCount", { n: count })}</span>}
+        </button>
+        {!on && <p className="exphint">{t("expStemsHint")}</p>}
+        {on && (
+          <div className="expstembox">
+            <div className="expquick">
+              <button className="btn sm" title={t("expStemsGroupsTip")} onClick={() => setPicked(new Set(groupsChoice(song)))}>
+                {t("expStemsGroups")}
+              </button>
+              <button className="btn sm" title={t("expStemsTracksTip")} onClick={() => setPicked(new Set(tracksChoice(song)))}>
+                {t("expStemsByTracks")}
+              </button>
+            </div>
+            {group(t("expStemsTracks"), tracks, t("expStemsAll"), t("expStemsNone"))}
+            {group(t("expStemsBuses"), buses, t("expStemsAllBuses"), t("expStemsNoneBuses"))}
+            <button className={props.withMix ? "expstem mix on" : "expstem mix"} role="checkbox" aria-checked={props.withMix} onClick={() => props.setWithMix(!props.withMix)}>
+              <span className="expcheck">{props.withMix && <Check />}</span>
+              <span className="expt">{t("expStemsMix")}</span>
+            </button>
+            {check && (
+              <div className={check.sums ? "expnote ok" : "expnote warn"}>
+                <span className="dot" />
+                <span>
+                  {sumText(t, check, song, lang === "es" ? "es" : "en")}
+                  {masterFx.length > 0 && ` ${t("expStemsMaster", { fx: masterFx.join(", ") })}`}
+                  {builtIn && ` ${t("expStemsBuiltIn")}`}
+                </span>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** After exporting: the folder, each stem with its loudness, and the sum check. */
+function StemsDone({ stems, lang }: { stems: ExportedStems; lang: string }) {
+  const { t } = useApp();
+  const written = stems.files.filter((f) => !f.silent);
+  const db = (v: number) => v.toLocaleString(lang, { minimumFractionDigits: 1, maximumFractionDigits: 1 }).replace("-", "−");
+  return (
+    <div className="expsec">
+      <div className="exph">{t("expStemsFolder", { n: written.length, folder: folderLabel(stems.folder) })}</div>
+      <ul className="expfiles expstemfiles">
+        {stems.files.map((f) => (
+          <li key={f.path} className={f.silent ? "off" : ""}>
+            <span className="expname" title={f.path}>
+              {f.path.split(/[\\/]/).pop()}
+            </span>
+            <span className="expm mono">{f.silent ? t("expStemsNoSound") : f.lufs !== null ? `${db(f.lufs)} LUFS · ${db(f.peak)} dB` : `${db(f.peak)} dB`}</span>
+          </li>
+        ))}
+      </ul>
+      {stems.sums && stems.residual !== null && (
+        <div className="expnote ok">
+          <span className="dot" />
+          <span>{t("expStemsResult", { db: db(stems.residual) })}</span>
+        </div>
+      )}
+    </div>
+  );
+}
