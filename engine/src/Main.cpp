@@ -681,6 +681,139 @@ int selfTest (const juce::String& folder)
             return 47;
         }
     }
+    // F2.4, second part (04/12/2026): stems in the same pass as the mix. Strip 300 goes to bus 0,
+    // whose limiter adds 240 samples of latency; strip 1 goes to the master with a send to bus 1
+    // (a reverb); strip 2 is muted. The stems that reach the master must add up to the mix, read
+    // back from the files; a stem that never sounds leaves no file.
+    {
+        using Spec = fh::Engine::InsertSpec;
+        using Route = fh::Engine::Route;
+        engine.load (1, chosen);
+        engine.load (2, chosen);
+        engine.setChain (fh::Engine::kBusChain, { Spec { "x20", "limiter", "", false, { { "gain", 0 }, { "ceiling", 0 } } } });
+        engine.setChain (fh::Engine::kBusChain + 1, { Spec { "x21", "reverb", "", false, {} } });
+        Route toBus;
+        toBus.out = 0;
+        Route withSend;
+        withSend.sends.push_back ({ 1, 0.5f, false });
+        engine.setRouting ({ { 300, toBus }, { 1, withSend } }, { { 0, Route {} }, { 1, Route {} } }, { 0, 1 }, -1);
+        engine.setMix (300, 0.5, -0.3, true);
+        engine.setMix (1, 0.5, 0.4, true);
+        engine.setMix (2, 1.0, 0.0, false);
+
+        auto read = [&formats] (const juce::File& f) {
+            juce::AudioBuffer<float> b;
+            if (std::unique_ptr<juce::AudioFormatReader> reader { formats.createReaderFor (f) })
+            {
+                b.setSize (2, (int) reader->lengthInSamples);
+                reader->read (&b, 0, (int) reader->lengthInSamples, 0, true, true);
+            }
+            return b;
+        };
+        auto render = [&] (const juce::String& name, std::vector<fh::Engine::StemSpec> stems, bool withMix) {
+            engine.beginExport (48000.0);
+            engine.scheduleTransport (0.0, { true, 0.0, 120.0, 4, 4, 0.0 });
+            engine.schedule (300, 0.0, juce::MidiMessage::noteOn (1, 60, (juce::uint8) 100));
+            engine.schedule (300, 0.8, juce::MidiMessage::noteOff (1, 60));
+            engine.schedule (1, 0.3, juce::MidiMessage::noteOn (1, 67, (juce::uint8) 100));
+            engine.schedule (1, 1.2, juce::MidiMessage::noteOff (1, 67));
+            engine.schedule (2, 0.1, juce::MidiMessage::noteOn (1, 72, (juce::uint8) 100));
+            engine.schedule (2, 0.9, juce::MidiMessage::noteOff (1, 72));
+            fh::Engine::ExportSpec spec;
+            if (withMix)
+                spec.file = exportDir.getChildFile (name + " mix.wav");
+            for (auto& st : stems)
+                st.file = exportDir.getChildFile (name + " " + juce::String ((int) st.kind) + "-" + juce::String (st.index) + ".wav");
+            spec.stems = stems;
+            spec.seconds = 1.5;
+            spec.maxTail = 4.0;
+            spec.bits = 24;
+            auto result = engine.renderExport (spec, nullptr);
+            engine.endExport();
+            return std::make_pair (spec, result);
+        };
+        // Largest difference between the mix and the sum of the stems that were written.
+        auto sumDifference = [&] (const fh::Engine::ExportSpec& spec, const fh::Engine::ExportResult& result) {
+            auto mix = read (spec.file);
+            juce::AudioBuffer<float> sum (2, mix.getNumSamples());
+            sum.clear();
+            int written = 0;
+            for (const auto& st : result.stems)
+                if (! st.silent)
+                {
+                    auto b = read (st.file);
+                    if (b.getNumSamples() != mix.getNumSamples())
+                        return 1.0f;
+                    ++written;
+                    for (int c = 0; c < 2; ++c)
+                        sum.addFrom (c, 0, b, c, 0, b.getNumSamples());
+                }
+            float worst = written > 0 ? 0.0f : 1.0f;
+            for (int c = 0; c < 2; ++c)
+                for (int i = 0; i < mix.getNumSamples(); ++i)
+                    worst = juce::jmax (worst, std::abs (mix.getSample (c, i) - sum.getSample (c, i)));
+            return worst;
+        };
+
+        using K = fh::Engine::StemSpec;
+        const auto [sumSpec, sumResult] = render ("sum", { K { {}, K::bus, 0 }, K { {}, K::bus, 1 }, K { {}, K::track, 1 }, K { {}, K::track, 2 } }, true);
+        const auto sumFiles = sumDifference (sumSpec, sumResult);
+        const bool mutedSkipped = sumResult.stems.size() == 4 && sumResult.stems[3].silent && ! sumResult.stems[3].file.exists()
+                                  && ! sumResult.stems[0].silent && sumResult.stems[0].file.exists() && ! sumResult.stems[2].silent;
+        // The bus's stem starts where the mix does (the first note is strip 300's, through the bus).
+        auto onsetOf = [] (const juce::AudioBuffer<float>& b) {
+            for (int i = 0; i < b.getNumSamples(); ++i)
+                if (std::abs (b.getSample (0, i)) > 1e-4f)
+                    return i;
+            return -1;
+        };
+        const int onset = onsetOf (read (sumSpec.stems[0].file)), mixOnset = onsetOf (read (sumSpec.file));
+        std::cout << "stems (what reaches the master): residual " << sumResult.sumResidual << ", files against the mix " << sumFiles
+                  << ", muted strip " << (mutedSkipped ? "left out" : "WRONG") << ", bus 0 starts at sample " << onset << " (the mix at " << mixOnset << ")" << std::endl;
+        if (sumResult.error.isNotEmpty() || sumResult.sumResidual < 0 || sumResult.sumResidual > 1e-5 || sumFiles > 2e-4f || ! mutedSkipped || onset < 0 || std::abs (onset - mixOnset) > 1)
+        {
+            std::cout << "FAIL stems that add up to the mix " << sumResult.error << std::endl;
+            return 48;
+        }
+
+        // Tracks: strip 300 before its bus (the bus's limiter does nothing at this level, so the
+        // sum still holds and checks that a track's stem lines up through a bus with latency).
+        const auto [trackSpec, trackResult] = render ("tracks", { K { {}, K::track, 300 }, K { {}, K::track, 1 }, K { {}, K::bus, 1 } }, true);
+        const auto trackFiles = sumDifference (trackSpec, trackResult);
+        std::cout << "stems (tracks and the reverb bus): residual " << trackResult.sumResidual << ", files against the mix " << trackFiles << std::endl;
+        if (trackResult.error.isNotEmpty() || trackResult.sumResidual > 1e-4 || trackFiles > 2e-4f)
+        {
+            std::cout << "FAIL track stems" << std::endl;
+            return 49;
+        }
+
+        // Stems alone (no mix), and a cancelled export with stems leaves nothing.
+        const auto [aloneSpec, aloneResult] = render ("alone", { K { {}, K::track, 1 } }, false);
+        engine.beginExport (48000.0);
+        engine.schedule (1, 0.0, juce::MidiMessage::noteOn (1, 60, (juce::uint8) 100));
+        fh::Engine::ExportSpec cancelled;
+        cancelled.stems = { K { exportDir.getChildFile ("cancelled stem.wav"), K::track, 1 } };
+        cancelled.seconds = 30.0;
+        engine.cancelExport();
+        const auto cancelResult = engine.renderExport (cancelled, nullptr);
+        engine.endExport();
+        const bool aloneOk = aloneResult.error.isEmpty() && aloneResult.stems.size() == 1 && aloneResult.stems[0].file.exists();
+        const bool cancelOk = cancelResult.cancelled && ! cancelled.stems[0].file.exists() && ! cancelled.stems[0].file.getSiblingFile ("cancelled stem.wav.part").exists();
+        std::cout << "stems alone: " << (aloneOk ? "written" : "WRONG") << ", cancelled: " << (cancelOk ? "nothing left" : "WRONG") << std::endl;
+        if (! aloneOk || ! cancelOk)
+        {
+            std::cout << "FAIL stems alone or cancelled" << std::endl;
+            return 50;
+        }
+        engine.setChain (fh::Engine::kBusChain, {});
+        engine.setChain (fh::Engine::kBusChain + 1, {});
+        engine.setRouting ({}, {}, {}, -1);
+        engine.setMix (300, 1.0, 0.0, true);
+        engine.setMix (1, 1.0, 0.0, true);
+        engine.setMix (2, 1.0, 0.0, true);
+        engine.unload (1);
+        engine.unload (2);
+    }
     exportDir.deleteRecursively();
 
     std::cout << "OK" << std::endl;
@@ -749,6 +882,40 @@ int renderSong (const juce::String& bankPath, const juce::String& midiPath, cons
             strips.push_back ({ stripBase >= 0 ? stripBase + ch : ch, r });
         }
         engine.setRouting (strips, { { 0, fh::Engine::Route {} } }, { 0 }, 0);
+    }
+    // FH_RENDER_STEMS=<folder> (F2.4, second part): with Four Hands' routing, exports one stem per
+    // MIDI channel plus the built-in sounds' own reverb and chorus, and says whether they add up to
+    // what entered the master (tests: the built-in sounds' stem).
+    const auto stemsFolder = juce::SystemStats::getEnvironmentVariable ("FH_RENDER_STEMS", "");
+    if (stemsFolder.isNotEmpty())
+    {
+        if (send <= 0)
+            engine.setRouting ({}, {}, {}, -1);
+        engine.beginExport (rate);
+        engine.scheduleTransport (0.0, { true, 0.0, 120.0, 4, 4, 0.0 });
+        for (const auto* e : all)
+            if (! e->message.isMetaEvent())
+            {
+                engine.schedule (fh::kSoundsSlot, e->message.getTimeStamp(), e->message, e->message.getChannel() - 1);
+                end = juce::jmax (end, e->message.getTimeStamp());
+            }
+        fh::Engine::ExportSpec spec;
+        spec.file = juce::File (wavPath);
+        for (int ch = 0; ch < 16; ++ch)
+            spec.stems.push_back ({ juce::File (stemsFolder).getChildFile ("ch" + juce::String (ch + 1) + ".wav"), fh::Engine::StemSpec::track, ch });
+        spec.stems.push_back ({ juce::File (stemsFolder).getChildFile ("built-in.wav"), fh::Engine::StemSpec::builtIn, 0 });
+        if (send > 0)
+            spec.stems.push_back ({ juce::File (stemsFolder).getChildFile ("reverb-bus.wav"), fh::Engine::StemSpec::bus, 0 });
+        spec.seconds = end;
+        spec.maxTail = 6.0;
+        const auto result = engine.renderExport (spec, nullptr);
+        engine.endExport();
+        int written = 0;
+        for (const auto& st : result.stems)
+            written += st.silent ? 0 : 1;
+        std::cout << "stems: " << written << " of " << result.stems.size() << " written, built-in " << (result.stems[16].silent ? "silent" : "written") << " (peak " << result.stems[16].peak
+                  << "), residual " << result.sumResidual << ", " << result.seconds << " s " << result.error << std::endl;
+        return result.error.isEmpty() && result.sumResidual >= 0 && result.sumResidual < 1e-5 ? 0 : 9;
     }
     for (const auto* e : all)
     {

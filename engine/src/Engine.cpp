@@ -743,6 +743,14 @@ void Engine::mixRouted (Routing& r, int inUse, int numSamples)
     const int nb = r.busesInUse;
     for (int c = 0; c < 2 * nb; ++c)
         busBuffers.clear (c, 0, numSamples);
+    // Stems: what is in the master's input already is the built-in sounds' chorus (processSplit).
+    const int builtInPair = 2 * stemCount + 2;
+    if (stemsOn)
+        for (int c = 0; c < 2 * stemCount; ++c)
+            stemBuffers.clear (c, 0, numSamples);
+    if (stemsOn && stemBuiltIn >= 0)
+        for (int c = 0; c < 2; ++c)
+            stemBuffers.copyFrom (builtInPair + c, 0, masterIn, c, 0, numSamples);
     auto addTo = [this, numSamples] (int bus, const float* L, const float* R, float level) {
         float* dL = bus >= 0 ? busBuffers.getWritePointer (2 * bus) : masterIn.getWritePointer (0);
         float* dR = bus >= 0 ? busBuffers.getWritePointer (2 * bus + 1) : masterIn.getWritePointer (1);
@@ -777,6 +785,8 @@ void Engine::mixRouted (Routing& r, int inUse, int numSamples)
                 addTo (send.bus, L, R, send.level);
         applyFader (L, R, numSamples, p.gain, p.pan);
         meters[(size_t) ch].add (L, R, numSamples);
+        if (stemsOn && stemOfStrip[(size_t) ch] >= 0)
+            tapStem (stemOfStrip[(size_t) ch], L, R, numSamples);
         addTo (route.out < nb ? route.out : -1, L, R, 1.0f);
         for (const auto& send : route.sends)
             if (! send.pre && send.bus < nb)
@@ -795,7 +805,23 @@ void Engine::mixRouted (Routing& r, int inUse, int numSamples)
             juce::FloatVectorOperations::addWithMultiply (busIn.getWritePointer (0), sends.getReadPointer (ch), (float) p.gain, numSamples);
     }
     if (r.instrumentReverb < 0 && busReverb != nullptr)
-        busReverb->process (busIn.getReadPointer (0), masterIn.getWritePointer (0), masterIn.getWritePointer (1), 0, numSamples);
+    {
+        if (stemsOn && stemBuiltIn >= 0)
+        {
+            // The same reverb, kept apart for its stem and then added to the master's input.
+            const int scratchPair = builtInPair + 2;
+            stemBuffers.clear (scratchPair, 0, numSamples);
+            stemBuffers.clear (scratchPair + 1, 0, numSamples);
+            busReverb->process (busIn.getReadPointer (0), stemBuffers.getWritePointer (scratchPair), stemBuffers.getWritePointer (scratchPair + 1), 0, numSamples);
+            for (int c = 0; c < 2; ++c)
+            {
+                masterIn.addFrom (c, 0, stemBuffers, scratchPair + c, 0, numSamples);
+                stemBuffers.addFrom (builtInPair + c, 0, stemBuffers, scratchPair + c, 0, numSamples);
+            }
+        }
+        else
+            busReverb->process (busIn.getReadPointer (0), masterIn.getWritePointer (0), masterIn.getWritePointer (1), 0, numSamples);
+    }
 
     // What came from the strips waits for the slowest path into its bus, and into the master.
     for (int b : r.order)
@@ -844,12 +870,49 @@ void Engine::mixRouted (Routing& r, int inUse, int numSamples)
                 edge (e);
         applyFader (L, R, numSamples, bm.gain, bm.pan);
         busMeters[(size_t) b].add (L, R, numSamples);
+        if (stemsOn && stemOfBus[(size_t) b] >= 0)
+            tapStem (stemOfBus[(size_t) b], L, R, numSamples);
         for (auto& e : r.edges[(size_t) b])
             if (! e.pre)
                 edge (e);
     }
     master.addFrom (0, 0, masterIn, 0, 0, numSamples);
     master.addFrom (1, 0, masterIn, 1, 0, numSamples);
+    if (stemsOn)
+        finishStems (r, numSamples);
+}
+
+void Engine::tapStem (int stem, const float* L, const float* R, int numSamples)
+{
+    stemBuffers.copyFrom (2 * stem, 0, L, numSamples);
+    stemBuffers.copyFrom (2 * stem + 1, 0, R, numSamples);
+}
+
+void Engine::finishStems (Routing& r, int numSamples)
+{
+    // The master's input, for the sum check; the built-in sounds' effects into their stem; then every
+    // stem delayed by what it lacks to reach the master (a stem that was not tapped stays silent).
+    const int masterPair = 2 * stemCount;
+    stemBuffers.copyFrom (masterPair, 0, masterIn, 0, 0, numSamples);
+    stemBuffers.copyFrom (masterPair + 1, 0, masterIn, 1, 0, numSamples);
+    if (stemBuiltIn >= 0)
+    {
+        const int builtInPair = masterPair + 2;
+        stemBuffers.copyFrom (2 * stemBuiltIn, 0, stemBuffers, builtInPair, 0, numSamples);
+        stemBuffers.copyFrom (2 * stemBuiltIn + 1, 0, stemBuffers, builtInPair + 1, 0, numSamples);
+    }
+    for (int i = 0; i < stemCount; ++i)
+    {
+        // stemBus: the bus a stem comes from, or -1 for a track or the built-in sounds (both reach the
+        // master's input through its own delay line).
+        const int bus = stemBus[(size_t) i];
+        const int delay = bus >= 0 ? r.busToMaster[(size_t) bus] : r.masterInDelay;
+        if (delay > 0)
+        {
+            float* lines[2] = { stemBuffers.getWritePointer (2 * i), stemBuffers.getWritePointer (2 * i + 1) };
+            stemLines[(size_t) i].process (lines, 2, numSamples, delay);
+        }
+    }
 }
 
 void Engine::setMix (int strip, double gain, double pan, bool on)
@@ -960,6 +1023,8 @@ void Engine::rebuildRouting()
             add (send.bus, send.level, send.pre);
     }
     next->masterInDelay = masterArrive - t0;
+    for (int b : next->order)
+        next->busToMaster[(size_t) b] = masterArrive - leave[(size_t) b];
     if (next->masterInDelay > 0)
         next->masterInLine.setSize (next->masterInDelay);
     routedLatency = latency;
@@ -1162,29 +1227,111 @@ Engine::ExportResult Engine::renderExport (const ExportSpec& spec, const std::fu
         result.error = "beginExport first";
         return result;
     }
-    // Written beside the file and renamed at the end: a cancelled or failed export leaves nothing.
-    const auto part = spec.file.getSiblingFile (spec.file.getFileName() + ".part");
-    spec.file.getParentDirectory().createDirectory();
-    part.deleteFile();
+    const bool wantMix = spec.file != juce::File();
+    if (! wantMix && spec.stems.empty())
+    {
+        result.error = "Nothing to export";
+        return result;
+    }
+    auto* routed = routing.get();
+    if (! spec.stems.empty() && routed == nullptr)
+    {
+        result.error = "Stems need Four Hands' routing";
+        return result;
+    }
     const int bits = spec.bits == 16 ? 16 : 24;
-    auto options = juce::AudioFormatWriterOptions{}.withSampleRate (sampleRate).withNumChannels (2).withBitsPerSample (bits).withMetadata (juce::WavAudioFormat::riffInfoSoftware, "Four Hands Studio");
-    if (spec.title.isNotEmpty())
-        options = options.withMetadata (juce::WavAudioFormat::riffInfoTitle, spec.title);
-    if (spec.artist.isNotEmpty())
-        options = options.withMetadata (juce::WavAudioFormat::riffInfoArtist, spec.artist);
-    std::unique_ptr<juce::OutputStream> stream = std::make_unique<juce::FileOutputStream> (part);
-    if (! static_cast<juce::FileOutputStream&> (*stream).openedOk())
+
+    // Every file is written beside its name as ".part" and renamed at the end: a cancelled or failed
+    // export leaves nothing.
+    struct Output
     {
-        result.error = "Cannot write " + part.getFullPathName();
-        return result;
-    }
-    juce::WavAudioFormat format;
-    auto writer = format.createWriterFor (stream, options);
-    if (writer == nullptr)
+        juce::File file, part;
+        std::unique_ptr<juce::AudioFormatWriter> writer;
+        int pair = 0; // its two channels: the block's (mix) or the stem buffers'
+        double peak = 0;
+    };
+    std::vector<Output> outputs;
+    auto open = [&] (const juce::File& file, juce::String& error) -> std::unique_ptr<juce::AudioFormatWriter> {
+        const auto part = file.getSiblingFile (file.getFileName() + ".part");
+        file.getParentDirectory().createDirectory();
+        part.deleteFile();
+        auto options = juce::AudioFormatWriterOptions{}.withSampleRate (sampleRate).withNumChannels (2).withBitsPerSample (bits).withMetadata (juce::WavAudioFormat::riffInfoSoftware, "Four Hands Studio");
+        if (spec.title.isNotEmpty())
+            options = options.withMetadata (juce::WavAudioFormat::riffInfoTitle, spec.title);
+        if (spec.artist.isNotEmpty())
+            options = options.withMetadata (juce::WavAudioFormat::riffInfoArtist, spec.artist);
+        std::unique_ptr<juce::OutputStream> stream = std::make_unique<juce::FileOutputStream> (part);
+        if (! static_cast<juce::FileOutputStream&> (*stream).openedOk())
+        {
+            error = "Cannot write " + part.getFullPathName();
+            return {};
+        }
+        juce::WavAudioFormat format;
+        auto writer = format.createWriterFor (stream, options);
+        if (writer == nullptr)
+            error = "Cannot create the WAV file";
+        return writer;
+    };
+    auto dropAll = [&] {
+        for (auto& o : outputs)
+        {
+            o.writer.reset();
+            o.part.deleteFile();
+        }
+    };
+    if (wantMix)
     {
-        result.error = "Cannot create the WAV file";
-        return result;
+        Output o;
+        o.file = spec.file;
+        o.part = spec.file.getSiblingFile (spec.file.getFileName() + ".part");
+        o.writer = open (spec.file, result.error);
+        if (o.writer == nullptr)
+            return result;
+        outputs.push_back (std::move (o));
     }
+    for (size_t i = 0; i < spec.stems.size(); ++i)
+    {
+        Output o;
+        o.file = spec.stems[i].file;
+        o.part = o.file.getSiblingFile (o.file.getFileName() + ".part");
+        o.pair = (int) i;
+        o.writer = open (o.file, result.error);
+        if (o.writer == nullptr)
+        {
+            dropAll();
+            return result;
+        }
+        outputs.push_back (std::move (o));
+    }
+
+    // Stems: which track or bus feeds each one, and their delay lines, sized for this routing.
+    stemCount = (int) spec.stems.size();
+    stemOfStrip.fill (-1);
+    stemOfBus.fill (-1);
+    stemBuiltIn = -1;
+    stemBus.assign ((size_t) stemCount, -1);
+    stemLines.assign ((size_t) stemCount, DelayLine {});
+    for (int i = 0; i < stemCount; ++i)
+    {
+        const auto& st = spec.stems[(size_t) i];
+        int delay = routed != nullptr ? routed->masterInDelay : 0;
+        if (st.kind == StemSpec::track && juce::isPositiveAndBelow (st.index, kStrips))
+            stemOfStrip[(size_t) st.index] = i;
+        else if (st.kind == StemSpec::bus && juce::isPositiveAndBelow (st.index, kBuses))
+        {
+            stemOfBus[(size_t) st.index] = i;
+            stemBus[(size_t) i] = st.index;
+            delay = routed->busToMaster[(size_t) st.index];
+        }
+        else if (st.kind == StemSpec::builtIn)
+            stemBuiltIn = i;
+        if (delay > 0)
+            stemLines[(size_t) i].setSize (delay);
+    }
+    if (stemCount > 0)
+        stemBuffers.setSize (2 * stemCount + 6, juce::jmax (blockSize, 512), false, true, false);
+    stemsOn = stemCount > 0;
+    double residual = 0;
 
     const auto body = (juce::int64) std::llround (juce::jmax (0.0, spec.seconds) * sampleRate);
     const auto tailMax = (juce::int64) std::llround (juce::jlimit (0.0, 60.0, spec.maxTail) * sampleRate);
@@ -1203,7 +1350,7 @@ Engine::ExportResult Engine::renderExport (const ExportSpec& spec, const std::fu
     std::stable_sort (transportQueue.begin(), transportQueue.end(), [] (const auto& a, const auto& b) { return a.first < b.first; });
     size_t nextEvent = 0, nextPoint = 0;
 
-    juce::AudioBuffer<float> block (2, blockSize);
+    juce::AudioBuffer<float> block (2, blockSize), out (2, blockSize);
     juce::Random dither;
     juce::int64 done = 0, quiet = 0, reported = 0;
     while (true)
@@ -1232,22 +1379,46 @@ Engine::ExportResult Engine::renderExport (const ExportSpec& spec, const std::fu
         process (ptrs.data(), 2, n);
         if (done >= body)
             quiet = block.getMagnitude (0, n) < silence ? quiet + n : 0;
-        if (bits == 16)
+        if (stemsOn)
         {
-            // TPDF dither of one least significant bit before the 16-bit rounding.
-            constexpr float lsb = 1.0f / 32768.0f;
+            // The sum check: the master's input against the sum of the stems.
+            const int masterPair = 2 * stemCount;
             for (int c = 0; c < 2; ++c)
             {
-                auto* x = block.getWritePointer (c);
-                for (int i = 0; i < n; ++i)
-                    x[i] += (dither.nextFloat() - dither.nextFloat()) * lsb;
+                auto* d = out.getWritePointer (c);
+                juce::FloatVectorOperations::copy (d, stemBuffers.getReadPointer (masterPair + c), n);
+                for (int i = 0; i < stemCount; ++i)
+                    juce::FloatVectorOperations::subtract (d, stemBuffers.getReadPointer (2 * i + c), n);
+                residual = juce::jmax (residual, (double) juce::FloatVectorOperations::findMaximum (d, n), (double) -juce::FloatVectorOperations::findMinimum (d, n));
             }
         }
-        if (! writer->writeFromFloatArrays (block.getArrayOfReadPointers(), 2, n))
+        bool written = true;
+        for (auto& o : outputs)
         {
-            result.error = "Cannot write the WAV file (is the disk full?)";
-            break;
+            const bool isMix = wantMix && &o == &outputs.front();
+            for (int c = 0; c < 2; ++c)
+                out.copyFrom (c, 0, isMix ? block.getReadPointer (c) : stemBuffers.getReadPointer (2 * o.pair + c), n);
+            o.peak = juce::jmax (o.peak, (double) out.getMagnitude (0, n));
+            if (bits == 16)
+            {
+                // TPDF dither of one least significant bit before the 16-bit rounding.
+                constexpr float lsb = 1.0f / 32768.0f;
+                for (int c = 0; c < 2; ++c)
+                {
+                    auto* x = out.getWritePointer (c);
+                    for (int i = 0; i < n; ++i)
+                        x[i] += (dither.nextFloat() - dither.nextFloat()) * lsb;
+                }
+            }
+            if (! o.writer->writeFromFloatArrays (out.getArrayOfReadPointers(), 2, n))
+            {
+                result.error = "Cannot write the WAV file (is the disk full?)";
+                written = false;
+                break;
+            }
         }
+        if (! written)
+            break;
         done += n;
         if (progress != nullptr && done - reported >= (juce::int64) (sampleRate / 4))
         {
@@ -1255,23 +1426,46 @@ Engine::ExportResult Engine::renderExport (const ExportSpec& spec, const std::fu
             progress ((double) done / sampleRate);
         }
     }
-    writer.reset();
+    stemsOn = false;
+    for (auto& o : outputs)
+        o.writer.reset();
     result.seconds = (double) done / sampleRate;
     if (result.cancelled || result.error.isNotEmpty())
     {
-        part.deleteFile();
+        dropAll();
         return result;
     }
     // The last measurements reach the analysis before anyone reads them.
     for (int waited = 0; analyzer.backlog() > 0 && waited < 5000; ++waited)
         juce::Thread::sleep (1);
     juce::Thread::sleep (50);
-    spec.file.deleteFile();
-    if (! part.moveFileTo (spec.file))
+    for (size_t k = 0; k < outputs.size(); ++k)
     {
-        part.deleteFile();
-        result.error = "Cannot rename the WAV file to " + spec.file.getFullPathName();
+        auto& o = outputs[k];
+        const bool isMix = wantMix && k == 0;
+        if (! isMix)
+        {
+            StemResult sr;
+            sr.file = o.file;
+            sr.peak = o.peak;
+            // A stem that never sounded is not written (docs/audio-engine.md, 10.1).
+            sr.silent = o.peak < silence;
+            result.stems.push_back (sr);
+            if (sr.silent)
+            {
+                o.part.deleteFile();
+                continue;
+            }
+        }
+        o.file.deleteFile();
+        if (! o.part.moveFileTo (o.file))
+        {
+            o.part.deleteFile();
+            result.error = "Cannot rename the WAV file to " + o.file.getFullPathName();
+        }
     }
+    if (stemCount > 0)
+        result.sumResidual = residual;
     return result;
 }
 

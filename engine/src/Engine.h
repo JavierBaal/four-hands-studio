@@ -218,20 +218,50 @@ public:
     // the start; renderExport renders it, with the tail, into the file; endExport goes back to the
     // device. While exporting, the device's callback is off: nothing else processes audio.
 
+    /**
+     * One stem (docs/audio-engine.md, 10.1): a track after its fader, a bus after its fader, or what the
+     * built-in sounds add to the master on their own (their SoundFont reverb and chorus). Every stem is
+     * delayed by what it still lacks to reach the master, so all of them line up with the mix.
+     */
+    struct StemSpec
+    {
+        enum Kind { track, bus, builtIn };
+        juce::File file;
+        Kind kind = track;
+        /** The strip or the bus; unused for builtIn. */
+        int index = 0;
+    };
     struct ExportSpec
     {
+        /** The mix; empty when only stems are wanted. */
         juce::File file;
+        /** Rendered in the same pass as the mix (needs Four Hands' routing). */
+        std::vector<StemSpec> stems;
         /** The song's length; then the tail, until it is silent (below -90 dBFS for half a second) or maxTail. */
         double seconds = 0, maxTail = 10;
         /** 16 (with TPDF dither) or 24. */
         int bits = 24;
         juce::String title, artist;
     };
+    struct StemResult
+    {
+        juce::File file;
+        /** Linear sample peak. */
+        double peak = 0;
+        /** Never above -90 dBFS: no file was written. */
+        bool silent = false;
+    };
     struct ExportResult
     {
         juce::String error;
         bool cancelled = false;
         double seconds = 0;
+        std::vector<StemResult> stems;
+        /**
+         * With stems: the largest difference, sample by sample, between what entered the master's
+         * chain and the sum of the stems (linear). Near 0 when the stems are what reaches the master.
+         */
+        double sumResidual = -1;
     };
     /** Message thread. Returns an error, or an empty string. */
     juce::String beginExport (double rate);
@@ -359,6 +389,8 @@ private:
         std::vector<int> order;
         int instrumentReverb = -1;
         int busesInUse = 0;
+        /** Samples a bus's output still lacks to line up with the master's input (stems). */
+        std::vector<int> busToMaster = std::vector<int> ((size_t) kBuses);
         /** Every bus's input from the strips, and the master's, wait for the slowest path. */
         std::vector<int> busInDelay = std::vector<int> ((size_t) kBuses);
         std::vector<DelayLine> busInLines = std::vector<DelayLine> ((size_t) kBuses);
@@ -390,6 +422,20 @@ private:
     std::vector<BusMix> busMix = std::vector<BusMix> ((size_t) kBuses);
     std::vector<Meter> busMeters = std::vector<Meter> ((size_t) kBuses);
     juce::AudioBuffer<float> busBuffers, masterIn, edgeBuffer;
+
+    // Stems (F2.4, second part): set up by renderExport before its first block and read after each
+    // one. Only the export's thread processes audio then (the device's callback is off).
+    bool stemsOn = false;
+    std::array<int, kStrips> stemOfStrip {};
+    std::array<int, kBuses> stemOfBus {};
+    int stemBuiltIn = -1;
+    /** Two channels per stem, then the master's input, then the built-in sounds' own effects and a scratch pair. */
+    juce::AudioBuffer<float> stemBuffers;
+    std::vector<DelayLine> stemLines;
+    std::vector<int> stemBus;
+    int stemCount = 0;
+    void tapStem (int stem, const float* L, const float* R, int numSamples);
+    void finishStems (Routing& r, int numSamples);
 
     juce::SpinLock statsLock;
     Stats stats;

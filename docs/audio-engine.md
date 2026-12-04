@@ -126,3 +126,14 @@ Approved by Fran on 24/11/2026. *File › Export audio…* (Ctrl+E) or the AI's 
 - **When done:** the files, the integrated loudness (LUFS) and the true peak (dBTP) of the whole export, and *Show in folder*. Nothing is normalised.
 - **Link messages:** `exportBegin {rate}` → `exportReady`; then the song as `midi` and `transport` messages; `export {path, seconds, tail, bits, title, artist}` → `exportStarted`, with events `exportProgress {seconds}` and `exportDone {path, seconds, cancelled, error, lufs, truePeak}`; `exportCancel`. The engine's `hello` says `export: true`.
 - **Tests:** the engine's `--selftest` (both formats, a long song, cancelling), the app's unit tests (`export-plan.test.ts`, `main/export/export.test.ts`) and the real app with the engine (`npm run exportar`).
+
+### 10.1 Stems
+
+Approved by Fran on 04/12/2026 (second part of F2.4). Stems are written **in the same pass as the mix**, so they cost little more than the mix, even with heavy plugins.
+
+- **What a stem is:** a track after its fader and pan (before its bus, without its sends), or a bus after its fader. One more stem, *built-in sounds*, holds what the built-in SoundFont instruments add to the master on their own (their reverb and chorus), which belongs to no track.
+- **Lined up with the mix:** every stem is delayed by what it still lacks to reach the master's input (`Routing::masterInDelay` for tracks and the built-in sounds, `Routing::busToMaster` for each bus), so all files start at the same sample and last as long as the mix, tail included.
+- **They add up:** when the stems are exactly what reaches the master (the buses that go to it, the tracks that go straight to it and the built-in sounds), their sum is what enters the master's chain. The engine checks it block by block and reports the largest difference (`sumResidual`). The master's chain and fader are never in the stems.
+- **Silent stems** (never above −90 dBFS) leave no file and are reported as such.
+- **Link:** `export` takes `stems: [{ path, kind: "track" | "bus" | "builtIn", index }]`, and `path` may be empty for stems alone; `exportDone` adds `stems: [{ path, peak, lufs, silent }]` (dB; the loudness of tracks and buses, from the AI's ear) and `sumResidual` (dB). The engine's `hello` says `stems: true`. Stems need Four Hands' routing.
+- **Tests:** `--selftest` (stems that reach the master against the mix read back from the files, through a bus with 240 samples of latency and a send to a reverb; track stems; stems alone; a cancelled export) and `--render` with `FH_RENDER_STEMS=<folder>` (the built-in sounds' stem, with and without a reverb bus).

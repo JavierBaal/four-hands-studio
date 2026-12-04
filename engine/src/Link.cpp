@@ -195,7 +195,9 @@ juce::var Link::handle (const juce::var& m, Connection& from)
                       // F2.2 part D: buses, and an engine that can route (older ones ignore "routing").
                       { "buses", kBuses },
                       // F2.4: it exports to WAV ("exportBegin", "export", "exportCancel").
-                      { "export", true } });
+                      { "export", true },
+                      // F2.4, second part (04/12/2026): "export" can write stems in the same pass.
+                      { "stems", true } });
 
     if (type == "plugins")
         return pluginList();
@@ -544,9 +546,11 @@ juce::var Link::handle (const juce::var& m, Connection& from)
 
     if (type == "export")
     {
-        // { path, seconds, tail, bits, title, artist }: renders on a thread of its own. Events:
+        // { path, seconds, tail, bits, title, artist, stems }: renders on a thread of its own. Events:
         // "exportProgress" { seconds } a few times a second, then "exportDone" { path, seconds,
-        // cancelled, error, lufs, truePeak } with the engine back on the device.
+        // cancelled, error, lufs, truePeak, stems, sumResidual } with the engine back on the device.
+        // `path` may be empty when `stems` ([{ path, kind: "track" | "bus" | "builtIn", index }]) are
+        // wanted alone (docs/audio-engine.md, 10.1).
         if (! engine.exporting())
             return error ("export", "exportBegin first");
         const auto path = m["path"].toString();
@@ -558,10 +562,27 @@ juce::var Link::handle (const juce::var& m, Connection& from)
         spec.bits = (int) m.getProperty ("bits", 24);
         spec.title = m["title"].toString();
         spec.artist = m["artist"].toString();
-        if (spec.file == juce::File() || spec.seconds <= 0)
+        bool stemsOk = true;
+        if (const auto* list = m["stems"].getArray())
+            for (const auto& item : *list)
+            {
+                Engine::StemSpec st;
+                const auto stemPath = item["path"].toString();
+                const auto kind = item["kind"].toString();
+                if (! juce::File::isAbsolutePath (stemPath) || (kind != "track" && kind != "bus" && kind != "builtIn"))
+                {
+                    stemsOk = false;
+                    break;
+                }
+                st.file = juce::File (stemPath);
+                st.kind = kind == "track" ? Engine::StemSpec::track : kind == "bus" ? Engine::StemSpec::bus : Engine::StemSpec::builtIn;
+                st.index = (int) item.getProperty ("index", 0);
+                spec.stems.push_back (st);
+            }
+        if ((spec.file == juce::File() && spec.stems.empty()) || ! stemsOk || spec.seconds <= 0)
         {
             engine.endExport();
-            return error ("export", "A full path and a length are needed");
+            return error ("export", "A full path (or stems with theirs) and a length are needed");
         }
         exporter.addJob ([this, spec] {
             const auto result = engine.renderExport (spec, [this] (double seconds) {
@@ -570,21 +591,40 @@ juce::var Link::handle (const juce::var& m, Connection& from)
             juce::MessageManager::callAsync ([this, spec, result] {
                 // What the export measured, read before the engine goes back to the device.
                 double lufs = -100, truePeak = -120;
-                for (const auto& r : engine.analysis())
+                const auto measured = engine.analysis();
+                auto db = [] (double linear) { return linear > 1e-9 ? std::round (200.0 * std::log10 (linear)) / 10.0 : -120.0; };
+                for (const auto& r : measured)
                     if (r.key == Engine::kMasterChain)
                     {
                         lufs = std::round (r.integrated * 10.0) / 10.0;
-                        truePeak = r.truePeak > 1e-9 ? std::round (200.0 * std::log10 (r.truePeak)) / 10.0 : -120.0;
+                        truePeak = db (r.truePeak);
                     }
+                // Each stem: its sample peak and, for tracks and buses, the loudness the AI's ear measured.
+                juce::Array<juce::var> stems;
+                for (size_t i = 0; i < result.stems.size() && i < spec.stems.size(); ++i)
+                {
+                    const auto& st = spec.stems[i];
+                    const int key = st.kind == Engine::StemSpec::track ? st.index : st.kind == Engine::StemSpec::bus ? Engine::kBusChain + st.index : -1;
+                    double stemLufs = -100;
+                    for (const auto& r : measured)
+                        if (key >= 0 && r.key == key)
+                            stemLufs = std::round (r.integrated * 10.0) / 10.0;
+                    stems.add (obj ({ { "path", result.stems[i].file.getFullPathName() },
+                                      { "peak", db (result.stems[i].peak) },
+                                      { "lufs", stemLufs },
+                                      { "silent", result.stems[i].silent } }));
+                }
                 engine.endExport();
                 notify (obj ({ { "type", "event" },
                                { "event", "exportDone" },
-                               { "path", spec.file.getFullPathName() },
+                               { "path", spec.file == juce::File() ? juce::String() : spec.file.getFullPathName() },
                                { "seconds", result.seconds },
                                { "cancelled", result.cancelled },
                                { "error", result.error },
                                { "lufs", lufs },
-                               { "truePeak", truePeak } }));
+                               { "truePeak", truePeak },
+                               { "stems", stems },
+                               { "sumResidual", result.sumResidual >= 0 ? juce::var (db (result.sumResidual)) : juce::var() } }));
             });
         });
         return obj ({ { "type", "exportStarted" } });
