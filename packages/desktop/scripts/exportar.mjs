@@ -152,6 +152,54 @@ if (dir && first.stage === "done") {
   check("a cancelled export leaves nothing", cancelled.stage === "failed" && fs.readdirSync(dir).length === before, `${cancelled.stage}: ${fs.readdirSync(dir).join(", ")}`);
 }
 
+// F2.4, second part: stems (docs/audio-engine.md, 10.1). By groups (the default), then only the
+// Mix bus without the mix: that one adds up to what enters the Master, and the window says so.
+async function exportStems(pick) {
+  await win.keyboard.press("Control+e");
+  if (!(await until(async () => (await stageNow()) === "choose", 5000))) return { stage: "not opened", text: "" };
+  // The window remembers Stems while the app is open: tick it only if it is not.
+  await win.evaluate(() => document.querySelector(".expstembox") || [...document.querySelectorAll(".expdlg .exptop")].find((b) => b.textContent.includes("Stems"))?.click());
+  await until(() => win.evaluate(() => !!document.querySelector(".expstembox")), 3000);
+  if (pick) await win.evaluate(pick);
+  const chosen = await win.evaluate(() => document.querySelector(".expstembox")?.textContent ?? "");
+  await until(async () => (await clickButton("Exportar")) && (await stageNow()) === "running", 30000);
+  await until(async () => ["done", "failed"].includes(await stageNow()), 300000);
+  const stage = await stageNow();
+  const text = await win.evaluate(() => document.querySelector(".expdlg")?.textContent ?? "");
+  await win.keyboard.press("Escape");
+  await until(async () => (await stageNow()) === null, 3000);
+  return { stage, text, chosen };
+}
+if (dir) {
+  const groups = await exportStems();
+  check("stems by groups: done", groups.stage === "done", groups.text);
+  const stemDir = fs.readdirSync(dir).map((f) => path.join(dir, f)).find((f) => fs.statSync(f).isDirectory() && f.endsWith(" - stems"));
+  check("stems in a folder of their own", !!stemDir, fs.readdirSync(dir).join(", "));
+  if (stemDir) {
+    const stems = fs.readdirSync(stemDir).sort();
+    console.log("     stems:", stems.join(", "));
+    const mixFile = path.join(dir, `${path.basename(stemDir).replace(/ - stems$/, "")}.wav`);
+    const mix = readWav(mixFile);
+    const read = stems.map((f) => readWav(path.join(stemDir, f)));
+    check("numbered, the groups of the demo", stems[0]?.startsWith("01 ") && stems.some((f) => /Strings\.wav$/.test(f)) && stems.some((f) => /Brass & Choir\.wav$/.test(f)) && !stems.some((f) => /Mix bus/.test(f)), stems.join(", "));
+    check("every stem as long as the mix, 48 kHz, 24 bit", read.every((w) => Math.abs(w.seconds - mix.seconds) < 0.001 && w.rate === 48000 && w.bits === 24), read.map((w) => w.seconds).join(", ") + ` mix ${mix.seconds}`);
+    check("every stem written sounds", read.every((w) => w.peak > 0.0001), read.map((w) => w.peak.toFixed(4)).join(", "));
+    check("the window says why groups do not add up exactly", /No suman exactamente la mezcla: Mix bus/.test(groups.chosen), groups.chosen);
+  }
+  const before = fs.readdirSync(dir).filter((f) => f.endsWith(".wav")).length;
+  const sum = await exportStems(() => {
+    const click = (sel, text) => [...document.querySelectorAll(sel)].find((b) => b.textContent.trim() === text)?.click();
+    click(".expdlg .explink", "Ninguna");
+    click(".expdlg .explink", "Ninguno");
+    [...document.querySelectorAll(".expdlg .expstem")].find((b) => b.textContent.startsWith("Mix bus"))?.click();
+    [...document.querySelectorAll(".expdlg .expstem.mix")][0]?.click();
+  });
+  check("the Mix bus alone adds up to the mix", sum.stage === "done" && /Suman la mezcla \(diferencia −?\d/.test(sum.text), sum.text);
+  const residual = Number((/diferencia (−?[\d,.]+) dB/.exec(sum.text)?.[1] ?? "0").replace("−", "-").replace(",", "."));
+  check("their sum and the mix differ by less than -90 dB", residual < -90, String(residual));
+  check("without the mix, no new mix file", fs.readdirSync(dir).filter((f) => f.endsWith(".wav")).length === before, fs.readdirSync(dir).join(", "));
+}
+
 // The engine plays again after exporting.
 const status = await win.evaluate(() => window.fh.engineStatus());
 check("the engine is still running", status.state === "ready", JSON.stringify(status));

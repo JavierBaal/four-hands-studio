@@ -23,6 +23,7 @@ import type { SoundBankInfo } from "../shared/protocol.js";
 import { activeTrack } from "./context.js";
 import { barRange } from "./music.js";
 import type { Replica } from "./replica.js";
+import { checkSum, stemPlan, type StemKey } from "../shared/stems.js";
 
 export type SoundStatus = "loading" | "ready" | "none" | "error";
 
@@ -386,7 +387,7 @@ export class AudioLayer {
    * proposal is not in it). Stops playback. Says why not when the engine is not ready for it: the
    * built-in sounds or a track's plugin still loading in the engine.
    */
-  exportPlan(kind: ExportRangeKind): { plan: ExportPlan } | { error: "empty" | "engine" | "sounds" | "plugins"; tracks?: string[] } {
+  exportPlan(kind: ExportRangeKind, stems?: { keys: readonly StemKey[]; builtInName: string }): { plan: ExportPlan } | { error: "empty" | "engine" | "sounds" | "plugins"; tracks?: string[] } {
     const song = this.replica.song;
     const range = exportRange(song, kind);
     if (!range) return { error: "empty" };
@@ -404,6 +405,11 @@ export class AudioLayer {
       external: this.externalStrips(),
       metronomeStrip: this.strips.of(METRONOME_KEY, 15),
     });
+    // Stems (F2.4, second part): which strip or bus each one is, in the engine.
+    if (stems && stems.keys.length) {
+      this.syncBuses();
+      plan.stems = { list: stemPlan(song, stems.keys, (t) => this.stripOf(t), (id) => this.busIndexOf(id), stems.builtInName), sums: checkSum(song, new Set(stems.keys)).sums };
+    }
     return { plan };
   }
 

@@ -14,7 +14,7 @@ You cannot hear. Four Hands gives you an ear on the audio instead: `analyze_mix`
 3. **Read `analyze_mix`** with the target. Read the overview (`get_song_overview`) too: tracks, buses, effects and where each track goes.
 4. **Fix one thing at a time, biggest first,** in one intervention, and say what and why in a sentence each.
 5. **Ask the user to play again and measure again.** Compare with the previous reading. Undo what did not help.
-6. **Deliver with `export_audio`** when the user asks for the file ("pásamelo en MP3", "expórtalo"): WAV and MP3 by default, `quality: "cd"` for a CD or a distributor. It renders offline with every plugin and reports the file's LUFS and true peak: tell the user whether that meets the destination. It never normalises; reaching the target is the mix's job.
+6. **Deliver with `export_audio`** when the user asks for the file ("pásamelo en MP3", "expórtalo"): WAV and MP3 by default, `quality: "cd"` for a CD or a distributor. It renders offline with every plugin and reports the file's LUFS and true peak: tell the user whether that meets the destination. It never normalises; reaching the target is the mix's job. **Stems**, when the user wants to go on in another program or send the mix to mastering ("sácame los stems"): `stems: "groups"` for group stems (the usual ones), `"tracks"` to rebuild the mix elsewhere, or the names they ask for. Tell them whether the stems add up to the mix: group stems before a mix bus with a compressor do not exactly, and that is normal.
 
 ## What to fix, in this order
 

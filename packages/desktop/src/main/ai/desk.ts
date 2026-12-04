@@ -107,7 +107,8 @@ import type { EnginePlugin } from "../../shared/engine.js";
 import type { BankPreset } from "../../shared/soundbank-info.js";
 import { type LibraryCard, type LibraryStore, cardText, emptyCard, newCardId, parseKeyswitches, parseRange, parseResponse } from "../../shared/library-cards.js";
 import { SkillError, type SkillSource, skillText, skillsFooter, skillsListText } from "./skills.js";
-import type { ExportResult, WavQuality } from "../../shared/export.js";
+import type { ExportResult, ExportedStems, StemRequest, WavQuality } from "../../shared/export.js";
+import { type SumCheck, checkSum, resolveStems, stemChoices } from "../../shared/stems.js";
 import { DEFAULT_WINDOW, type WindowInfo, bankText, chainText, effectText, instrumentsText, mixText, overviewText, paletteItem, spanText, userContextText } from "./texts.js";
 
 export type ToolReply = { ok: true; text: string } | { ok: false; error: string };
@@ -151,7 +152,7 @@ export interface AiDeskOptions {
    * F2.4: export_audio. Renders the song (or its loop) to files; the window builds what the engine
    * plays. Absent without the app's window.
    */
-  exportAudio?: (choices: { range: "song" | "loop"; wav: WavQuality | null; mp3: boolean; title?: string | undefined }) => Promise<ExportResult>;
+  exportAudio?: (choices: { range: "song" | "loop"; wav: WavQuality | null; mp3: boolean; title?: string | undefined; stems?: StemRequest | undefined }) => Promise<ExportResult>;
   now?: () => number;
   /** 5 minutes (docs/mcp.md, 5.1). */
   autoCloseMs?: number;
@@ -1893,8 +1894,22 @@ export class AiDesk {
       if (!["wav", "mp3", "both"].includes(format)) throw new MusicError("format is 'wav', 'mp3' or 'both'");
       if (quality !== "studio" && quality !== "cd") throw new MusicError("quality is 'studio' or 'cd'");
       const wav: WavQuality = quality === "cd" ? { rate: 44100, bits: 16 } : { rate: 48000, bits: 24 };
-      const result = await this.options.exportAudio({ range, wav: format === "mp3" ? null : wav, mp3: format !== "wav", title: this.str(args, "title", false) });
-      return exportText(result, range);
+      // Stems (F2.4, second part): a shortcut or names, read against the song as it is.
+      let stems: StemRequest | undefined;
+      if (args.stems !== undefined) {
+        const ask = args.stems;
+        if (typeof ask !== "string" && !(Array.isArray(ask) && ask.every((x) => typeof x === "string"))) throw new MusicError("stems is 'groups', 'tracks', 'sum' or a list of track and bus names");
+        const found = resolveStems(this.song, ask as string | string[]);
+        if ("unknown" in found) {
+          const { tracks, buses } = stemChoices(this.song);
+          throw new MusicError(`No track or bus called ${found.unknown.map((n) => `'${n}'`).join(", ")}. Tracks: ${tracks.map((c) => c.name).join(", ") || "none"}. Buses: ${buses.map((c) => c.name).join(", ") || "none"}`);
+        }
+        if (!found.keys.length) throw new MusicError("No stems to write: the song has no tracks or buses that sound here");
+        stems = { keys: found.keys, mix: args.with_mix !== false, quality: wav };
+      }
+      // Stems are WAV at the quality asked for, even when the mix is MP3 only.
+      const result = await this.options.exportAudio({ range, wav: format === "mp3" ? null : wav, mp3: format !== "wav", title: this.str(args, "title", false), stems });
+      return exportText(result, range, stems ? checkSum(this.song, new Set(stems.keys)) : undefined);
     },
 
     list_effect_parameters: async (_conn, args) => {
@@ -2098,7 +2113,7 @@ function describeTrack(song: Song, id: string): string {
 }
 
 /** F2.4: export_audio's answer, or why not (in words the AI can pass on). */
-export function exportText(result: ExportResult, range: "song" | "loop"): string {
+export function exportText(result: ExportResult, range: "song" | "loop", sum?: SumCheck): string {
   if (result.cancelled) throw new MusicError("The user cancelled the export. Nothing was written");
   if (!result.ok) {
     const why = result.error ?? "unknown error";
@@ -2113,6 +2128,29 @@ export function exportText(result: ExportResult, range: "song" | "loop"): string
   return [
     `Exported the ${range === "loop" ? "loop" : "whole song"} (${length} with the tail):`,
     ...result.files.map((f) => `- ${f.path} (${f.format === "wav" ? "WAV" : "MP3 320 kbps"}, ${mb(f.bytes)})`),
-    `Integrated loudness ${result.lufs.toFixed(1)} LUFS, true peak ${result.truePeak.toFixed(1)} dBTP. Not normalised.`,
+    ...(result.files.length ? [`Integrated loudness ${result.lufs.toFixed(1)} LUFS, true peak ${result.truePeak.toFixed(1)} dBTP. Not normalised.`] : []),
+    ...(result.stems ? stemsText(result.stems, sum) : []),
   ].join("\n");
+}
+
+/** The stems' part of export_audio's answer: where, each with its loudness, and whether they add up. */
+function stemsText(stems: ExportedStems, sum: SumCheck | undefined): string[] {
+  const written = stems.files.filter((f) => !f.silent);
+  const silent = stems.files.filter((f) => f.silent);
+  const why =
+    !sum || sum.sums
+      ? `They add up to the mix before the Master${stems.residual !== null ? ` (largest difference ${stems.residual.toFixed(1)} dB)` : ""}.`
+      : sum.reason === "twice"
+        ? `They do not add up to the mix: ${sum.inner} also sounds inside ${sum.outer}.`
+        : sum.reason === "missing"
+          ? `They do not add up to the mix: ${sum.name} is in no stem.`
+          : sum.reason === "changed"
+            ? `They do not add up to the mix exactly: ${sum.bus} changes the sound after the stems (its effects or fader), as with any group stems.`
+            : "";
+  return [
+    `${written.length} stems (WAV, lined up from the start, without the Master's effects) in ${stems.folder}:`,
+    ...written.map((f) => `- ${f.path.split(/[\\/]/).pop()}: ${f.lufs !== null ? `${f.lufs.toFixed(1)} LUFS, ` : ""}peak ${f.peak.toFixed(1)} dBFS`),
+    ...(silent.length ? [`Not written (they never sounded): ${silent.map((f) => f.name).join(", ")}.`] : []),
+    why,
+  ];
 }

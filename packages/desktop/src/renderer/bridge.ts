@@ -7,7 +7,7 @@ import { ENGINE_OFF, type EngineLoadResult, type EngineMidiEvent, type EnginePlu
 import { NO_SOUND_PREFS, type SoundPrefs } from "../shared/sound-catalog.js";
 import { type LibraryCard, type LibraryCatalog, cleanCard } from "../shared/library-cards.js";
 import { SongDocument, USER, runCommands, type Song } from "@fourhands/core";
-import { checkSum, stemChoices, stemFileName, stemsFolderName } from "../shared/stems.js";
+import { checkSum, stemChoices, stemFileName, stemsFolderName, type StemKey } from "../shared/stems.js";
 import type { ExportDefaults, ExportPlan, ExportProgress, ExportRangeKind, ExportRequest, ExportResult, ExportedStem } from "../shared/export.js";
 import { type AiApply, type AiState, type AiTone, DEFAULT_AI_APPLY, DEFAULT_AI_TONE, type FileState, type FolderKind, type Folders, type MenuAction, type ToolKind, NO_AI, type PatchMessage, type Reply, type Request, type SkillCardInfo, type SkillImportResult, type Snapshot, type SoundBankInfo, type ViewInfo, undoStateOf } from "../shared/protocol.js";
 
@@ -144,7 +144,7 @@ export interface Bridge {
   /** Shows the file in the system's file manager. */
   exportShow(file: string): void;
   /** The AI's export_audio: the main process asks the window for what the engine plays. */
-  onExportPlanRequest(listener: (request: { id: number; range: ExportRangeKind }) => void): () => void;
+  onExportPlanRequest(listener: (request: { id: number; range: ExportRangeKind; stems?: StemKey[] }) => void): () => void;
   exportPlanReply(reply: { id: number; plan: ExportPlan | null; error?: string }): void;
   /** Ajustes › Carpetas › Tu nombre: the artist of exported files. */
   userName(): Promise<string>;

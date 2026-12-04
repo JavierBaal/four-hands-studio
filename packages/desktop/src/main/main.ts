@@ -29,7 +29,8 @@ import { type EngineLevels, type EngineLoad, engineLoad } from "../shared/mix.js
 import type { EngineLoadResult, EngineMidiEvent, EnginePlugin, EngineSoundsResult } from "../shared/engine.js";
 import { CATEGORIES, RECENT_MAX, type SoundCategory, type SoundPrefs } from "../shared/sound-catalog.js";
 import { Worker } from "node:worker_threads";
-import { type ExportDefaults, type ExportProgress, type ExportRequest, type ExportResult, type WavQuality, WAV_QUALITIES } from "../shared/export.js";
+import { type ExportDefaults, type ExportProgress, type ExportRequest, type ExportResult, type StemRequest, type WavQuality, WAV_QUALITIES } from "../shared/export.js";
+import type { StemKey } from "../shared/stems.js";
 import { type ExportDeps, ExportJob } from "./export/job.js";
 import { defaultExportFolder } from "./export/files.js";
 import type { Mp3Message } from "./export/mp3-worker.js";
@@ -826,6 +827,7 @@ async function runExport(request: ExportRequest, by: "window" | "ai"): Promise<E
       files: result.files.map((f) => ({ format: f.format, bytes: f.bytes })),
       lufs: result.lufs,
       truePeak: result.truePeak,
+      ...(result.stems ? { stems: result.stems.files.length, stemsSilent: result.stems.files.filter((f) => f.silent).length, stemsSum: result.stems.sums, stemsResidual: result.stems.residual } : {}),
     });
     return result;
   } finally {
@@ -837,7 +839,7 @@ async function runExport(request: ExportRequest, by: "window" | "ai"): Promise<E
 let planAsked = 0;
 const planWaiting = new Map<number, (reply: { plan: ExportRequest["plan"] | null; error?: string }) => void>();
 
-function planFromWindow(range: ExportRequest["range"]): Promise<{ plan: ExportRequest["plan"] | null; error?: string }> {
+function planFromWindow(range: ExportRequest["range"], stems?: StemKey[]): Promise<{ plan: ExportRequest["plan"] | null; error?: string }> {
   if (!win) return Promise.resolve({ plan: null, error: "no window" });
   const id = ++planAsked;
   return new Promise((resolve) => {
@@ -849,19 +851,19 @@ function planFromWindow(range: ExportRequest["range"]): Promise<{ plan: ExportRe
       clearTimeout(timer);
       resolve(reply);
     });
-    win!.webContents.send(CH.exportPlanRequest, { id, range });
+    win!.webContents.send(CH.exportPlanRequest, { id, range, ...(stems ? { stems } : {}) });
   });
 }
 
-async function exportForAi(choices: { range: "song" | "loop"; wav: WavQuality | null; mp3: boolean; title?: string | undefined }): Promise<ExportResult> {
+async function exportForAi(choices: { range: "song" | "loop"; wav: WavQuality | null; mp3: boolean; title?: string | undefined; stems?: StemRequest | undefined }): Promise<ExportResult> {
   const failed = (error: string): ExportResult => ({ ok: false, error, files: [], seconds: 0, lufs: -100, truePeak: -120 });
   if (exportJob) return failed("An export is already under way");
   if (!engine || engine.current.state !== "ready") return failed("The audio engine is not running");
   // The engine may still be loading the built-in sounds or a track's plugin: wait for it a while.
-  let made = await planFromWindow(choices.range);
+  let made = await planFromWindow(choices.range, choices.stems?.keys);
   for (let waited = 0; !made.plan && /sounds|plugins still loading/.test(made.error ?? "") && waited < 30; waited++) {
     await new Promise((r) => setTimeout(r, 1000));
-    made = await planFromWindow(choices.range);
+    made = await planFromWindow(choices.range, choices.stems?.keys);
   }
   if (!made.plan) return failed(made.error ?? "no plan");
   const song = songs?.snapshot().song;

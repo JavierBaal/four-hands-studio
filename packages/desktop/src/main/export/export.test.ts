@@ -121,8 +121,14 @@ class FakeEngine implements ExportEngine {
         if (this.behaviour.die) return this.emit({ type: "event", event: "engineLost" });
         if (this.behaviour.hold) return;
         this.emit({ type: "event", event: "exportProgress", seconds: 0.5 });
-        fs.writeFileSync(String(m.path), wav(4800, m.bits === 16 ? 16 : 24));
-        this.emit({ type: "event", event: "exportDone", path: m.path, seconds: 1.4, cancelled: false, error: "", lufs: -15.8, truePeak: -1.4 });
+        if (m.path) fs.writeFileSync(String(m.path), wav(4800, m.bits === 16 ? 16 : 24));
+        // Stems: index 99 never sounds (no file), as the engine does with a silent stem.
+        const stems = ((m.stems ?? []) as Array<{ path: string; kind: string; index: number }>).map((st, i) => {
+          const silent = st.index === 99;
+          if (!silent) fs.writeFileSync(st.path, wav(4800, 24));
+          return { path: st.path, peak: silent ? -120 : -6 - i, lufs: st.kind === "builtIn" ? -100 : -20 - i, silent };
+        });
+        this.emit({ type: "event", event: "exportDone", path: m.path, seconds: 1.4, cancelled: false, error: "", lufs: -15.8, truePeak: -1.4, ...(stems.length ? { stems, sumResidual: -142.3 } : {}) });
       }, 5);
       return { type: "exportStarted" };
     }
@@ -226,5 +232,65 @@ describe("export: the whole export", () => {
     expect(fs.readdirSync(path.join(dir, "Exportaciones"))).toEqual([]);
 
     expect(await new ExportJob(request({ wav: null, mp3: false }), deps(new FakeEngine())).run()).toMatchObject({ ok: false });
+  });
+
+  // F2.4, second part: stems (docs/audio-engine.md, 10.1).
+  const stemPlanOf = (sums: boolean) => ({
+    list: [
+      { name: "Bass (Double Bass)", kind: "track" as const, index: 4 },
+      { name: "Strings", kind: "bus" as const, index: 2 },
+      { name: "Muted", kind: "track" as const, index: 99 },
+      { name: "Reverb de los sonidos de serie", kind: "builtIn" as const, index: 0 },
+    ],
+    sums,
+  });
+
+  it("writes the stems in a folder of their own, in the same pass as the mix", async () => {
+    const engine = new FakeEngine();
+    const base = request();
+    const result = await new ExportJob({ ...base, stems: { keys: ["t:t5", "b:b3"], mix: true }, plan: { ...base.plan, stems: stemPlanOf(true) } }, deps(engine)).run();
+    expect(result.ok).toBe(true);
+    expect(result.files.map((f) => path.basename(f.path))).toEqual(["Invasion.wav", "Invasion.mp3"]);
+    const folder = path.join(dir, "Exportaciones", "Invasion - stems");
+    expect(engine.asked[1]!.stems).toEqual([
+      { path: path.join(folder, "01 Bass (Double Bass).wav"), kind: "track", index: 4 },
+      { path: path.join(folder, "02 Strings.wav"), kind: "bus", index: 2 },
+      { path: path.join(folder, "03 Muted.wav"), kind: "track", index: 99 },
+      { path: path.join(folder, "04 Reverb de los sonidos de serie.wav"), kind: "builtIn", index: 0 },
+    ]);
+    expect(result.stems).toMatchObject({ folder, sums: true, residual: -142.3 });
+    expect(result.stems!.files.map((f) => [f.name, f.lufs, f.silent])).toEqual([
+      ["Bass (Double Bass)", -20, false],
+      ["Strings", -21, false],
+      ["Muted", -22, true],
+      ["Reverb de los sonidos de serie", null, false],
+    ]);
+    expect(fs.readdirSync(folder).sort()).toEqual(["01 Bass (Double Bass).wav", "02 Strings.wav", "04 Reverb de los sonidos de serie.wav"]);
+  });
+
+  it("stems alone: no mix and no MP3; a second export gets a folder of its own", async () => {
+    const engine = new FakeEngine();
+    const base = request();
+    const ask = { ...base, stems: { keys: ["t:t5" as const], mix: false }, plan: { ...base.plan, stems: stemPlanOf(false) } };
+    const result = await new ExportJob(ask, deps(engine)).run();
+    expect(result.ok).toBe(true);
+    expect(result.files).toEqual([]);
+    expect(engine.asked[1]!.path).toBe("");
+    // They do not add up to the mix: no difference to show.
+    expect(result.stems).toMatchObject({ sums: false, residual: null });
+    const again = await new ExportJob(ask, deps(new FakeEngine())).run();
+    expect(path.basename(again.stems!.folder)).toBe("Invasion - stems (2)");
+    expect(fs.readdirSync(path.join(dir, "Exportaciones")).sort()).toEqual(["Invasion - stems", "Invasion - stems (2)"]);
+  });
+
+  it("a cancelled stems export leaves no folder behind", async () => {
+    const engine = new FakeEngine({ hold: true });
+    const base = request();
+    const job = new ExportJob({ ...base, stems: { keys: ["t:t5"], mix: true }, plan: { ...base.plan, stems: stemPlanOf(true) } }, deps(engine));
+    const running = job.run();
+    await new Promise((r) => setTimeout(r, 20));
+    job.cancel();
+    expect(await running).toMatchObject({ ok: false, cancelled: true });
+    expect(fs.readdirSync(path.join(dir, "Exportaciones"))).toEqual([]);
   });
 });

@@ -13,6 +13,15 @@ export function defaultExportFolder(songsDir: string): string {
   return path.join(songsDir, EXPORTS_FOLDER);
 }
 
+/** A folder name not in use yet: "Invasion - stems", then "Invasion - stems (2)"… */
+export function freeFolderName(parent: string, name: string, exists: (file: string) => boolean): string {
+  if (!exists(path.join(parent, name))) return name;
+  for (let n = 2; ; n++) {
+    const next = `${name} (${n})`;
+    if (!exists(path.join(parent, next))) return next;
+  }
+}
+
 /**
  * The first base name free for every format of this export: "Invasion", then "Invasion (2)"…
  * The WAV and the MP3 of one export always share it.

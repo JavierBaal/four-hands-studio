@@ -969,6 +969,44 @@ describe("export_audio (F2.4)", () => {
     // Exporting does not touch the song.
     expect(session.handle({ type: "undo" })).toBeDefined();
   });
+
+  it("writes stems: a shortcut or names, and says where, how loud and whether they add up (F2.4, second part)", async () => {
+    exportCalls.length = 0;
+    const first = session.song.tracks[session.song.trackOrder[0]!]!;
+    const folder = "C:\\Users\\fran\\Documents\\Four Hands\\Exportaciones\\Dilatacion - stems";
+    exportAnswer = {
+      ok: true,
+      files: [],
+      seconds: 75.94,
+      lufs: -14.2,
+      truePeak: -1.1,
+      stems: {
+        folder,
+        files: [
+          { name: first.name, path: `${folder}\\01 ${first.name}.wav`, lufs: -19.25, peak: -4.2, silent: false },
+          { name: "Reverb de los sonidos de serie", path: `${folder}\\02 Reverb de los sonidos de serie.wav`, lufs: null, peak: -22.4, silent: false },
+          { name: "Mudo", path: `${folder}\\03 Mudo.wav`, lufs: null, peak: -120, silent: true },
+        ],
+        sums: true,
+        residual: -142.3,
+      },
+    };
+    const r = await desk.callAsync("c1", "export_audio", { stems: "groups", with_mix: false, format: "mp3" });
+    if (!r.ok) throw new Error(r.error);
+    expect(exportCalls[0]).toMatchObject({ wav: null, mp3: true, stems: { mix: false, quality: { rate: 48000, bits: 24 } } });
+    expect((exportCalls[0] as { stems: { keys: string[] } }).stems.keys.length).toBeGreaterThan(0);
+    expect(r.text).toMatch(/2 stems \(WAV, lined up from the start, without the Master's effects\) in .*Dilatacion - stems:/);
+    expect(r.text).toMatch(/-19\.3 LUFS, peak -4\.2 dBFS/);
+    expect(r.text).toMatch(/Not written \(they never sounded\): Mudo\./);
+    expect(r.text).toMatch(/They add up to the mix before the Master \(largest difference -142\.3 dB\)\./);
+    expect(r.text).not.toMatch(/Integrated loudness/);
+
+    await desk.callAsync("c1", "export_audio", { stems: [first.name.toUpperCase()] });
+    expect(exportCalls[1]).toMatchObject({ stems: { keys: [`t:${first.id}`], mix: true } });
+    const unknown = await desk.callAsync("c1", "export_audio", { stems: ["Trompas de Jericó"] });
+    expect(unknown.ok ? "" : unknown.error).toMatch(/No track or bus called 'Trompas de Jericó'\. Tracks: /);
+    expect(exportCalls).toHaveLength(2);
+  });
 });
 
 describe("insert effects for the AI (F2.2 part C)", () => {

@@ -126,3 +126,51 @@ export function stemFileName(position: number, name: string): string {
   const clean = name.replace(/[\\/:*?"<>|]+/g, " ").replace(/\s+/g, " ").trim() || "Stem";
   return `${String(position).padStart(2, "0")} ${clean}.wav`;
 }
+
+/** One stem as the engine gets it (docs/audio-engine.md, 10.1), with the name of its file. */
+export interface EngineStem {
+  name: string;
+  kind: "track" | "bus" | "builtIn";
+  /** The track's strip or the bus's index in the engine; 0 for the built-in sounds. */
+  index: number;
+}
+
+/**
+ * The chosen stems in the console's order (tracks, then buses), and last the built-in sounds' own
+ * reverb and chorus when a track plays a built-in sound: it belongs to no track, and without it the
+ * stems would not add up. If it never sounds, the engine writes no file.
+ */
+export function stemPlan(song: Song, keys: readonly StemKey[], stripOf: (track: Track) => number, busIndex: (id: string) => number, builtInName: string): EngineStem[] {
+  const want = new Set(keys);
+  const { tracks, buses } = stemChoices(song);
+  const out: EngineStem[] = [];
+  for (const c of tracks) if (want.has(c.key)) out.push({ name: c.name, kind: "track", index: stripOf(song.tracks[c.id]!) });
+  for (const c of buses) if (want.has(c.key)) out.push({ name: c.name, kind: "bus", index: busIndex(c.id) });
+  const builtIn = song.trackOrder.some((id) => song.tracks[id] && !song.tracks[id]!.output);
+  if (out.length && builtIn) out.push({ name: builtInName, kind: "builtIn", index: 0 });
+  return out;
+}
+
+/**
+ * What the AI asks for in export_audio: "groups", "tracks", "sum" (what reaches the Master) or
+ * names of tracks and buses (case and accents do not matter).
+ */
+export function resolveStems(song: Song, ask: string | readonly string[]): { keys: StemKey[] } | { unknown: string[] } {
+  if (typeof ask === "string") {
+    const kind = ask.trim().toLowerCase();
+    if (kind === "groups") return { keys: groupsChoice(song) };
+    if (kind === "tracks") return { keys: tracksChoice(song) };
+    if (kind === "sum") return { keys: sumChoice(song) };
+    return resolveStems(song, [ask]);
+  }
+  const fold = (x: string) => x.normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase();
+  const { tracks, buses } = stemChoices(song);
+  const keys: StemKey[] = [];
+  const unknown: string[] = [];
+  for (const name of ask) {
+    const hit = [...tracks, ...buses].find((c) => fold(c.name) === fold(name));
+    if (!hit) unknown.push(name);
+    else if (!keys.includes(hit.key)) keys.push(hit.key);
+  }
+  return unknown.length ? { unknown } : { keys };
+}

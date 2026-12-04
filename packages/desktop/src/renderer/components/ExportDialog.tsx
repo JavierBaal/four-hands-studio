@@ -57,7 +57,7 @@ export function ExportDialog({ audio }: { audio: AudioLayer }) {
   const [artist, setArtist] = useState("");
   const [folder, setFolder] = useState("");
   const [stage, setStage] = useState<Stage>({ kind: "choose" });
-  // Stems (F2.4, second part): off when the window opens; ticked, what reaches the Master.
+  // Stems (F2.4, second part): remembered while the app is open; each opening ticks the groups again.
   const [stemsOn, setStemsOn] = useState(false);
   const [picked, setPicked] = useState<ReadonlySet<StemKey>>(new Set());
   const [withMix, setWithMix] = useState(true);
@@ -84,8 +84,8 @@ export function ExportDialog({ audio }: { audio: AudioLayer }) {
   // The AI's export_audio (F2.4, E3): the main process asks for what the engine plays.
   useEffect(
     () =>
-      bridge.onExportPlanRequest(({ id, range }) => {
-        const made = audio.exportPlan(range);
+      bridge.onExportPlanRequest(({ id, range, stems }) => {
+        const made = audio.exportPlan(range, stems ? { keys: stems, builtInName: t("expStemsBuiltInName") } : undefined);
         bridge.exportPlanReply("plan" in made ? { id, plan: made.plan } : { id, plan: null, error: made.error === "plugins" ? `plugins still loading: ${(made.tracks ?? []).join(", ")}` : made.error });
       }),
     [],
@@ -115,13 +115,13 @@ export function ExportDialog({ audio }: { audio: AudioLayer }) {
   const engine = audio.engineStatus.state;
   const base = exportBaseName(title);
   const mixOn = !stemsOn || withMix;
-  const names = mixOn ? [...(wavOn || stemsOn ? [`${base}.wav`] : []), ...(mp3 ? [`${base}.mp3`] : [])] : [];
+  const names = mixOn ? [...(wavOn ? [`${base}.wav`] : []), ...(mp3 ? [`${base}.mp3`] : [])] : [];
   const stemSum = stemsOn ? checkSum(song, picked) : null;
 
   const start = async () => {
-    if (!stemsOn && !wavOn && !mp3) return setStage({ kind: "choose", problem: t("expNeedFormat") });
+    if ((!stemsOn || withMix) && !wavOn && !mp3) return setStage({ kind: "choose", problem: t("expNeedFormat") });
     if (stemsOn && picked.size === 0) return setStage({ kind: "choose", problem: t("expStemsEmpty") });
-    const made = audio.exportPlan(range);
+    const made = audio.exportPlan(range, stemsOn ? { keys: [...picked], builtInName: t("expStemsBuiltInName") } : undefined);
     if ("error" in made) {
       const problem = made.error === "plugins" ? t("expWaitPlugins", { tracks: (made.tracks ?? []).join(", ") }) : made.error === "sounds" ? t("expWaitSounds") : made.error === "empty" ? t("expEmpty") : t("expEngineOff");
       return setStage({ kind: "choose", problem });
@@ -129,10 +129,10 @@ export function ExportDialog({ audio }: { audio: AudioLayer }) {
     setStage({ kind: "running", progress: null, mp3, title: title.trim() || base });
     const result = await bridge.exportAudio({
       range,
-      // Stems are WAV: with them, the quality chosen for WAV serves for every file.
-      wav: wavOn || stemsOn ? wav : null,
+      wav: wavOn ? wav : null,
       mp3: mp3 && mixOn,
-      stems: stemsOn ? { keys: [...picked], mix: withMix } : undefined,
+      // Stems are WAV, at the quality chosen for WAV.
+      stems: stemsOn ? { keys: [...picked], mix: withMix, quality: wav } : undefined,
       title: title.trim(),
       artist: artist.trim(),
       folder: defaults && folder === defaults.defaultFolder ? undefined : folder,
@@ -248,7 +248,7 @@ export function ExportDialog({ audio }: { audio: AudioLayer }) {
                 {t("cancel")}
               </button>
               {engine === "ready" ? (
-                <button className="btn pri" disabled={!whole || (stemsOn ? picked.size === 0 : !wavOn && !mp3)} onClick={() => void start()}>
+                <button className="btn pri" disabled={!whole || (stemsOn && picked.size === 0) || (mixOn && !wavOn && !mp3)} onClick={() => void start()}>
                   {t("expGo")}
                 </button>
               ) : (
@@ -402,22 +402,34 @@ function sumText(t: Translate, check: SumCheck, song: Song, lang: "es" | "en"): 
  * The Stems option (F2.4, second part; ESTUDIO_MEZCLA_MASTER.md, S1–S2): ticks for tracks and for
  * buses, as in Studio One, the shortcut that picks what adds up to the mix, and the mix itself.
  */
-function StemsSection(props: { song: Song; on: boolean; setOn: (on: boolean) => void; picked: ReadonlySet<StemKey>; setPicked: (k: ReadonlySet<StemKey>) => void; withMix: boolean; setWithMix: (on: boolean) => void; check: SumCheck | null }) {
+function StemsSection(props: {
+  song: Song;
+  on: boolean;
+  setOn: (on: boolean) => void;
+  picked: ReadonlySet<StemKey>;
+  setPicked: (next: ReadonlySet<StemKey> | ((before: ReadonlySet<StemKey>) => ReadonlySet<StemKey>)) => void;
+  withMix: boolean;
+  setWithMix: (on: boolean) => void;
+  check: SumCheck | null;
+}) {
   const { t, lang } = useApp();
   const { song, on, picked, setPicked, check } = props;
   const { tracks, buses } = stemChoices(song);
   const builtIn = song.trackOrder.some((id) => song.tracks[id] && !song.tracks[id]!.output);
   const masterFx = (song.masterInserts ?? []).filter((x) => !x.bypass).map((x) => insertName(x, lang === "es" ? "es" : "en"));
-  const toggle = (k: StemKey) => {
-    const next = new Set(picked);
-    if (!next.delete(k)) next.add(k);
-    setPicked(next);
-  };
-  const setGroup = (group: StemChoice[], all: boolean) => {
-    const next = new Set(picked);
-    for (const c of group) all ? next.add(c.key) : next.delete(c.key);
-    setPicked(next);
-  };
+  // From the latest choice, not the one this render saw: two quick clicks both count.
+  const toggle = (k: StemKey) =>
+    setPicked((before) => {
+      const next = new Set(before);
+      if (!next.delete(k)) next.add(k);
+      return next;
+    });
+  const setGroup = (group: StemChoice[], all: boolean) =>
+    setPicked((before) => {
+      const next = new Set(before);
+      for (const c of group) all ? next.add(c.key) : next.delete(c.key);
+      return next;
+    });
   const count = picked.size + (builtIn ? 1 : 0) + (props.withMix ? 1 : 0);
   const group = (label: string, items: StemChoice[], allLabel: string, noneLabel: string) =>
     items.length > 0 && (

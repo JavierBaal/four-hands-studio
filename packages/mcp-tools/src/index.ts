@@ -15,7 +15,7 @@
 import { z } from "zod";
 
 /** Bumped whenever a tool, its parameters or its meaning changes. The app refuses other bridges. */
-export const TOOLS_VERSION = 25;
+export const TOOLS_VERSION = 26;
 
 /**
  * Track colours by name (H3.2). The app's palette (desktop/src/shared/track-colors.ts) has the same
@@ -202,12 +202,18 @@ export const TOOLS: readonly ToolDefinition[] = [
       "'format': 'wav', 'mp3' (320 kbps) or 'both' (default). 'quality' for the WAV: 'studio' (48 kHz, 24 bit, the default) or 'cd' (44.1 kHz, 16 bit). " +
       "The files go to the user's Exportaciones folder (Documents/Four Hands), named after the song, never over an earlier export. " +
       "It answers where they are, how long, and their integrated loudness (LUFS) and true peak (dBTP). It never changes the song and never normalises the volume. " +
-      "Only when the user asks for a file: it takes about as long as the song, and the engine is silent meanwhile. To judge the mix, use analyze_mix; this delivers it.",
+      "Only when the user asks for a file: it takes about as long as the song, and the engine is silent meanwhile. To judge the mix, use analyze_mix; this delivers it. " +
+      "'stems' also writes stems in the same pass (WAV only, in a folder '<song> - stems', all lined up from the start, without the Master's effects): " +
+      "'groups' (what goes into the bus where everything meets: the group and effect buses, and the tracks that go straight there; the usual stems for mastering or another program), " +
+      "'tracks' (every track after its fader without its sends, and the buses that make sound from sends, such as reverbs), 'sum' (exactly what reaches the Master), or a list of track and bus names. " +
+      "The built-in sounds' own reverb comes as one more stem. The answer says whether they add up to the mix and why not. 'with_mix': false leaves the mix out.",
     inputSchema: {
       range: z.enum(["song", "loop"]).optional().describe("'song' (default) or 'loop': the loop the user set"),
       format: z.enum(["wav", "mp3", "both"]).optional().describe("Default 'both'"),
       quality: z.enum(["studio", "cd"]).optional().describe("The WAV's: 'studio' 48 kHz/24 bit (default) or 'cd' 44.1 kHz/16 bit"),
       title: z.string().max(200).optional().describe("The title in the files and their name; default the song's title"),
+      stems: z.union([z.enum(["groups", "tracks", "sum"]), z.array(z.string().max(200)).max(500)]).optional().describe("Also write stems: 'groups', 'tracks', 'sum' or names of tracks and buses"),
+      with_mix: z.boolean().optional().describe("With stems: also the mix (default true)"),
     },
     annotations: write,
   },

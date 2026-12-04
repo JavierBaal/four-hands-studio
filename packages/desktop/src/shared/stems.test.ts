@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { SongDocument, USER, addBus, addInsert, addTrack, setOutput, setSend, starterSong, updateBus, updateTrack, type Song } from "@fourhands/core";
-import { checkSum, groupsChoice, stemChoices, stemFileName, stemsFolderName, sumChoice, tracksChoice, type StemKey } from "./stems.js";
+import { checkSum, groupsChoice, resolveStems, stemChoices, stemFileName, stemPlan, stemsFolderName, sumChoice, tracksChoice, type StemKey } from "./stems.js";
 
 /**
  * Piano (t1) straight to the Master with a send to Reverb (b1); Violines (t2) and Violas (t3) into
@@ -89,6 +89,31 @@ describe("stems (F2.4, second part)", () => {
     expect(sumChoice(s)).toEqual(["b:b3"]);
     expect(groupsChoice(s)).toEqual(["t:t1", "b:b1", "b:b2"]);
     expect(checkSum(s, new Set(groupsChoice(s)))).toEqual({ sums: false, reason: "changed", name: "Piano", bus: "Mix bus", busId: "b3", group: false });
+  });
+
+  it("tells the engine each stem in the console's order, and the built-in sounds' reverb last", () => {
+    const s = song();
+    const plan = stemPlan(s, ["b:b2", "t:t1", "b:b1"], (t) => ({ t1: 0, t2: 1, t3: 2 })[t.id]!, (id) => ({ b1: 0, b2: 1 })[id]!, "Reverb de serie");
+    expect(plan).toEqual([
+      { name: "Piano", kind: "track", index: 0 },
+      { name: "Reverb", kind: "bus", index: 0 },
+      { name: "Cuerdas", kind: "bus", index: 1 },
+      { name: "Reverb de serie", kind: "builtIn", index: 0 },
+    ]);
+    // Every track through a plugin: no built-in stem.
+    const doc = new SongDocument(s, { now: () => 0 });
+    doc.transact({ actor: USER, label: "plugins" }, (tx) => {
+      for (const id of ["t1", "t2", "t3"]) updateTrack(tx, id, { output: "external" });
+    });
+    expect(stemPlan(doc.song, ["b:b1"], () => 0, () => 0, "x").map((x) => x.kind)).toEqual(["bus"]);
+  });
+
+  it("reads what the AI asks for: a shortcut or names", () => {
+    const s = song();
+    expect(resolveStems(s, "groups")).toEqual({ keys: groupsChoice(s) });
+    expect(resolveStems(s, "tracks")).toEqual({ keys: tracksChoice(s) });
+    expect(resolveStems(s, ["cuerdas", "PIANO"])).toEqual({ keys: ["b:b2", "t:t1"] });
+    expect(resolveStems(s, ["Cuerdas", "Trompas"])).toEqual({ unknown: ["Trompas"] });
   });
 
   it("names files as the console shows them", () => {

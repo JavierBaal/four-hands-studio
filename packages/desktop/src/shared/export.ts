@@ -3,7 +3,7 @@
  * gets back. The engine renders the song offline; the main process writes the files.
  */
 import type { EngineMidiEvent, EngineTransportPoint } from "./engine.js";
-import type { StemKey } from "./stems.js";
+import type { EngineStem, StemKey } from "./stems.js";
 
 export type ExportRangeKind = "song" | "loop";
 
@@ -28,6 +28,8 @@ export interface ExportPlan {
   transport: EngineTransportPoint[];
   /** The range's length; the tail comes after. */
   seconds: number;
+  /** The stems, for the engine (stemPlan), and whether they add up to the mix (checkSum). */
+  stems?: { list: EngineStem[]; sums: boolean } | undefined;
 }
 
 /** The choices of the export window (and of the AI's export_audio). */
@@ -50,6 +52,8 @@ export interface ExportChoices {
 export interface StemRequest {
   keys: StemKey[];
   mix: boolean;
+  /** The stems' WAV quality (the mix's, when it is a WAV too). */
+  quality?: WavQuality | undefined;
 }
 
 export interface ExportedStem {
