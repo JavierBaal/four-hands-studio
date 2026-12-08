@@ -237,6 +237,13 @@ public:
         juce::File file;
         /** Rendered in the same pass as the mix (needs Four Hands' routing). */
         std::vector<StemSpec> stems;
+        /**
+         * Measure without playing (docs/audio-engine.md, 10.2): no file, only the AI's ear. What
+         * sounds before `measureFrom` (seconds into the render) prepares reverbs, delays and
+         * compressors but is not measured.
+         */
+        bool measureOnly = false;
+        double measureFrom = 0;
         /** The song's length; then the tail, until it is silent (below -90 dBFS for half a second) or maxTail. */
         double seconds = 0, maxTail = 10;
         /** 16 (with TPDF dither) or 24. */

@@ -11,7 +11,7 @@ import { chunks } from "../../audio/export-plan.js";
 import { exportBaseName } from "../../shared/export.js";
 import { freeBaseName, freeFolderName } from "./files.js";
 
-type Reply = Record<string, unknown> & { type: string };
+export type Reply = Record<string, unknown> & { type: string };
 
 export interface ExportEngine {
   request(message: Record<string, unknown>): Promise<Reply>;

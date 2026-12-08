@@ -136,4 +136,14 @@ Approved by Fran on 04/12/2026 (second part of F2.4). Stems are written **in the
 - **They add up:** when the stems are exactly what reaches the master (the buses that go to it, the tracks that go straight to it and the built-in sounds), their sum is what enters the master's chain. The engine checks it block by block and reports the largest difference (`sumResidual`). The master's chain and fader are never in the stems.
 - **Silent stems** (never above −90 dBFS) leave no file and are reported as such.
 - **Link:** `export` takes `stems: [{ path, kind: "track" | "bus" | "builtIn", index }]`, and `path` may be empty for stems alone; `exportDone` adds `stems: [{ path, peak, lufs, silent }]` (dB; the loudness of tracks and buses, from the AI's ear) and `sumResidual` (dB). The engine's `hello` says `stems: true`. Stems need Four Hands' routing.
-- **Tests:** `--selftest` (stems that reach the master against the mix read back from the files, through a bus with 240 samples of latency and a send to a reverb; track stems; stems alone; a cancelled export) and `--render` with `FH_RENDER_STEMS=<folder>` (the built-in sounds' stem, with and without a reverb bus).
+- **Tests (stems):** `--selftest` (stems that reach the master against the mix read back from the files, through a bus with 240 samples of latency and a send to a reverb; track stems; stems alone; a cancelled export) and `--render` with `FH_RENDER_STEMS=<folder>` (the built-in sounds' stem, with and without a reverb bus).
+
+### 10.2 Measuring without playing
+
+Approved by Fran on 04/12/2026 (ESTUDIO_MEZCLA_MASTER.md, 4), built on 08/12/2026. The AI checks a change of its own without asking the user to play.
+
+- **The export's render with no file:** `export` with `measure: true` renders the song, or some bars, offline with every plugin, through the AI's ear only. It measures exactly what an export would (same loudness to a tenth of a LU).
+- **Preparation:** for some bars, the window starts the render two bars earlier and passes `from` (seconds). The engine waits for the ear to measure what came before, resets it and goes on once the reset is applied, so the preparation sounds (reverbs, delays and compressors start as they would) and is not measured. Some bars render without a tail; the whole song, with it.
+- **The answer:** `measureDone { seconds, cancelled, error, analysis }`, where `analysis` is the `analysis` reply. It travels with the event because going back to the device prepares the ear again, which forgets it. The app keeps it as the current measurement, marked as a render, as it keeps a playback's.
+- **Never while the user plays or records:** the window refuses to build the plan. The bridge gives `analyze_mix` with `render` 20 minutes, as `export_audio`.
+- **Tests:** `--selftest` (a measurement equals an export's loudness and writes nothing; a loud note in the preparation leaves a quiet note's measurement alone) and `npm run exportar` (Claude measures the demo through a real MCP client, as loud as its export, some bars, and not while playing).

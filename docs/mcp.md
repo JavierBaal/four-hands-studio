@@ -116,7 +116,7 @@ All read-only; none needs an intervention.
 | `get_history` | The signed history, newest first |
 | `list_instruments` | The sounds a track can use: the built-in palette with each instrument's real range and how each sound behaves (attack, whether it sustains, release), the user's banks, and the plugin instruments the engine hosts |
 | `get_levels` | The levels each track and bus reached in the last playback, measured in the engine after its fader |
-| `analyze_mix` | What the last playback sounded like, read together with the score: loudness towards a destination (LUFS), true peak, tonal balance, stereo width, sections, and which parts mask each other in which bars |
+| `analyze_mix` | What the last playback sounded like, read together with the score: loudness towards a destination (LUFS), true peak, tonal balance, stereo width, sections, and which parts mask each other in which bars. With `render: true` (tools version 27, 08/12/2026) it measures without playing: the engine renders the song, or the bars asked for with two bars before them, offline and measures that (docs/audio-engine.md, 10.2); never while the user plays or records, and the status chip says "Claude is measuring the mix" meanwhile |
 | `list_effect_parameters` | An effect's parameters and current values: Four Hands' own effects with their ranges, or a plugin's own list from the engine |
 | `list_skills` | Name, description and origin (built-in or the user's) of the active skills. Cheap: metadata only |
 | `load_skill` | A skill's instructions and its list of reference files; with `file`, one reference |

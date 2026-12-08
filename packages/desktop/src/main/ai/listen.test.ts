@@ -81,4 +81,10 @@ describe("the AI's ear (F2.3, 04/11/2026)", () => {
     expect(mixReport(song(), null, { target: TARGETS.none! })).toMatch(/Nothing measured yet/);
     expect(mixReport(song(), ctx(), { target: TARGETS.none!, fromBar: 20, toBar: 24 })).toMatch(/Nothing measured in c\. 20–24/);
   });
+
+  it("says when the measurement comes from a render without playing (F2.4, second part)", () => {
+    const text = mixReport(song(), { ...ctx(), source: "render" as const, renderMs: 4200 }, { target: TARGETS.none! });
+    expect(text).toMatch(/the AI's ear · a render without playing \(18:30 UTC, took 4\.2 s\)/);
+    expect(mixReport(song(), null, { target: TARGETS.none! })).toMatch(/Call analyze_mix with render: true to measure without playing/);
+  });
 });

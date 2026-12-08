@@ -10,10 +10,10 @@ You cannot hear. Four Hands gives you an ear on the audio instead: `analyze_mix`
 ## The loop
 
 1. **Ask what it is for.** A destination sets the loudness: streaming (−14 LUFS, true peak −1), cinema or TV (−23 LUFS, −1; −24 in the US), or none (balance only). The user may want their own ("−16 and −1.5"): pass `lufs` and `true_peak`. If they do not say, mix for balance and ask before chasing loudness.
-2. **Ask the user to play** the song (or the section) through Four Hands and stop. Only what was played is measured.
+2. **Measure.** If the user has just played the song (or the section), read that. Otherwise, or to check your own change, measure without playing: `analyze_mix` with `render: true`, and `bars` for the part you changed when the song is long or has heavy plugins (it takes up to as long as the part; the answer says how long). It never runs while the user plays: if they are playing, read the last playback or wait.
 3. **Read `analyze_mix`** with the target. Read the overview (`get_song_overview`) too: tracks, buses, effects and where each track goes.
 4. **Fix one thing at a time, biggest first,** in one intervention, and say what and why in a sentence each.
-5. **Ask the user to play again and measure again.** Compare with the previous reading. Undo what did not help.
+5. **Measure again** (`render: true`, the same bars) and compare with the previous reading. Undo what did not help. Ask the user to listen: they hear what you cannot.
 6. **Deliver with `export_audio`** when the user asks for the file ("pásamelo en MP3", "expórtalo"): WAV and MP3 by default, `quality: "cd"` for a CD or a distributor. It renders offline with every plugin and reports the file's LUFS and true peak: tell the user whether that meets the destination. It never normalises; reaching the target is the mix's job. **Stems**, when the user wants to go on in another program or send the mix to mastering ("sácame los stems"): `stems: "groups"` for group stems (the usual ones), `"tracks"` to rebuild the mix elsewhere, or the names they ask for. Tell them whether the stems add up to the mix: group stems before a mix bus with a compressor do not exactly, and that is normal.
 
 ## What to fix, in this order

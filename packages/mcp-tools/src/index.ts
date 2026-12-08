@@ -15,7 +15,7 @@
 import { z } from "zod";
 
 /** Bumped whenever a tool, its parameters or its meaning changes. The app refuses other bridges. */
-export const TOOLS_VERSION = 26;
+export const TOOLS_VERSION = 27;
 
 /**
  * Track colours by name (H3.2). The app's palette (desktop/src/shared/track-colors.ts) has the same
@@ -183,13 +183,15 @@ export const TOOLS: readonly ToolDefinition[] = [
       "and true peak against a target, its stereo width and phase, its tonal balance in seven bands against a balanced mix, the loudness of each section, " +
       "how loud each track and bus is while it plays and where its energy is, and which parts fight in the same band, in which bars. " +
       "Targets: 'streaming' (-14 LUFS, true peak -1), 'cinema' (-23 LUFS, -1; TV too), 'none' (balance only, the default), or the user's own with 'lufs' and 'true_peak'. " +
-      "'bars' narrows it to '37-44' or a section's name. It only knows what was played: ask the user to play the song (or the part) and stop, then call it; after a change, the same again. " +
+      "'bars' narrows it to '37-44' or a section's name. By default it reads what the user last played. 'render': true measures without playing: the engine renders the song (or those bars, with two bars before them so reverbs and compressors start as they would) offline with every plugin and measures that; " +
+      "use it to check your own change without asking the user to play. It takes up to as long as the part with heavy plugins (the answer says how long), the engine is silent meanwhile, and it never runs while the user plays or records: measure the bars you changed, not the whole song, when the song is long. " +
       "A meter, not ears: it does not hear timbre or taste. Fix from the score first when you can (an octave, a voicing, another instrument), then mix (set_mix, effects). Read-only.",
     inputSchema: {
       target: z.string().optional().describe("'streaming', 'cinema' or 'none' (default)"),
       lufs: z.number().min(-40).max(-5).optional().describe("The user's own integrated loudness target, in LUFS"),
       true_peak: z.number().min(-6).max(0).optional().describe("The user's own true peak ceiling, in dBTP"),
       bars: z.string().optional().describe("Only these bars ('37-44') or this section ('Coro')"),
+      render: z.boolean().optional().describe("Measure without playing: render the song or those bars offline first"),
     },
     annotations: readOnly,
   },

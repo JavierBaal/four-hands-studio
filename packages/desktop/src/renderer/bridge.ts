@@ -144,8 +144,8 @@ export interface Bridge {
   /** Shows the file in the system's file manager. */
   exportShow(file: string): void;
   /** The AI's export_audio: the main process asks the window for what the engine plays. */
-  onExportPlanRequest(listener: (request: { id: number; range: ExportRangeKind; stems?: StemKey[] }) => void): () => void;
-  exportPlanReply(reply: { id: number; plan: ExportPlan | null; error?: string }): void;
+  onExportPlanRequest(listener: (request: { id: number; range: ExportRangeKind; stems?: StemKey[]; measure?: { from?: number; to?: number } }) => void): () => void;
+  exportPlanReply(reply: { id: number; plan: ExportPlan | null; error?: string | undefined; measureFrom?: number }): void;
   /** Ajustes › Carpetas › Tu nombre: the artist of exported files. */
   userName(): Promise<string>;
   setUserName(name: string): Promise<string>;

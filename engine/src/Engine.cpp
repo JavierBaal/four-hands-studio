@@ -1227,8 +1227,8 @@ Engine::ExportResult Engine::renderExport (const ExportSpec& spec, const std::fu
         result.error = "beginExport first";
         return result;
     }
-    const bool wantMix = spec.file != juce::File();
-    if (! wantMix && spec.stems.empty())
+    const bool wantMix = spec.file != juce::File() && ! spec.measureOnly;
+    if (! wantMix && spec.stems.empty() && ! spec.measureOnly)
     {
         result.error = "Nothing to export";
         return result;
@@ -1289,7 +1289,7 @@ Engine::ExportResult Engine::renderExport (const ExportSpec& spec, const std::fu
             return result;
         outputs.push_back (std::move (o));
     }
-    for (size_t i = 0; i < spec.stems.size(); ++i)
+    for (size_t i = 0; i < (spec.measureOnly ? 0 : spec.stems.size()); ++i)
     {
         Output o;
         o.file = spec.stems[i].file;
@@ -1305,7 +1305,7 @@ Engine::ExportResult Engine::renderExport (const ExportSpec& spec, const std::fu
     }
 
     // Stems: which track or bus feeds each one, and their delay lines, sized for this routing.
-    stemCount = (int) spec.stems.size();
+    stemCount = spec.measureOnly ? 0 : (int) spec.stems.size();
     stemOfStrip.fill (-1);
     stemOfBus.fill (-1);
     stemBuiltIn = -1;
@@ -1353,6 +1353,8 @@ Engine::ExportResult Engine::renderExport (const ExportSpec& spec, const std::fu
     juce::AudioBuffer<float> block (2, blockSize), out (2, blockSize);
     juce::Random dither;
     juce::int64 done = 0, quiet = 0, reported = 0;
+    const auto measureFrom = spec.measureOnly ? (juce::int64) std::llround (juce::jmax (0.0, spec.measureFrom) * sampleRate) : (juce::int64) 0;
+    bool measuring = measureFrom == 0;
     while (true)
     {
         if (exportCancelled.load())
@@ -1366,6 +1368,18 @@ Engine::ExportResult Engine::renderExport (const ExportSpec& spec, const std::fu
         // so the export's measurements are whole.
         for (int waited = 0; analyzer.backlog() > 8 && waited < 2000; ++waited)
             juce::Thread::sleep (1);
+        if (! measuring && done >= measureFrom)
+        {
+            // The preparation is over: the ear forgets it before the first measured block. Wait
+            // for it to measure what came before and to apply the reset, so no block is lost.
+            for (int waited = 0; analyzer.backlog() > 0 && waited < 5000; ++waited)
+                juce::Thread::sleep (1);
+            resetLevels();
+            analyzer.wake();
+            for (int waited = 0; ! analyzer.resetApplied() && waited < 5000; ++waited)
+                juce::Thread::sleep (1);
+            measuring = true;
+        }
         const int n = blockSize;
         {
             const juce::SpinLock::ScopedLockType sl (lock);

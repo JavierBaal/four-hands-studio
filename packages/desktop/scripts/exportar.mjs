@@ -200,6 +200,36 @@ if (dir) {
   check("without the mix, no new mix file", fs.readdirSync(dir).filter((f) => f.endsWith(".wav")).length === before, fs.readdirSync(dir).join(", "));
 }
 
+// F2.4, second part (08/12/2026): Claude measures without playing, through a real MCP client.
+if (dir) {
+  const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
+  const { StdioClientTransport } = await import("@modelcontextprotocol/sdk/client/stdio.js");
+  const bridgeEntry = path.join(appDir, "..", "bridge", "dist", "pkg", "server", "index.mjs");
+  const client = new Client({ name: "claude-ai", version: "e2e" });
+  await client.connect(new StdioClientTransport({ command: process.execPath, args: [bridgeEntry], env, stderr: "pipe" }));
+  const call = async (name, args = {}) => {
+    const r = await client.callTool({ name, arguments: args });
+    return { ok: !r.isError, text: r.content?.map((c) => c.text).join("\n") ?? "" };
+  };
+  const t1 = Date.now();
+  const whole = await call("analyze_mix", { render: true, target: "streaming" });
+  console.log(`     measured the song in ${((Date.now() - t1) / 1000).toFixed(1)} s`);
+  const lufs = Number(/(-?\d+\.\d) LUFS integrated/.exec(whole.text)?.[1] ?? NaN);
+  const exported = Number((/(−?[\d,]+)LUFS/.exec(first.text)?.[1] ?? "").replace("−", "-").replace(",", "."));
+  check("Claude measures the song without playing", whole.ok && /a render without playing/.test(whole.text), whole.text.slice(0, 400));
+  check("the same loudness as the export", Math.abs(lufs - exported) <= 0.2, `${lufs} against ${exported}`);
+  const some = await call("analyze_mix", { render: true, bars: "9-12" });
+  check("and some bars, with their own report", some.ok && /a render without playing/.test(some.text) && /in those bars/.test(some.text), some.text.slice(0, 400));
+  // While the user plays, it says so and does not take the sound card.
+  await win.keyboard.press("Space");
+  await win.waitForTimeout(800);
+  const playing = await call("analyze_mix", { render: true, bars: "1-2" });
+  check("never while the user plays", !playing.ok && /The user is playing or recording/.test(playing.text), playing.text);
+  await win.keyboard.press("Space");
+  await win.waitForTimeout(500);
+  await client.close();
+}
+
 // The engine plays again after exporting.
 const status = await win.evaluate(() => window.fh.engineStatus());
 check("the engine is still running", status.state === "ready", JSON.stringify(status));

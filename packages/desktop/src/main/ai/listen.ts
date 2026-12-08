@@ -14,6 +14,9 @@ export interface AnalysisContext {
   /** Each track's strip and each bus's place in the engine, as they were when it was measured. */
   strips: Record<string, number>;
   buses: Record<string, number>;
+  /** F2.4, second part: measured from an offline render (analyze_mix with render), and how long it took. */
+  source?: "render";
+  renderMs?: number;
 }
 
 const n1 = (v: number) => (Number.isFinite(v) && v > -99 ? v.toFixed(1) : "silent");
@@ -52,18 +55,20 @@ export interface MixReportOptions {
 export function mixReport(song: Song, ctx: AnalysisContext | null, options: MixReportOptions): string {
   const master = ctx?.analysis.master;
   if (!ctx || !master || master.frames.length === 0)
-    return "Nothing measured yet: the engine listens while the song plays. Ask the user to play the song (or the part you care about) through the audio engine and stop; then call analyze_mix again.";
+    return "Nothing measured yet: the engine listens while the song plays. Call analyze_mix with render: true to measure without playing, or ask the user to play the song (or the part you care about) and stop; then call analyze_mix again.";
   const toPpq = (bar: number) => barStart(song.meter, bar) / PPQ;
   const fromPpq = options.fromBar ? toPpq(options.fromBar) : -Infinity;
   const untilPpq = options.toBar ? toPpq(options.toBar + 1) : Infinity;
   const cut = <T extends { ppq: number }>(frames: readonly T[]) => framesIn(frames, fromPpq, untilPpq);
   const masterFrames = cut(master.frames);
-  if (masterFrames.length === 0) return `Nothing measured in ${bars(options.fromBar ?? 1, options.toBar ?? options.fromBar ?? 1)}: the last playback did not go through those bars. Ask the user to play them.`;
+  if (masterFrames.length === 0)
+    return `Nothing measured in ${bars(options.fromBar ?? 1, options.toBar ?? options.fromBar ?? 1)}: the last ${ctx.source === "render" ? "render" : "playback"} did not go through those bars. Call analyze_mix with render and those bars, or ask the user to play them.`;
 
   const lines: string[] = [];
   const cov = coverage(song, masterFrames);
   const when = new Date(ctx.at).toISOString().slice(11, 16);
-  lines.push(`Four Hands · the AI's ear · last playback (${when} UTC), measured after each fader: bars ${cov.text}${options.fromBar ? " (the bars you asked for)" : ""}, ${masterFrames.length} s.`);
+  const source = ctx.source === "render" ? `a render without playing (${when} UTC, took ${((ctx.renderMs ?? 0) / 1000).toFixed(1)} s)` : `last playback (${when} UTC)`;
+  lines.push(`Four Hands · the AI's ear · ${source}, measured after each fader: bars ${cov.text}${options.fromBar ? " (the bars you asked for)" : ""}, ${masterFrames.length} s.`);
   if (ctx.analysis.gaps > 0) lines.push(`(${ctx.analysis.gaps} audio blocks could not be measured: the computer was busy. The figures are close, not exact.)`);
 
   // The master against the target. Integrated loudness is the engine's own (gated, the whole playback);

@@ -127,6 +127,14 @@ private:
     bool writing = false;
     std::atomic<int> dropped { 0 };
     std::atomic<bool> resetWanted { false };
+
+public:
+    /** A reset asked for has been applied (offline measuring waits for it before going on). */
+    bool resetApplied() const { return ! resetWanted.load(); }
+    /** Have the analysis thread look now instead of at its next 20 ms turn. */
+    void wake() { notify(); }
+
+private:
     std::atomic<double> rate { 48000 };
 
     std::mutex lock; // guards `channels` against results()

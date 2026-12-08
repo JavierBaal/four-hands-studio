@@ -84,9 +84,12 @@ export function ExportDialog({ audio }: { audio: AudioLayer }) {
   // The AI's export_audio (F2.4, E3): the main process asks for what the engine plays.
   useEffect(
     () =>
-      bridge.onExportPlanRequest(({ id, range, stems }) => {
-        const made = audio.exportPlan(range, stems ? { keys: stems, builtInName: t("expStemsBuiltInName") } : undefined);
-        bridge.exportPlanReply("plan" in made ? { id, plan: made.plan } : { id, plan: null, error: made.error === "plugins" ? `plugins still loading: ${(made.tracks ?? []).join(", ")}` : made.error });
+      bridge.onExportPlanRequest(({ id, range, stems, measure }) => {
+        // F2.4, second part: the AI measures without playing; the same plan, never while playing.
+        const made = measure ? audio.measurePlan(measure.from !== undefined && measure.to !== undefined ? { from: measure.from, to: measure.to } : undefined) : audio.exportPlan(range, stems ? { keys: stems, builtInName: t("expStemsBuiltInName") } : undefined);
+        const error = "plan" in made ? undefined : made.error === "plugins" ? `plugins still loading: ${(made.tracks ?? []).join(", ")}` : made.error;
+        if (!("plan" in made)) return bridge.exportPlanReply({ id, plan: null, error });
+        bridge.exportPlanReply("measureFrom" in made ? { id, plan: made.plan, measureFrom: made.measureFrom as number } : { id, plan: made.plan });
       }),
     [],
   );

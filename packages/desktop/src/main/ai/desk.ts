@@ -152,6 +152,8 @@ export interface AiDeskOptions {
    * F2.4: export_audio. Renders the song (or its loop) to files; the window builds what the engine
    * plays. Absent without the app's window.
    */
+  /** F2.4, second part: renders the song or some bars offline and measures them (analyze_mix with render). */
+  measureMix?: (bars?: { from: number; to: number }) => Promise<{ ok: true; seconds: number; ms: number } | { ok: false; error: string }>;
   exportAudio?: (choices: { range: "song" | "loop"; wav: WavQuality | null; mp3: boolean; title?: string | undefined; stems?: StemRequest | undefined }) => Promise<ExportResult>;
   now?: () => number;
   /** 5 minutes (docs/mcp.md, 5.1). */
@@ -249,6 +251,7 @@ export class AiDesk {
   private window: WindowInfo = DEFAULT_WINDOW;
   private mark: AiMark | null = null;
   private reading: { name: string; timer: unknown } | null = null;
+  private measuring: string | null = null;
   private markSeq = 0;
   private readonly now: () => number;
   private readonly setTimer: (fn: () => void, ms: number) => unknown;
@@ -331,7 +334,7 @@ export class AiDesk {
         end: iv.end,
       });
     }
-    return { clients: [...clients.values()], reading: this.reading?.name ?? null, writing, mark: this.mark, skillsUsed: [...this.skillsUsed], recent: [...this.recent] };
+    return { clients: [...clients.values()], reading: this.reading?.name ?? null, measuring: this.measuring, writing, mark: this.mark, skillsUsed: [...this.skillsUsed], recent: [...this.recent] };
   }
 
   private nameOf(client: string): string {
@@ -860,22 +863,8 @@ export class AiDesk {
       });
     },
 
-    // F2.3, the AI's ear (04/11/2026).
-    analyze_mix: (_conn, args) => {
-      const song = this.options.session().snapshot().song;
-      const target = this.loudnessTarget(args);
-      const range = this.str(args, "bars", false);
-      let fromBar: number | undefined;
-      let toBar: number | undefined;
-      if (range) {
-        const section = orderedSections(song).find((s) => fold(s.name) === fold(range));
-        const m = /^(\d+)\s*(?:[-–]\s*(\d+))?$/.exec(range.trim());
-        if (section) [fromBar, toBar] = [section.startBar, section.endBar];
-        else if (m) [fromBar, toBar] = [Number(m[1]), Number(m[2] ?? m[1])];
-        else throw new MusicError(`'${range}' is not bars ('37-44') nor a section of the song`);
-      }
-      return mixReport(song, this.options.analysis?.() ?? null, { target, fromBar, toBar });
-    },
+    // F2.3, the AI's ear (04/11/2026); with `render`, asynchronous (asyncHandlers).
+    analyze_mix: (_conn, args) => this.mixReportFor(args),
 
     list_skills: () => skillsListText(this.skillList()),
 
@@ -1831,6 +1820,25 @@ export class AiDesk {
     return { id, changes };
   }
 
+  /** analyze_mix's bars: '37-44' or a section's name. */
+  private barsOf(args: Record<string, unknown>): { fromBar?: number | undefined; toBar?: number | undefined } {
+    const song = this.options.session().snapshot().song;
+    const range = this.str(args, "bars", false);
+    if (!range) return {};
+    const section = orderedSections(song).find((s) => fold(s.name) === fold(range));
+    const m = /^(\d+)\s*(?:[-–]\s*(\d+))?$/.exec(range.trim());
+    if (section) return { fromBar: section.startBar, toBar: section.endBar };
+    if (m) return { fromBar: Number(m[1]), toBar: Number(m[2] ?? m[1]) };
+    throw new MusicError(`'${range}' is not bars ('37-44') nor a section of the song`);
+  }
+
+  private mixReportFor(args: Record<string, unknown>): string {
+    const song = this.options.session().snapshot().song;
+    const target = this.loudnessTarget(args);
+    const { fromBar, toBar } = this.barsOf(args);
+    return mixReport(song, this.options.analysis?.() ?? null, { target, fromBar, toBar });
+  }
+
   /** analyze_mix's target: one of serie, or the user's own (lufs, true_peak). */
   private loudnessTarget(args: Record<string, unknown>): LoudnessTarget {
     const name = fold(this.str(args, "target", false) ?? "none");
@@ -1884,6 +1892,27 @@ export class AiDesk {
 
   /** Tools that may wait for the engine: a plugin effect's parameters. Own effects answer at once. */
   private readonly asyncHandlers: Record<string, (conn: Connection, args: Record<string, unknown>) => Promise<string>> = {
+    // F2.4, second part (08/12/2026): measure without playing, then the same report.
+    analyze_mix: async (conn, args) => {
+      if (args.render !== true) return this.mixReportFor(args);
+      if (!this.options.measureMix) throw new MusicError("This copy of Four Hands cannot measure without playing: ask the user to play the song and stop");
+      const { fromBar, toBar } = this.barsOf(args);
+      // The window says so while the engine is silent (ESTUDIO_MEZCLA_MASTER.md, M4).
+      this.measuring = conn.name;
+      this.emit();
+      let measured: Awaited<ReturnType<NonNullable<AiDeskOptions["measureMix"]>>>;
+      try {
+        measured = await this.options.measureMix(fromBar !== undefined ? { from: fromBar, to: toBar ?? fromBar } : undefined);
+      } finally {
+        this.measuring = null;
+        this.emit();
+      }
+      if (!measured.ok) {
+        if (measured.error === "playing") throw new MusicError("The user is playing or recording: measuring takes the sound card, so it does not interrupt them. Call analyze_mix without render to read the last playback, or try again when they stop");
+        throw new MusicError(`Could not measure without playing (${measured.error})`);
+      }
+      return this.mixReportFor(args);
+    },
     // F2.4: the mix to WAV and MP3, as File > Exportar audio does.
     export_audio: async (_conn, args) => {
       if (!this.options.exportAudio) throw new MusicError("This copy of Four Hands cannot export audio");

@@ -150,6 +150,8 @@ export interface AiState {
   clients: AiClientInfo[];
   /** An AI read the song in the last seconds. */
   reading: string | null;
+  /** An AI is measuring the mix without playing (F2.4, second part): the engine is silent meanwhile. */
+  measuring?: string | null;
   writing: AiWriting[];
   mark: AiMark | null;
   /** Skills an AI loaded since the app opened (the skills panel marks them). */

@@ -4,7 +4,7 @@
  * as one command at the end, so the whole take undoes in one step, and it is never quantized.
  */
 import { currentProposal, songWithProposal } from "./proposals.js";
-import { type Note, OWN_EFFECTS, type PedalSpan, type Song, type Track, PPQ, allInserts, audible, barAt, barStart, busList, orderedSections, reverbLevel } from "@fourhands/core";
+import { type Note, OWN_EFFECTS, type PedalSpan, type Song, type Track, PPQ, allInserts, audible, barAt, barStart, busList, orderedSections, reverbLevel, secondsBetween } from "@fourhands/core";
 import type { Lang, Strings, Translate } from "../shared/i18n.js";
 import { Engine } from "../audio/engine.js";
 import { INITIAL_KEYBOARD, type KeyboardState, keyAction } from "../audio/keyboard.js";
@@ -46,6 +46,9 @@ function loadGuide(): boolean {
     return true;
   }
 }
+
+/** Bars that sound before a measured range without being measured (ESTUDIO_MEZCLA_MASTER.md, M3). */
+const MEASURE_PREPARATION_BARS = 2;
 
 export class AudioLayer {
   readonly player: Player;
@@ -388,11 +391,38 @@ export class AudioLayer {
    * built-in sounds or a track's plugin still loading in the engine.
    */
   exportPlan(kind: ExportRangeKind, stems?: { keys: readonly StemKey[]; builtInName: string }): { plan: ExportPlan } | { error: "empty" | "engine" | "sounds" | "plugins"; tracks?: string[] } {
-    const song = this.replica.song;
-    const range = exportRange(song, kind);
+    const range = exportRange(this.replica.song, kind);
     if (!range) return { error: "empty" };
-    if (this.engineStatus.state !== "ready") return { error: "engine" };
     if (this.player.playing) this.stop();
+    return this.planFor(range, stems);
+  }
+
+  /**
+   * Measuring without playing (F2.4, second part; docs/audio-engine.md, 10.2): the whole song, or
+   * some bars with two bars before them that sound but are not measured (reverbs, delays and
+   * compressors start as they would). Never while the user plays or records: the render takes the
+   * sound card, and the user's playing is theirs.
+   */
+  measurePlan(bars?: { from: number; to: number }): { plan: ExportPlan; measureFrom: number } | { error: "empty" | "engine" | "sounds" | "plugins" | "playing"; tracks?: string[] } {
+    if (this.player.playing) return { error: "playing" };
+    const song = this.replica.song;
+    const whole = exportRange(song, "song");
+    if (!whole) return { error: "empty" };
+    if (!bars) {
+      const made = this.planFor(whole);
+      return "plan" in made ? { plan: made.plan, measureFrom: 0 } : made;
+    }
+    const start = barStart(song.meter, bars.from);
+    const from = barStart(song.meter, Math.max(1, bars.from - MEASURE_PREPARATION_BARS));
+    const to = Math.min(barStart(song.meter, bars.to + 1), Math.max(whole.to, start + 1));
+    if (to <= start) return { error: "empty" };
+    const made = this.planFor({ from, to });
+    return "plan" in made ? { plan: made.plan, measureFrom: secondsBetween(song, from, start) } : made;
+  }
+
+  private planFor(range: { from: number; to: number }, stems?: { keys: readonly StemKey[]; builtInName: string }): { plan: ExportPlan } | { error: "engine" | "sounds" | "plugins"; tracks?: string[] } {
+    const song = this.replica.song;
+    if (this.engineStatus.state !== "ready") return { error: "engine" };
     const audible = audibleTracks(song);
     const tracks = [...audible].map((id) => song.tracks[id]!).filter(Boolean);
     const waiting = tracks.filter((t) => t.output === "plugin" && t.plugin && !this.pluginReady(t.id, t.plugin.id)).map((t) => t.name);

@@ -75,8 +75,8 @@ export function AiChip() {
   return (
     <span className="aichip">
       <span className="chip">
-        <span className={ai.reading ? "dot busy" : "dot ai"} />
-        {ai.reading ? t("aiReading", { name: ai.reading }) : t("aiConnected", { name })}
+        <span className={ai.reading || ai.measuring ? "dot busy" : "dot ai"} />
+        {ai.measuring ? t("aiMeasuring", { name: ai.measuring }) : ai.reading ? t("aiReading", { name: ai.reading }) : t("aiConnected", { name })}
       </span>
     </span>
   );

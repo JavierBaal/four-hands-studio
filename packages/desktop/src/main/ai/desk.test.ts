@@ -43,6 +43,9 @@ const exportCalls: unknown[] = [];
 let exportAnswer: ExportResult = { ok: true, files: [], seconds: 0, lufs: -100, truePeak: -120 };
 let tone: "direct" | "gentle" = "direct";
 let apply: "direct" | "proposal" = "direct";
+/** F2.4, second part: what analyze_mix with render asked to measure, and what the measurement answers. */
+const measureCalls: unknown[] = [];
+let measureAnswer: { ok: true; seconds: number; ms: number } | { ok: false; error: string } = { ok: false, error: "playing" };
 
 async function open(file = DILATACION): Promise<void> {
   session = await SongSession.open(
@@ -76,6 +79,10 @@ async function open(file = DILATACION): Promise<void> {
     exportAudio: async (choices) => {
       exportCalls.push(choices);
       return exportAnswer;
+    },
+    measureMix: async (bars) => {
+      measureCalls.push(bars);
+      return measureAnswer;
     },
   });
   desk.connect("c1", "claude-ai");
@@ -1190,6 +1197,28 @@ describe("analyze_mix for the AI (F2.3)", () => {
     expect(fail("analyze_mix", { target: "vinilo" })).toMatch(/Unknown target 'vinilo'/);
     expect(fail("analyze_mix", { bars: "por ahí" })).toMatch(/is not bars/);
     expect(fail("analyze_mix", { lufs: -2 })).toMatch(/lufs goes from -40 to -5/);
+  });
+
+  it("measures without playing: the song or some bars, never while the user plays (F2.4, second part)", async () => {
+    measureCalls.length = 0;
+    measureAnswer = { ok: false, error: "playing" };
+    const playing = await desk.callAsync("c1", "analyze_mix", { render: true, bars: "9-12" });
+    expect(playing.ok ? "" : playing.error).toMatch(/The user is playing or recording: measuring takes the sound card/);
+    expect(measureCalls).toEqual([{ from: 9, to: 12 }]);
+    // The window said it while measuring, and stops saying it after.
+    expect(states.some((s) => !!s.measuring)).toBe(true);
+    expect(states.at(-1)!.measuring).toBeNull();
+    measureAnswer = { ok: true, seconds: 76, ms: 3100 };
+    // Measured, the report reads the current measurement (none in this test: it says so).
+    const whole = await desk.callAsync("c1", "analyze_mix", { render: true });
+    expect(whole.ok && whole.text).toMatch(/Nothing measured yet/);
+    expect(measureCalls[1]).toBeUndefined();
+    // Without render, nothing is rendered.
+    await desk.callAsync("c1", "analyze_mix", {});
+    expect(measureCalls).toHaveLength(2);
+    const bad = await desk.callAsync("c1", "analyze_mix", { render: true, bars: "por ahí" });
+    expect(bad.ok ? "" : bad.error).toMatch(/is not bars/);
+    expect(measureCalls).toHaveLength(2);
   });
 });
 

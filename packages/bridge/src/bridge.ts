@@ -103,8 +103,12 @@ function connect(): Promise<WebSocket> {
   return connecting;
 }
 
-/** The app answers within 5 s; exporting renders the whole song (F2.4) and gets 20 minutes. */
-const callTimeoutMs = (tool: string) => (tool === "export_audio" ? 20 * 60_000 : 5000);
+/**
+ * The app answers within 5 s; exporting renders the whole song (F2.4), and so does measuring without
+ * playing (analyze_mix with render, F2.4 second part): they get 20 minutes.
+ */
+const callTimeoutMs = (tool: string, args: unknown) =>
+  tool === "export_audio" || (tool === "analyze_mix" && !!args && typeof args === "object" && (args as { render?: unknown }).render === true) ? 20 * 60_000 : 5000;
 
 async function callApp(tool: string, args: unknown): Promise<AppResult> {
   let sock: WebSocket;
@@ -118,7 +122,7 @@ async function callApp(tool: string, args: unknown): Promise<AppResult> {
     const t = setTimeout(() => {
       pending.delete(id);
       resolve({ ok: false, error: "Four Hands no responde. (The app did not answer in time.)" });
-    }, callTimeoutMs(tool));
+    }, callTimeoutMs(tool, args));
     pending.set(id, (m) => {
       clearTimeout(t);
       resolve(m);

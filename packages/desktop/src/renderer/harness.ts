@@ -86,7 +86,7 @@ export async function harnessSong(params: URLSearchParams): Promise<Song> {
 
 /**
  * `?ai=…`: the AI's side for the harness, to compare with capture 07 without a real AI.
- * conectada · leyendo · escribiendo (with a mark) · fuera (writing out of view: the edge tab).
+ * conectada · leyendo · midiendo (F2.4, second part) · escribiendo (with a mark) · fuera (writing out of view: the edge tab).
  */
 export function harnessAi(name: string | null, song: Song): AiState | null {
   if (!name) return null;
@@ -99,6 +99,8 @@ export function harnessAi(name: string | null, song: Song): AiState | null {
       return { clients: [claude], reading: null, writing: [], mark: null };
     case "leyendo":
       return { clients: [claude], reading: "Claude", writing: [], mark: null };
+    case "midiendo":
+      return { clients: [claude], reading: null, measuring: "Claude", writing: [], mark: null };
     case "escribiendo":
       return {
         clients: [claude],

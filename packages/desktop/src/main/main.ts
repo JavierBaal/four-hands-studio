@@ -29,9 +29,10 @@ import { type EngineLevels, type EngineLoad, engineLoad } from "../shared/mix.js
 import type { EngineLoadResult, EngineMidiEvent, EnginePlugin, EngineSoundsResult } from "../shared/engine.js";
 import { CATEGORIES, RECENT_MAX, type SoundCategory, type SoundPrefs } from "../shared/sound-catalog.js";
 import { Worker } from "node:worker_threads";
-import { type ExportDefaults, type ExportProgress, type ExportRequest, type ExportResult, type StemRequest, type WavQuality, WAV_QUALITIES } from "../shared/export.js";
+import { EXPORT_TAIL_SECONDS, type ExportDefaults, type ExportProgress, type ExportRequest, type ExportResult, type StemRequest, type WavQuality, WAV_QUALITIES } from "../shared/export.js";
 import type { StemKey } from "../shared/stems.js";
 import { type ExportDeps, ExportJob } from "./export/job.js";
+import { measureRender } from "./export/measure.js";
 import { defaultExportFolder } from "./export/files.js";
 import type { Mp3Message } from "./export/mp3-worker.js";
 
@@ -601,6 +602,7 @@ async function startAi(): Promise<void> {
     onState: (state) => win?.webContents.send(CH.aiState, state),
     tone: aiTone,
     exportAudio: exportForAi,
+    measureMix: measureForAi,
     apply: aiApply,
     log: appendLog,
   });
@@ -837,9 +839,10 @@ async function runExport(request: ExportRequest, by: "window" | "ai"): Promise<E
 
 /** The AI's export_audio: the window builds what the engine plays (it knows each track's strip). */
 let planAsked = 0;
-const planWaiting = new Map<number, (reply: { plan: ExportRequest["plan"] | null; error?: string }) => void>();
+type PlanReply = { plan: ExportRequest["plan"] | null; error?: string; measureFrom?: number };
+const planWaiting = new Map<number, (reply: PlanReply) => void>();
 
-function planFromWindow(range: ExportRequest["range"], stems?: StemKey[]): Promise<{ plan: ExportRequest["plan"] | null; error?: string }> {
+function planFromWindow(range: ExportRequest["range"], stems?: StemKey[], measure?: { from?: number; to?: number }): Promise<PlanReply> {
   if (!win) return Promise.resolve({ plan: null, error: "no window" });
   const id = ++planAsked;
   return new Promise((resolve) => {
@@ -851,8 +854,43 @@ function planFromWindow(range: ExportRequest["range"], stems?: StemKey[]): Promi
       clearTimeout(timer);
       resolve(reply);
     });
-    win!.webContents.send(CH.exportPlanRequest, { id, range, ...(stems ? { stems } : {}) });
+    win!.webContents.send(CH.exportPlanRequest, { id, range, ...(stems ? { stems } : {}), ...(measure ? { measure } : {}) });
   });
+}
+
+/**
+ * The AI's analyze_mix with `render` (F2.4, second part; ESTUDIO_MEZCLA_MASTER.md, 4): the engine
+ * renders the song or some bars offline, only through the AI's ear, and what it measured becomes
+ * the current measurement, as a playback's would.
+ */
+let measuring = false;
+async function measureForAi(bars?: { from: number; to: number }): Promise<{ ok: true; seconds: number; ms: number } | { ok: false; error: string }> {
+  if (exportJob || measuring) return { ok: false, error: "An export or another measurement is under way" };
+  if (!engine || engine.current.state !== "ready") return { ok: false, error: "The audio engine is not running" };
+  let made = await planFromWindow("song", undefined, bars ?? {});
+  for (let waited = 0; !made.plan && /sounds|plugins still loading/.test(made.error ?? "") && waited < 30; waited++) {
+    await new Promise((r) => setTimeout(r, 1000));
+    made = await planFromWindow("song", undefined, bars ?? {});
+  }
+  if (!made.plan) return { ok: false, error: made.error === "playing" ? "playing" : (made.error ?? "no plan") };
+  const started = Date.now();
+  measuring = true;
+  try {
+    // Some bars: no tail (what follows them is not asked for); the whole song: its tail, as an export.
+    const result = await measureRender(engine, made.plan, made.measureFrom ?? 0, bars ? 0 : EXPORT_TAIL_SECONDS);
+    const ms = Date.now() - started;
+    if (!result.ok) {
+      appendLog({ type: "measure", ok: false, ms, error: result.error });
+      return result;
+    }
+    const analysis = parseAnalysis(result.analysis);
+    if (!analysis?.master?.frames.length) return { ok: false, error: "The engine measured nothing (is anything sounding there?)" };
+    lastAnalysis = { analysis, at: Date.now(), strips: { ...trackStrips }, buses: { ...busIndexes }, source: "render", renderMs: ms };
+    appendLog({ type: "measure", ok: true, ms, seconds: result.seconds, bars: bars ? `${bars.from}-${bars.to}` : "song", lufs: analysis.master.integrated, truePeak: analysis.master.truePeak });
+    return { ok: true, seconds: result.seconds, ms };
+  } finally {
+    measuring = false;
+  }
 }
 
 async function exportForAi(choices: { range: "song" | "loop"; wav: WavQuality | null; mp3: boolean; title?: string | undefined; stems?: StemRequest | undefined }): Promise<ExportResult> {
@@ -871,10 +909,10 @@ async function exportForAi(choices: { range: "song" | "loop"; wav: WavQuality | 
 }
 
 function registerExport(): void {
-  ipcMain.on(CH.exportPlanReply, (_e, reply: { id: number; plan: ExportRequest["plan"] | null; error?: string }) => {
+  ipcMain.on(CH.exportPlanReply, (_e, reply: { id: number; plan: ExportRequest["plan"] | null; error?: string; measureFrom?: number }) => {
     const waiting = planWaiting.get(reply?.id);
     planWaiting.delete(reply?.id);
-    waiting?.({ plan: reply.plan, ...(reply.error ? { error: reply.error } : {}) });
+    waiting?.({ plan: reply.plan, ...(reply.error ? { error: reply.error } : {}), ...(typeof reply.measureFrom === "number" ? { measureFrom: reply.measureFrom } : {}) });
   });
   ipcMain.handle(CH.exportDefaults, () => exportDefaults());
   ipcMain.handle(CH.exportPickFolder, async (_e, current: unknown) => {
@@ -1051,12 +1089,12 @@ function registerIpc(): void {
   // F2.2 (04/11/2026): where the song is, for the plugins' transport.
   // While exporting, the engine plays the song from the export only (F2.4): the window's notes wait.
   ipcMain.on(CH.engineTransport, (_e, points: unknown) => {
-    if (!exportJob && Array.isArray(points) && points.length) engine?.send({ type: "transport", points });
+    if (!exportJob && !measuring && Array.isArray(points) && points.length) engine?.send({ type: "transport", points });
   });
   ipcMain.on(CH.engineMidi, (_e, events: EngineMidiEvent[]) => {
-    if (!exportJob && Array.isArray(events) && events.length) engine?.send({ type: "midi", events });
+    if (!exportJob && !measuring && Array.isArray(events) && events.length) engine?.send({ type: "midi", events });
   });
-  ipcMain.on(CH.enginePanic, () => !exportJob && engine?.send({ type: "panic" }));
+  ipcMain.on(CH.enginePanic, () => !exportJob && !measuring && engine?.send({ type: "panic" }));
   registerExport();
   // F2.1: the built-in sounds in the engine.
   ipcMain.handle(CH.engineSounds, (_e, id: unknown, offset: unknown) => loadEngineSounds(String(id), Number(offset)));

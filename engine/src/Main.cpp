@@ -814,6 +814,53 @@ int selfTest (const juce::String& folder)
         engine.unload (1);
         engine.unload (2);
     }
+    // F2.4, second part (08/12/2026): measuring without playing. A render with no file gives the
+    // same loudness as an export of the same song, and what sounds before `measureFrom` is not
+    // measured: a loud note in the preparation leaves the measurement of a quiet one alone.
+    {
+        auto measure = [&] (bool loud, bool quiet, double from, bool measureOnly) {
+            engine.beginExport (48000.0);
+            engine.scheduleTransport (0.0, { true, 0.0, 120.0, 4, 4, 0.0 });
+            if (loud)
+            {
+                engine.schedule (300, 0.0, juce::MidiMessage::noteOn (1, 60, (juce::uint8) 127));
+                engine.schedule (300, 0.5, juce::MidiMessage::noteOff (1, 60));
+            }
+            if (quiet)
+            {
+                engine.schedule (300, 2.0, juce::MidiMessage::noteOn (1, 64, (juce::uint8) 40));
+                engine.schedule (300, 3.0, juce::MidiMessage::noteOff (1, 64));
+            }
+            fh::Engine::ExportSpec spec;
+            if (! measureOnly)
+                spec.file = exportDir.getChildFile ("measure reference.wav");
+            spec.measureOnly = measureOnly;
+            spec.measureFrom = from;
+            spec.seconds = 3.2;
+            spec.maxTail = 2.0;
+            const auto result = engine.renderExport (spec, nullptr);
+            double lufs = -100;
+            for (const auto& r : engine.analysis())
+                if (r.key == fh::Engine::kMasterChain)
+                    lufs = r.integrated;
+            engine.endExport();
+            return std::make_pair (result, lufs);
+        };
+        const auto before = exportDir.findChildFiles (juce::File::findFiles, false).size();
+        const auto [measured, measuredLufs] = measure (true, true, 0.0, true);
+        const bool noFile = exportDir.findChildFiles (juce::File::findFiles, false).size() == before;
+        const auto [exported, exportedLufs] = measure (true, true, 0.0, false);
+        const auto [prepared, preparedLufs] = measure (true, true, 1.5, true);
+        const auto [alone, aloneLufs] = measure (false, true, 0.0, true);
+        std::cout << "measure without playing: " << measuredLufs << " LUFS (export " << exportedLufs << "), " << (noFile ? "no file" : "WROTE A FILE")
+                  << "; from 1.5 s " << preparedLufs << " LUFS (the quiet note alone " << aloneLufs << ")" << std::endl;
+        if (measured.error.isNotEmpty() || ! noFile || std::abs (measuredLufs - exportedLufs) > 0.05 || measuredLufs < -70
+            || std::abs (preparedLufs - aloneLufs) > 0.5 || preparedLufs > measuredLufs - 3.0)
+        {
+            std::cout << "FAIL measuring without playing " << measured.error << std::endl;
+            return 51;
+        }
+    }
     exportDir.deleteRecursively();
 
     std::cout << "OK" << std::endl;

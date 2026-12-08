@@ -16,6 +16,48 @@ juce::var error (const juce::String& request, const juce::String& message)
 {
     return obj ({ { "type", "error" }, { "request", request }, { "message", message } });
 }
+
+/** What the AI's ear measured (the "analysis" reply; also sent with "measureDone", F2.4). */
+juce::var analysisReply (Engine& engine)
+{
+    const auto round1 = [] (double v) { return std::round (v * 10.0) / 10.0; };
+    const auto db = [] (double linear) { return linear > 1e-9 ? 20.0 * std::log10 (linear) : -120.0; };
+    juce::Array<juce::var> strips, buses;
+    juce::var masterVar;
+    for (const auto& r : engine.analysis())
+    {
+        juce::Array<juce::var> frames;
+        const bool isMaster = r.key == Engine::kMasterChain;
+        for (const auto& f : r.frames)
+        {
+            juce::Array<juce::var> row { std::round (f.ppq * 1000.0) / 1000.0, round1 (f.loudness) };
+            for (float b : f.bands)
+                row.add (round1 (b));
+            row.add (round1 (db (f.peak)));
+            if (isMaster)
+            {
+                row.add (std::round (f.correlation * 100.0) / 100.0);
+                row.add (std::round (f.side * 100.0) / 100.0);
+            }
+            frames.add (juce::var (row));
+        }
+        auto o = obj ({ { "integrated", round1 (r.integrated) }, { "shortMax", round1 (r.shortMax) }, { "range", round1 (r.range) },
+                        { "peak", round1 (db (r.peak)) }, { "truePeak", round1 (db (r.truePeak)) }, { "seconds", round1 (r.seconds) }, { "frames", frames } });
+        if (isMaster)
+            masterVar = o;
+        else if (r.key >= Engine::kBusChain)
+        {
+            o.getDynamicObject()->setProperty ("bus", r.key - Engine::kBusChain);
+            buses.add (o);
+        }
+        else
+        {
+            o.getDynamicObject()->setProperty ("strip", r.key);
+            strips.add (o);
+        }
+    }
+    return obj ({ { "type", "analysis" }, { "strips", strips }, { "buses", buses }, { "master", masterVar }, { "gaps", engine.analysisGaps() } });
+}
 } // namespace
 
 // -----------------------------------------------------------------------------
@@ -396,43 +438,7 @@ juce::var Link::handle (const juce::var& m, Connection& from)
         // F2.3: what the last playback measured. Per strip / bus / master: integrated loudness
         // (LUFS), loudest short-term, loudness range, peak and true peak (dBFS), seconds, and a frame
         // per second: [ppq, LUFS, seven bands in dB, peak dB] (+ [correlation, side share] on the master).
-        const auto round1 = [] (double v) { return std::round (v * 10.0) / 10.0; };
-        const auto db = [] (double linear) { return linear > 1e-9 ? 20.0 * std::log10 (linear) : -120.0; };
-        juce::Array<juce::var> strips, buses;
-        juce::var masterVar;
-        for (const auto& r : engine.analysis())
-        {
-            juce::Array<juce::var> frames;
-            const bool isMaster = r.key == Engine::kMasterChain;
-            for (const auto& f : r.frames)
-            {
-                juce::Array<juce::var> row { std::round (f.ppq * 1000.0) / 1000.0, round1 (f.loudness) };
-                for (float b : f.bands)
-                    row.add (round1 (b));
-                row.add (round1 (db (f.peak)));
-                if (isMaster)
-                {
-                    row.add (std::round (f.correlation * 100.0) / 100.0);
-                    row.add (std::round (f.side * 100.0) / 100.0);
-                }
-                frames.add (juce::var (row));
-            }
-            auto o = obj ({ { "integrated", round1 (r.integrated) }, { "shortMax", round1 (r.shortMax) }, { "range", round1 (r.range) },
-                            { "peak", round1 (db (r.peak)) }, { "truePeak", round1 (db (r.truePeak)) }, { "seconds", round1 (r.seconds) }, { "frames", frames } });
-            if (isMaster)
-                masterVar = o;
-            else if (r.key >= Engine::kBusChain)
-            {
-                o.getDynamicObject()->setProperty ("bus", r.key - Engine::kBusChain);
-                buses.add (o);
-            }
-            else
-            {
-                o.getDynamicObject()->setProperty ("strip", r.key);
-                strips.add (o);
-            }
-        }
-        return obj ({ { "type", "analysis" }, { "strips", strips }, { "buses", buses }, { "master", masterVar }, { "gaps", engine.analysisGaps() } });
+        return analysisReply (engine);
     }
 
     if (type == "resetLevels")
@@ -562,6 +568,10 @@ juce::var Link::handle (const juce::var& m, Connection& from)
         spec.bits = (int) m.getProperty ("bits", 24);
         spec.title = m["title"].toString();
         spec.artist = m["artist"].toString();
+        // Measure without playing (docs/audio-engine.md, 10.2): no files; "measureDone" brings the
+        // AI's ear's measurements, read before the engine goes back to the device (which forgets them).
+        spec.measureOnly = (bool) m.getProperty ("measure", false);
+        spec.measureFrom = (double) m.getProperty ("from", 0.0);
         bool stemsOk = true;
         if (const auto* list = m["stems"].getArray())
             for (const auto& item : *list)
@@ -579,7 +589,7 @@ juce::var Link::handle (const juce::var& m, Connection& from)
                 st.index = (int) item.getProperty ("index", 0);
                 spec.stems.push_back (st);
             }
-        if ((spec.file == juce::File() && spec.stems.empty()) || ! stemsOk || spec.seconds <= 0)
+        if ((! spec.measureOnly && spec.file == juce::File() && spec.stems.empty()) || ! stemsOk || spec.seconds <= 0)
         {
             engine.endExport();
             return error ("export", "A full path (or stems with theirs) and a length are needed");
@@ -589,6 +599,13 @@ juce::var Link::handle (const juce::var& m, Connection& from)
                 notify (obj ({ { "type", "event" }, { "event", "exportProgress" }, { "seconds", seconds } }));
             });
             juce::MessageManager::callAsync ([this, spec, result] {
+                if (spec.measureOnly)
+                {
+                    auto done = obj ({ { "type", "event" }, { "event", "measureDone" }, { "seconds", result.seconds }, { "cancelled", result.cancelled }, { "error", result.error }, { "analysis", analysisReply (engine) } });
+                    engine.endExport();
+                    notify (done);
+                    return;
+                }
                 // What the export measured, read before the engine goes back to the device.
                 double lufs = -100, truePeak = -120;
                 const auto measured = engine.analysis();

@@ -242,7 +242,7 @@ In the piano roll, with authorship visible, **notes are not coloured by track:**
 
 Top to bottom, left to right:
 
-1. **Top bar:** transport (back to start, play, stop, loop, record, computer keyboard as piano) · Position · Tempo · Meter · Key · centred title · save state and engine load · settings · AI status chip on the right.
+1. **Top bar:** transport (back to start, play, stop, loop, record, computer keyboard as piano) · Position · Tempo · Meter · Key · centred title · save state and engine load · settings · AI status chip on the right (connected, reading the song, measuring the mix while the engine renders without playing: same chip and busy dot, approved with the measuring, 08/12/2026, `bocetos/propuestas/medir_chip_*.png`).
 2. **Arrangement:** track headers (colour bar, name, sound, M, S, volume, pan) on the left; section strip on top; one lane per track with miniature notes; rectangle of the piano roll's visible area. The active track in bold on `--bg-card`.
 3. **Piano roll toolbar:** Mix button (to the console) · track name and sound · Arrow 1, Pencil 2, Eraser 3, Zoom 4 · Grid 1/8 N · Authorship · Scale · "You / Claude" legend (only with authorship visible) · "The AI sees: …" chip on the right.
 4. **Rulers, aligned with the piano roll:** Form (sections), Notes (annotations, only if there are any), Tempo and Key (only if the song changes them), Harmony (one chord per bar), Bar (numbers and loop band).
