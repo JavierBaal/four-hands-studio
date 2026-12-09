@@ -59,6 +59,12 @@ export interface ViewState {
   mixNarrow: boolean;
   /** Arrangement zoom (lupa or Ctrl + wheel over it): the ticks shown, or null for the whole song. */
   arrZoom: { start: number; span: number } | null;
+  /**
+   * F2.4 (AU3): the tracks, buses and "master" whose automation lanes the user opened, and the
+   * "Buses" group unfolded. Only the user opens them: the AI never does (the council, 09/12/2026).
+   */
+  autoOpen: string[];
+  busesOpen: boolean;
 }
 
 export const LAYOUT_DEFAULTS = { headerWidth: 196, panelWidth: 288, arrHeight: null, rowHeight: 15, panelOpen: true, panelTab: "ai", bottom: "editor", mixArrHeight: null, mixMax: false, mixNarrow: false } as const;
@@ -256,6 +262,8 @@ export function initialView(lang: "es" | "en"): ViewState {
     centredTrack: null,
     lane: "velocity",
     arrZoom: null,
+    autoOpen: [],
+    busesOpen: false,
     ...savedLayout(),
   };
 }

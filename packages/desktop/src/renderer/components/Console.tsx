@@ -518,6 +518,7 @@ function TrackStrip({ audio, track, narrow, active, silenced, meter, onClearClip
         <Meter m={meter} onClear={onClearClip} clipTitle={t("consoleClip")} />
       </div>
       <Typed className="cdb" text={db} title={t("consoleVolumeType")} commit={(v) => actions.typeMix(track.id, "volume", v)} />
+      <AutoMark lanes={track.automation} />
       <div className="cname">
         <span className="ctitle" title={track.name}>
           {track.name}
@@ -615,6 +616,7 @@ function BusStrip({ audio, bus, narrow, silenced, meter, onClearClip }: BusStrip
         <Meter m={meter} onClear={onClearClip} clipTitle={t("consoleClip")} />
       </div>
       <Typed className="cdb" text={db} title={t("consoleVolumeType")} commit={(v) => actions.typeBusMix(bus.id, "volume", v)} />
+      <AutoMark lanes={bus.automation} />
       <div className="cname">
         {actions.typing?.kind === "busName" && actions.typing.id === bus.id ? (
           <InlineEdit
@@ -683,6 +685,7 @@ function MasterStrip({ audio, meter, onClearClip }: { audio: AudioLayer; meter: 
           return true;
         }}
       />
+      <AutoMark lanes={useSong().masterAutomation} />
       <div className="cname">
         <span className="ctitle">{t("consoleMaster")}</span>
       </div>
@@ -773,5 +776,20 @@ export function Console({ audio, onSelectTrack, onToggle }: ConsoleProps) {
         </div>
       </div>
     </section>
+  );
+}
+
+/**
+ * F2.4 (AU3 sketch): an "A" under the volume of a channel with automation, with what it moves in
+ * its tooltip. The lanes themselves open in the arrangement.
+ */
+function AutoMark({ lanes }: { lanes: Record<string, unknown> | undefined }) {
+  const { t } = useApp();
+  const n = lanes ? Object.keys(lanes).length : 0;
+  if (n === 0) return null;
+  return (
+    <span className="cauto" title={t("autoBadge", { n })}>
+      A
+    </span>
   );
 }

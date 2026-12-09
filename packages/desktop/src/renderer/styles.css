@@ -932,3 +932,23 @@ input.inline.fxval.bad { border-color: var(--clip); }
 .ibtn.refbtn.on { background: var(--text); border-color: var(--text); color: var(--text-on-light); }
 button.expcheck { padding: 0; background: none; cursor: pointer; }
 button.expcheck.on { background: var(--text); border-color: var(--text); }
+
+/* F2.4, AU3 (sketch, 09/12/2026): automation in the arrangement. */
+.autob { flex: none; display: inline-flex; align-items: center; gap: 2px; height: 18px; padding: 0 5px; border-radius: 4px; border: 1px solid var(--line-control); background: transparent; color: var(--text-2); font-size: 10.5px; font-weight: 600; cursor: pointer; }
+.autob .mono { font-weight: 400; }
+.autob:hover { color: var(--text); border-color: var(--line-on); }
+.autob.on { background: var(--bg-control-on); border-color: var(--line-on); color: var(--text); }
+.alh { display: flex; align-items: center; gap: 6px; padding: 0 8px 0 16px; box-sizing: border-box; border-bottom: 1px solid var(--line-soft); background: var(--bg-app); font-size: 11.5px; }
+.alname { flex: 1; min-width: 0; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.alval { flex: none; color: var(--text); font-size: 11px; }
+.busgrp { display: flex; align-items: center; gap: 6px; width: 100%; padding: 0 8px 0 10px; box-sizing: border-box; border: 0; border-top: 1px solid var(--line); background: var(--bg-panel); color: var(--text-2); font: inherit; font-size: 11.5px; text-align: left; cursor: pointer; }
+.busgrp:hover { color: var(--text); }
+.busgrp .chev { display: inline-block; width: 10px; transition: transform .12s; }
+.busgrp .chev.open { transform: rotate(90deg); }
+.busgrpn { margin-left: auto; font-size: 11px; }
+.arr .bush { position: relative; display: flex; align-items: center; gap: 8px; padding: 0 8px 0 16px; }
+@media (prefers-reduced-motion: reduce) { .busgrp .chev { transition: none; } }
+.cauto { align-self: center; margin-top: -2px; padding: 0 4px; border-radius: 3px; border: 1px solid var(--line-on); color: var(--text); font-size: 10px; font-weight: 600; line-height: 14px; }
+.addlane { display: flex; align-items: center; padding: 0 8px 0 16px; box-sizing: border-box; border-bottom: 1px solid var(--line-soft); background: var(--bg-app); }
+.addlane button { height: 18px; padding: 0 8px; border-radius: 5px; border: 1px dashed var(--line-on); background: transparent; color: var(--text-2); font-size: 11px; cursor: pointer; }
+.addlane button:hover { color: var(--text); }

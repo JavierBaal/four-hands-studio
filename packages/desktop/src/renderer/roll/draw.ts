@@ -2,7 +2,9 @@
  * Canvas drawing of the piano roll, the keyboard, the velocity lane and the arrangement lanes
  * (docs/architecture.md, 8), with the colours and sizes of docs/design.md (2.9, 4, 5).
  */
-import { type Meter, type Note, type Song, type Track, barAt, barStart, barTicks, beatTicks, keyAt, orderedSections, songEnd } from "@fourhands/core";
+import { type Meter, type Note, type Song, type Track, SILENCE_DB, barAt, barStart, barTicks, beatTicks, findInsert, keyAt, laneValueAt, lanesOf, orderedSections, paramDefs, parseLaneKey, songEnd } from "@fourhands/core";
+import type { ArrangementRow } from "./arrangement-rows.js";
+import { staticValue } from "../../shared/automation.js";
 import { type NoteNames, isBlack, noteName } from "../music.js";
 import { FONT, SIZE, T, velocityOpacity } from "../theme.js";
 import { type RollView, endTick, pitchToY, rowH, rowMetrics, tickToX } from "./geometry.js";
@@ -346,6 +348,9 @@ export interface ArrangementLayout {
   activeTrackId: string | null;
   viewport: { start: number; end: number } | null;
   colors: ReadonlyMap<string, string>;
+  /** F2.4: where each track's row starts, and where the rows end (lanes and buses under them). */
+  trackY?: ReadonlyMap<string, number>;
+  bottom?: number;
 }
 
 export function arrangementTotal(song: Song): number {
@@ -359,7 +364,8 @@ export function drawArrangement(s: Surface, song: Song, tracks: readonly Track[]
   const t0 = layout.startTick ?? 0;
   const X = (tick: number) => (tick - t0) * px;
   tracks.forEach((track, i) => {
-    const y0 = layout.stripHeight + i * layout.laneHeight;
+    // With automation lanes (F2.4) the tracks are not evenly spaced: the rows say where each one is.
+    const y0 = layout.trackY?.get(track.id) ?? layout.stripHeight + i * layout.laneHeight;
     if (track.id === layout.activeTrackId) {
       ctx.fillStyle = T.bgCard;
       ctx.fillRect(0, y0, width, layout.laneHeight - 1);
@@ -401,7 +407,7 @@ export function drawArrangement(s: Surface, song: Song, tracks: readonly Track[]
   if (layout.viewport && X(layout.viewport.end) > 0 && X(layout.viewport.start) < width) {
     const x0 = Math.max(0, X(layout.viewport.start));
     const x1 = Math.min(width, X(layout.viewport.end));
-    const h = layout.stripHeight + tracks.length * layout.laneHeight;
+    const h = layout.bottom ?? layout.stripHeight + tracks.length * layout.laneHeight;
     ctx.fillStyle = T.viewportFill;
     roundRect(ctx, x0, 0, x1 - x0, h, 3);
     ctx.fill();
@@ -490,4 +496,119 @@ export function drawCurve(s: Surface, v: RollView, points: readonly { tick: numb
     ctx.fill();
   });
   ctx.restore();
+}
+
+/**
+ * Automation rows of the arrangement (F2.4, AU3; ESTUDIO_AUTOMATIZACION.md, 5.5): each lane as a
+ * line in the colour of its track or bus (the Master's neutral) over a faint fill, with its points;
+ * bus rows and the "Buses" header as quiet bands. Values go up the row as the control would show
+ * them: volume and sends like the fader, the balance from left (bottom) to right (top), an effect's
+ * parameter on its own scale (log for frequencies and times).
+ */
+export function drawAutomationRows(
+  s: Surface,
+  song: Song,
+  rows: readonly ArrangementRow[],
+  layout: { totalTicks: number; startTick?: number; colors: ReadonlyMap<string, string>; cursor: number },
+): void {
+  const { ctx, width } = s;
+  const px = width / layout.totalTicks;
+  const t0 = layout.startTick ?? 0;
+  const X = (tick: number) => (tick - t0) * px;
+  for (const row of rows) {
+    if (row.kind === "track") continue;
+    if (row.kind === "add") {
+      ctx.fillStyle = T.bgApp;
+      ctx.fillRect(0, row.y, width, row.h);
+      ctx.fillStyle = T.lineSoft;
+      ctx.fillRect(0, row.y + row.h - 1, width, 1);
+      continue;
+    }
+    if (row.kind === "buses") {
+      ctx.fillStyle = T.bgPanel;
+      ctx.fillRect(0, row.y, width, row.h);
+      ctx.fillStyle = T.line;
+      ctx.fillRect(0, row.y, width, 1);
+      continue;
+    }
+    if (row.kind === "bus") {
+      ctx.fillStyle = T.laneRow;
+      ctx.fillRect(0, row.y + row.h - 1, width, 1);
+      continue;
+    }
+    // A lane: its band, a centre line for the balance, the line and its points.
+    const top = row.y + 4;
+    const h = row.h - 9;
+    ctx.fillStyle = T.bgApp;
+    ctx.fillRect(0, row.y, width, row.h);
+    ctx.fillStyle = T.lineSoft;
+    ctx.fillRect(0, row.y + row.h - 1, width, 1);
+    const key = parseLaneKey(row.key);
+    if (key?.kind === "pan") {
+      ctx.fillStyle = T.lineSoft;
+      ctx.fillRect(0, Math.round(top + h / 2), width, 1);
+    }
+    const lane = lanesOf(song, row.owner)[row.key];
+    if (!lane) continue;
+    const base = staticValue(song, row.owner, row.key);
+    const frac = laneFraction(song, row.owner, row.key);
+    const Y = (v: number) => top + h * (1 - frac(v));
+    const end = t0 + layout.totalTicks;
+    const pts: Array<[number, number]> = [[0, Y(laneValueAt(lane.points, t0, base))]];
+    for (const p of lane.points) if (p.tick > t0 && p.tick < end) pts.push([X(p.tick), Y(p.value)]);
+    pts.push([width, Y(laneValueAt(lane.points, end, base))]);
+    const color = row.owner === "master" ? T.authorOff : (layout.colors.get(row.owner) ?? T.authorOff);
+    ctx.beginPath();
+    ctx.moveTo(pts[0]![0], pts[0]![1]);
+    for (const [x, y] of pts) ctx.lineTo(x, y);
+    ctx.lineTo(width, row.y + row.h - 1);
+    ctx.lineTo(0, row.y + row.h - 1);
+    ctx.closePath();
+    ctx.globalAlpha = 0.12;
+    ctx.fillStyle = color;
+    ctx.fill();
+    ctx.globalAlpha = 1;
+    ctx.beginPath();
+    ctx.moveTo(pts[0]![0], pts[0]![1]);
+    for (const [x, y] of pts) ctx.lineTo(x, y);
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    // Points: one dot per change (the two points of a jump, one tick apart, are one dot).
+    ctx.fillStyle = color;
+    let lastX = -10;
+    for (const p of lane.points) {
+      if (p.tick < t0 || p.tick > end) continue;
+      const x = X(p.tick);
+      if (x - lastX < 3) continue;
+      lastX = x;
+      ctx.beginPath();
+      ctx.arc(x, Y(p.value), 2.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+}
+
+/** How high a value sits in its lane, 0–1, as its control would show it. */
+export function laneFraction(song: Song, _owner: string, key: string): (v: number) => number {
+  const k = parseLaneKey(key);
+  const clamp = (x: number) => Math.max(0, Math.min(1, x));
+  if (!k) return () => 0.5;
+  switch (k.kind) {
+    case "vol":
+    case "send":
+      // The fader's own curve (CC7, 40·log10): 0 dB at the top, −∞ at the bottom.
+      return (v) => (v <= SILENCE_DB ? 0 : clamp(Math.pow(10, v / 40)));
+    case "pan":
+      return (v) => clamp((v + 1) / 2);
+    case "own": {
+      const found = findInsert(song, k.insert);
+      const def = found && found.insert.kind !== "plugin" ? paramDefs(found.insert.kind).find((d) => d.id === k.param) : undefined;
+      if (!def) return () => 0.5;
+      if (def.log && def.min > 0) return (v) => clamp(Math.log(Math.max(def.min, v) / def.min) / Math.log(def.max / def.min));
+      return (v) => clamp((v - def.min) / (def.max - def.min));
+    }
+    default:
+      return (v) => clamp(v);
+  }
 }

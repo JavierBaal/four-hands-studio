@@ -102,6 +102,12 @@ export const SIZE = {
   arrangeLane: 54,
   arrangeLaneCompact: 14,
   arrangeStrip: 22,
+  // F2.4 (AU3): an automation lane, the "Buses" header and a bus row in the arrangement.
+  autoLane: 34,
+  autoGroup: 24,
+  autoBus: 28,
+  addTrackRow: 26,
+  autoAdd: 24,
   rulerLabel: 72,
   rulerLabelCompact: 56,
   rulerRow: 24,

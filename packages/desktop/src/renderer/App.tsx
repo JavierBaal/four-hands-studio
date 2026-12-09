@@ -36,6 +36,7 @@ const CONSOLE_MIN = 420;
 import { type Action, DEFAULT_SHORTCUTS, PIANO_MODE_ALLOWED, actionFor } from "./shortcuts.js";
 import { SIZE } from "./theme.js";
 import type { MenuAction } from "../shared/protocol.js";
+import { arrangementRows } from "./roll/arrangement-rows.js";
 
 export interface AppProps {
   audio: AudioLayer;
@@ -365,7 +366,9 @@ export function App({ audio, onEditor }: AppProps) {
   // default is ARR_SHARE of the height: the arrangement scrolls and the roll keeps room for notes
   // (its toolbar, strips and velocity lane alone take about ROLL_MIN).
   const laneH = compact ? SIZE.arrangeLaneCompact : SIZE.arrangeLane;
-  const arrNatural = SIZE.arrangeStrip + song.trackOrder.length * laneH + 27;
+  // F2.4: with the automation lanes and the "Buses" group, the rows say how tall it is.
+  const arrRows = arrangementRows(song, SIZE.arrangeStrip, { track: laneH, lane: SIZE.autoLane, group: SIZE.autoGroup, bus: SIZE.autoBus, add: SIZE.autoAdd, gap: SIZE.addTrackRow }, new Set(v.autoOpen), v.busesOpen, compact);
+  const arrNatural = arrRows.bottom + (arrRows.rows.some((r) => r.kind === "buses") ? 1 : 27);
   const arrMin = SIZE.arrangeStrip + laneH + 4;
   const arrMax = Math.max(arrMin, (workSize.height || 800) - ROLL_MIN);
   const arrDefault = arrNatural <= arrMax ? arrNatural : Math.min(arrMax, Math.max(arrMin, Math.round((workSize.height || 800) * ARR_SHARE)));
