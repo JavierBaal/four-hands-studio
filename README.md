@@ -55,7 +55,7 @@ The first time you open Four Hands, it opens **Invasion**, a demo song with four
 ## Roadmap
 
 - **Done since the last release (0.1.1):** export to WAV and MP3 with stems, measuring the mix without playing it, a reference track with an A/B at matched loudness, and automation of the mix (lanes in the arrangement and an `automate` tool for the AI). They will ship in the next installer.
-- **Next:** Four Hands' own mastering effects (multiband compressor, saturation, stereo width, a true-peak limiter), so testers without paid plugins can finish a master; a signed installer.
+- **Next:** Four Hands' own mastering effects (multiband compressor, saturation, stereo width, a true-peak limiter), so testers without paid plugins can finish a master.
 - **Later:** macOS; automation written while the song plays (Touch and Latch) and curved segments; normalizing on export and freezing tracks; exporting a DAWproject to Studio One and Cubase (to be studied); a plugin that links Four Hands with your DAW.
 
 ## Licence

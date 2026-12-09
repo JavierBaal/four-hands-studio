@@ -274,7 +274,7 @@ TypeScript, React, esbuild, Vitest, Playwright, Electron and `@anthropic-ai/mcpb
 | **S2 → F2.3. Phase 2** | The native engine: VST3 instruments, mixing console, insert effects, buses and sends, and the AI's ears (loudness and spectrum measured per track) ([audio-engine.md](audio-engine.md)) |
 | **Installer** | A per-user Windows installer with the engine, the sound banks and the demo, built on CI (version 0.1.0) |
 | **F2.4. Export and mixing** | WAV and MP3 export with stems, measuring without playing, a reference track with A/B, automation of the mix (engine, model, the AI's `automate` and lanes in the arrangement) |
-| **Next** | Four Hands' own mastering effects, a signed installer, macOS |
+| **Next** | Four Hands' own mastering effects, macOS |
 
 ## 13. Risks
 

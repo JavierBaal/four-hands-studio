@@ -59,7 +59,7 @@ La interfaz de la app está en español y en inglés. Se aceptan contribuciones 
 ## Hoja de ruta
 
 - **Hecho desde la última versión (0.1.1):** exportar a WAV y MP3 con stems, medir la mezcla sin reproducirla, pista de referencia con A/B a igual sonoridad y automatización de la mezcla (carriles en el arreglo y la herramienta `automate` para la IA). Llegarán en el próximo instalador.
-- **Lo siguiente:** efectos de masterización propios de Four Hands (compresor multibanda, saturación, anchura estéreo, limitador de pico real), para que quien no tenga plugins de pago pueda terminar un máster; un instalador firmado.
+- **Lo siguiente:** efectos de masterización propios de Four Hands (compresor multibanda, saturación, anchura estéreo, limitador de pico real), para que quien no tenga plugins de pago pueda terminar un máster.
 - **Más adelante:** macOS; escribir automatización mientras suena la canción (Touch y Latch) y tramos curvos; normalizar al exportar y congelar pistas; exportar un DAWproject a Studio One y Cubase (por estudiar); un plugin que enlace Four Hands con tu DAW.
 
 ## Licencia
