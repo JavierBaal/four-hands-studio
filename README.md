@@ -13,7 +13,7 @@
 - **A composition tool, not a generator.** There is no music model inside. The AI is the one you already use (Claude, through Claude Desktop), connected over MCP. It composes with you the way a human arranger sitting next to you would: it reads the score, asks, proposes, writes and explains, and you decide.
 - **A shared score.** The AI writes in its own colour, in small interventions you can hear with and without (key B) and undo in one step. It never moves your view, your selection or your playback. When you move notes you played, they keep their timing; quantizing is always your call.
 - **A piano roll that behaves like the DAWs composers know**, based on what Cubase, Logic and Studio One have in common: arrangement, form, harmony, tempo and key changes, velocity, pedal and expression curves, recording from a MIDI keyboard or the computer keyboard.
-- **Your instruments and a real mix.** A native audio engine hosts VST3 instruments and effects (Kontakt, Vital…), with a mixing console, buses, sends and Four Hands' own EQ, compressor, limiter, reverb and delay. It measures what it plays (loudness, spectrum, masking), even without playing it, and compares your mix with a reference track, so the AI can mix with you by measuring, not guessing. Volume, pan, sends and effect parameters can be automated: you draw the lanes in the arrangement, the AI writes and explains its own.
+- **Your instruments and a real mix.** A native audio engine hosts VST3 instruments and effects (Kontakt, Vital…), with a mixing console, buses, sends and Four Hands' own EQ, compressor, reverb and delay, and for mastering a multiband compressor, stereo width, saturation and a true-peak limiter. It measures what it plays (loudness, spectrum, masking), even without playing it, and compares your mix with a reference track, so the AI can mix with you by measuring, not guessing. Volume, pan, sends and effect parameters can be automated: you draw the lanes in the arrangement, the AI writes and explains its own.
 - **Export.** WAV or MP3 of the whole song or the loop, and stems by track or by group, each with its loudness and peak.
 - **Honest.** The AI is told to give opinions backed by the score, to name what does not work even if you like it, and not to praise its own work. You choose the tone, not the honesty.
 
@@ -54,8 +54,8 @@ The first time you open Four Hands, it opens **Invasion**, a demo song with four
 
 ## Roadmap
 
-- **Done since the last release (0.1.1):** export to WAV and MP3 with stems, measuring the mix without playing it, a reference track with an A/B at matched loudness, and automation of the mix (lanes in the arrangement and an `automate` tool for the AI). They will ship in the next installer.
-- **Next:** Four Hands' own mastering effects (multiband compressor, saturation, stereo width, a true-peak limiter), so testers without paid plugins can finish a master.
+- **Done since the last release (0.1.1):** export to WAV and MP3 with stems, measuring the mix without playing it, a reference track with an A/B at matched loudness, automation of the mix (lanes in the arrangement and an `automate` tool for the AI), and Four Hands' own mastering effects (multiband compressor, stereo width, saturation, a true-peak limiter) with a mastering skill for the AI. They will ship in the next installer.
+- **Next:** to be decided after the mastering effects; candidates are exporting a DAWproject to Studio One and Cubase, and a dynamic EQ.
 - **Later:** macOS; automation written while the song plays (Touch and Latch) and curved segments; normalizing on export and freezing tracks; exporting a DAWproject to Studio One and Cubase (to be studied); a plugin that links Four Hands with your DAW.
 
 ## Licence
