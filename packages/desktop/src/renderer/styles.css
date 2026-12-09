@@ -929,3 +929,4 @@ input.inline.fxval.bad { border-color: var(--clip); }
 .refdef { all: unset; font-size: 11px; color: var(--text-2); border: 1px solid var(--line-control); border-radius: 12px; padding: 2px 9px; cursor: pointer; white-space: nowrap; }
 .refdef.on { color: var(--text); border-color: var(--line-on); background: var(--bg-control-on); }
 .refdef:hover { color: var(--text); }
+.ibtn.refbtn.on { background: var(--text); border-color: var(--text); color: var(--text-on-light); }
