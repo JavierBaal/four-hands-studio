@@ -1424,6 +1424,12 @@ Engine::ExportResult Engine::renderExport (const ExportSpec& spec, const std::fu
     juce::int64 done = 0, quiet = 0, reported = 0;
     const auto measureFrom = spec.measureOnly ? (juce::int64) std::llround (juce::jmax (0.0, spec.measureFrom) * sampleRate) : (juce::int64) 0;
     bool measuring = measureFrom == 0;
+    // beginExport asked the ear to forget what came before; it does so on its own thread. Until it
+    // has, it would throw away the song's first blocks along with the old ones (seen on Windows,
+    // 09/12/2026: an export measured 0.1 LU louder than the same render measured), so wait for it.
+    analyzer.wake();
+    for (int waited = 0; ! analyzer.resetApplied() && waited < 5000; ++waited)
+        juce::Thread::sleep (1);
     while (true)
     {
         if (exportCancelled.load())

@@ -35,6 +35,11 @@ Analyzer::Result measureReference (const ReferenceAudio& reference)
     Analyzer ear (1, 0);
     ear.prepare (reference.rate);
     ear.ensureTaps ({ 0 });
+    // prepare asks for a reset, applied on the ear's thread: until then it would throw away the
+    // first blocks (docs/audio-engine.md, 10.2).
+    ear.wake();
+    for (int waited = 0; ! ear.resetApplied() && waited < 5000; ++waited)
+        std::this_thread::sleep_for (std::chrono::milliseconds (1));
     constexpr int block = 512;
     const int total = reference.audio.getNumSamples();
     // The frames' "ppq" counts seconds at 120 BPM: a reference has no bars.
