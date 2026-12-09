@@ -212,7 +212,7 @@ export interface Bus {
 }
 
 /** An insert effect (F2.2 part C): one of Four Hands' own, or a plugin (VST3). */
-export type InsertKind = "eq" | "compressor" | "limiter" | "reverb" | "delay" | "plugin";
+export type InsertKind = "eq" | "compressor" | "limiter" | "reverb" | "delay" | "multiband" | "width" | "saturation" | "plugin";
 
 export interface Insert {
   /** "x12": never reused in the song. */

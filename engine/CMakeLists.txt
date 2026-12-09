@@ -44,6 +44,7 @@ target_compile_definitions(FourHandsEngine PRIVATE
 
 target_link_libraries(FourHandsEngine PRIVATE
   juce::juce_audio_utils
+  juce::juce_dsp
   juce::juce_audio_processors
   juce::juce_audio_devices
   juce::juce_gui_extra

@@ -17,7 +17,7 @@ function check(ok: boolean, message: string): asserts ok {
   if (!ok) throw new EffectError(message);
 }
 
-export type ParamUnit = "Hz" | "dB" | "ms" | ":1" | "Q" | "on" | "%" | "note";
+export type ParamUnit = "Hz" | "dB" | "ms" | ":1" | "Q" | "on" | "%" | "note" | "choice";
 
 /** One parameter of an own effect: its id, the name people read, its range and unit. */
 export interface ParamDef {
@@ -30,6 +30,10 @@ export interface ParamDef {
   default: number;
   /** Frequencies, Q and times move on a log scale (for faders and for the AI's reading). */
   log?: boolean;
+  /** A level measured as true peak (the limiter's ceiling, MA1): read and written as "dBTP". */
+  truePeak?: boolean;
+  /** For a "choice": what each value (0, 1…) is called, the id the AI writes and the names people read. */
+  choices?: ReadonlyArray<{ id: string; es: string; en: string }>;
 }
 
 const hz = (id: string, name: string, min: number, max: number, d: number): ParamDef => ({ id, name, unit: "Hz", min, max, default: d, log: true });
@@ -94,8 +98,9 @@ export const OWN_EFFECTS: Record<Exclude<InsertKind, "plugin">, { name: { es: st
   },
   limiter: {
     name: { es: "Limitador", en: "Limiter" },
-    // A short look-ahead (5 ms, fixed): the engine compensates it on the other tracks.
-    params: [db("gain", "Input gain", 0, 24, 0), db("ceiling", "Ceiling", -12, 0, -1), ms("release", "Release", 1, 500, 50)],
+    // A short look-ahead (5 ms, fixed): the engine compensates it on the other tracks. The ceiling is
+    // a true peak since MA1 (ESTUDIO_EFECTOS_MASTER.md, 4.1): detection oversampled 4x, like the meter.
+    params: [db("gain", "Input gain", 0, 24, 0), { ...db("ceiling", "Ceiling", -12, 0, -1), truePeak: true }, ms("release", "Release", 1, 500, 50)],
   },
   reverb: {
     name: { es: "Reverb", en: "Reverb" },
@@ -124,6 +129,69 @@ export const OWN_EFFECTS: Record<Exclude<InsertKind, "plugin">, { name: { es: st
       on("pingPong", "Ping-pong", 0),
     ],
   },
+  // MA2 (ESTUDIO_EFECTOS_MASTER.md, 4.2): three bands, a fourth if «4 bands» is on. Linkwitz-Riley
+  // crossovers sum back to the input; the defaults barely touch the sound (gentle ratios, high
+  // thresholds) until the user or the AI sets them.
+  multiband: {
+    name: { es: "Multibanda", en: "Multiband" },
+    params: [
+      on("band4", "4 bands", 0),
+      hz("cross1", "Low/Mid crossover", 40, 1000, 200),
+      hz("cross2", "Mid/High crossover", 500, 12000, 3000),
+      hz("cross3", "High/Air crossover", 2000, 18000, 9000),
+      ...[1, 2, 3, 4].flatMap((b) => {
+        const band = ["Low", "Mid", "High", "Air"][b - 1]!;
+        return [
+          db(`threshold${b}`, `${band} threshold`, -60, 0, -12),
+          { id: `ratio${b}`, name: `${band} ratio`, unit: ":1" as const, min: 1, max: 10, default: 1.5, log: true },
+          ms(`attack${b}`, `${band} attack`, 0.1, 100, b === 1 ? 30 : b === 2 ? 15 : 5),
+          ms(`release${b}`, `${band} release`, 10, 1000, b === 1 ? 250 : b === 2 ? 150 : 100),
+          db(`gain${b}`, `${band} gain`, -12, 12, 0),
+          on(`solo${b}`, `${band} solo`, 0),
+          on(`off${b}`, `${band} bypass`, 0),
+        ];
+      }),
+      db("output", "Output", -12, 12, 0),
+    ],
+  },
+  // MA3 (4.3): mid and side in three bands with the multiband's crossovers; «Mono below» sums the
+  // lows to the centre.
+  width: {
+    name: { es: "Imagen estéreo", en: "Stereo width" },
+    params: [
+      hz("cross1", "Low/Mid crossover", 40, 1000, 200),
+      hz("cross2", "Mid/High crossover", 500, 12000, 4000),
+      { id: "widthLow", name: "Low width", unit: "%", min: 0, max: 200, default: 100 },
+      { id: "widthMid", name: "Mid width", unit: "%", min: 0, max: 200, default: 100 },
+      { id: "widthHigh", name: "High width", unit: "%", min: 0, max: 200, default: 100 },
+      on("monoBelow", "Mono below", 0),
+      hz("monoFreq", "Mono below freq", 20, 300, 120),
+    ],
+  },
+  // MA4 (4.4): tape (soft, symmetric) or tube (asymmetric, even harmonics), oversampled 2x; with
+  // «Auto gain» the level stays where it was, so With / Without does not fool by being louder.
+  saturation: {
+    name: { es: "Saturación", en: "Saturation" },
+    params: [
+      {
+        id: "character",
+        name: "Character",
+        unit: "choice",
+        min: 0,
+        max: 1,
+        default: 0,
+        choices: [
+          { id: "tape", es: "Cinta", en: "Tape" },
+          { id: "tube", es: "Válvula", en: "Tube" },
+        ],
+      },
+      db("drive", "Drive", 0, 24, 6),
+      { id: "tone", name: "Tone", unit: "%", min: -100, max: 100, default: 0 },
+      pct("mix", "Mix", 100),
+      db("output", "Output", -12, 12, 0),
+      on("autoGain", "Auto gain", 1),
+    ],
+  },
 };
 
 export const OWN_KINDS = Object.keys(OWN_EFFECTS) as Array<Exclude<InsertKind, "plugin">>;
@@ -150,7 +218,7 @@ export function paramText(def: ParamDef, value: number, lang: "es" | "en" = "en"
       return value >= 1000 ? `${dec(value / 1000, value >= 10000 ? 1 : 2).replace(/[.,]?0+$/, "")} kHz` : `${Math.round(value)} Hz`;
     case "dB": {
       const t = dec(Math.abs(value), 1);
-      return `${value < -0.05 ? "−" : value > 0.05 ? "+" : ""}${t} dB`;
+      return `${value < -0.05 ? "−" : value > 0.05 ? "+" : ""}${t} ${def.truePeak ? "dBTP" : "dB"}`;
     }
     case "ms":
       return `${value < 10 ? dec(value, 1) : Math.round(value)} ms`;
@@ -165,6 +233,11 @@ export function paramText(def: ParamDef, value: number, lang: "es" | "en" = "en"
     case "note": {
       const n = NOTE_VALUES[Math.max(0, Math.min(NOTE_VALUES.length - 1, Math.round(value)))]!;
       return lang === "es" ? n.es : n.en;
+    }
+    case "choice": {
+      const list = def.choices ?? [];
+      const c = list[Math.max(0, Math.min(list.length - 1, Math.round(value)))];
+      return c ? (lang === "es" ? c.es : c.en) : String(Math.round(value));
     }
   }
 }
@@ -352,7 +425,7 @@ export function unitToParam(def: ParamDef, unit: number): number {
   if (def.unit === "on") return u >= 0.5 ? 1 : 0;
   if (def.unit === "Hz") return v < 1000 ? Math.round(v) : Math.round(v / 10) * 10;
   if (def.unit === "Q") return Math.round(v * 100) / 100;
-  if (def.unit === "%" || def.unit === "note") return Math.round(v);
+  if (def.unit === "%" || def.unit === "note" || def.unit === "choice") return Math.round(v);
   return Math.round(v * 10) / 10;
 }
 
@@ -363,12 +436,17 @@ export function unitToParam(def: ParamDef, unit: number): number {
 export function parseParamValue(def: ParamDef, text: string): number | null {
   const t = text.trim().toLowerCase().replace("−", "-").replace(",", ".");
   if (def.unit === "note") return parseNote(t);
+  if (def.unit === "choice") {
+    const plain = (x: string) => x.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+    const i = (def.choices ?? []).findIndex((c) => [c.id, c.es, c.en].some((n) => plain(n) === plain(t)));
+    return i >= 0 ? i : null;
+  }
   if (def.unit === "on") {
     if (["on", "si", "sí", "1", "true"].includes(t)) return 1;
     if (["off", "no", "0", "false"].includes(t)) return 0;
     return null;
   }
-  const m = /^([-+]?\d+(?:\.\d+)?)\s*(khz|hz|db|ms|s|:1|q|%)?$/.exec(t);
+  const m = /^([-+]?\d+(?:\.\d+)?)\s*(khz|hz|dbtp|db|ms|s|:1|q|%)?$/.exec(t);
   if (!m) return null;
   let v = Number(m[1]);
   if (m[2] === "khz" || (def.unit === "Hz" && !m[2] && v > 0 && v < 20 && def.min >= 20)) v *= 1000;

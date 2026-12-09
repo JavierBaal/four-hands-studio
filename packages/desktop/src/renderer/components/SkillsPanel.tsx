@@ -14,7 +14,7 @@ import { useActions, useAi, useApp } from "../context.js";
 /** The built-in skills have a title and a description in the user's language. */
 function builtInText(name: string): { title: keyof Strings; description: keyof Strings } | null {
   const key = `skill_${name.replace(/-/g, "_")}`;
-  return ["skill_four_hands_basics", "skill_feelings_to_music", "skill_listening_review", "skill_orchestration_register", "skill_styles", "skill_jury"].includes(key)
+  return ["skill_four_hands_basics", "skill_feelings_to_music", "skill_listening_review", "skill_orchestration_register", "skill_styles", "skill_jury", "skill_mixing", "skill_mastering", "skill_sample_libraries"].includes(key)
     ? { title: key as keyof Strings, description: `${key}_d` as keyof Strings }
     : null;
 }

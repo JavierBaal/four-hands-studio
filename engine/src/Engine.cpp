@@ -2073,8 +2073,18 @@ std::shared_ptr<Insert> Engine::findInsert (const juce::String& id) const
 
 float Engine::insertReduction (const juce::String& id) const
 {
+    // "x7/2": the multiband's second band (ESTUDIO_EFECTOS_MASTER.md, 4.2).
+    const auto slash = id.indexOfChar ('/');
+    auto x = findInsert (slash < 0 ? id : id.substring (0, slash));
+    if (x == nullptr || x->own == nullptr)
+        return 0.0f;
+    return slash < 0 ? x->own->reduction() : x->own->bandReduction (id.substring (slash + 1).getIntValue() - 1);
+}
+
+std::vector<std::pair<float, float>> Engine::insertBandStats (const juce::String& id)
+{
     auto x = findInsert (id);
-    return x != nullptr && x->own != nullptr ? x->own->reduction() : 0.0f;
+    return x != nullptr && x->own != nullptr ? x->own->takeBandStats() : std::vector<std::pair<float, float>> {};
 }
 
 bool Engine::showInsert (const juce::String& id)

@@ -113,6 +113,9 @@ function Window({ audio, insert, target }: { audio: AudioLayer; insert: Insert; 
         {insert.kind === "limiter" && <LimView audio={audio} id={insert.id} params={params} onPreview={preview} onCommit={commit} />}
         {insert.kind === "reverb" && <ReverbView params={params} onPreview={preview} onCommit={commit} />}
         {insert.kind === "delay" && <DelayView params={params} onPreview={preview} onCommit={commit} />}
+        {insert.kind === "multiband" && <MultibandView audio={audio} id={insert.id} params={params} onPreview={preview} onCommit={commit} />}
+        {insert.kind === "width" && <WidthView params={params} onPreview={preview} onCommit={commit} />}
+        {insert.kind === "saturation" && <SaturationView params={params} onPreview={preview} onCommit={commit} />}
       </div>
     </div>
   );
@@ -124,7 +127,7 @@ interface ViewProps {
   onCommit(p: Params): void;
 }
 
-const defOf = (kind: "eq" | "compressor" | "limiter" | "reverb" | "delay", id: string): ParamDef => paramDefs(kind).find((d) => d.id === id)!;
+const defOf = (kind: Exclude<Insert["kind"], "plugin">, id: string): ParamDef => paramDefs(kind).find((d) => d.id === id)!;
 
 /** A value shown as text that becomes a field with one click; out of range or unreadable, it stays open. */
 function TypedValue({ def, value, onCommit }: { def: ParamDef; value: number; onCommit(v: number): void }) {
@@ -135,7 +138,7 @@ function TypedValue({ def, value, onCommit }: { def: ParamDef; value: number; on
     return (
       <InlineEdit
         className={bad ? "fxval bad" : "fxval"}
-        value={paramText(def, value, lang).replace(/ (Hz|dB|ms)$/, "")}
+        value={paramText(def, value, lang).replace(/ (Hz|dBTP|dB|ms)$/, "")}
         maxLength={12}
         title={`${def.name}: ${paramText(def, def.min, lang)} – ${paramText(def, def.max, lang)}`}
         onCommit={(text) => {
@@ -203,6 +206,14 @@ const ES_LABELS: Record<string, string> = {
   time: "Tiempo",
   tone: "Brillo",
   preDelay: "Predelay",
+  // Mastering effects (ESTUDIO_EFECTOS_MASTER.md).
+  output: "Salida",
+  drive: "Impulso",
+  character: "Carácter",
+  autoGain: "Volumen igualado",
+  monoBelow: "Mono por debajo",
+  monoFreq: "Hasta",
+  band4: "4 bandas",
 };
 function paramLabel(def: ParamDef, lang: "es" | "en"): string {
   return lang === "es" ? (ES_LABELS[def.id] ?? def.name) : def.name;
@@ -571,6 +582,321 @@ function DelayView({ params, onPreview, onCommit }: ViewProps) {
   return (
     <div className="fxdyn delay">
       <div className="fxrows">{["sync", sync ? "note" : "time", "feedback", "mix", "lowCut", "highCut", "pingPong"].map(row)}</div>
+    </div>
+  );
+}
+
+// --- Mastering effects (ESTUDIO_EFECTOS_MASTER.md, 6) ---------------------------------------------
+
+const BAND_NAMES = [
+  { es: "Graves", en: "Low" },
+  { es: "Medios", en: "Mid" },
+  { es: "Agudos", en: "High" },
+  { es: "Aire", en: "Air" },
+];
+
+/** How much each band reduces now (keys "x7/1"…), polled from the engine while the window is open. */
+function useBandReductions(audio: AudioLayer, id: string, bands: number): number[] {
+  const [dbs, setDbs] = useState<number[]>([]);
+  useEffect(() => {
+    let busy = false;
+    const keys = Array.from({ length: bands }, (_, i) => `${id}/${i + 1}`);
+    const timer = setInterval(() => {
+      if (busy) return;
+      busy = true;
+      void audio
+        .reductions(keys)
+        .then((r) => setDbs(keys.map((k) => r?.[k] ?? 0)))
+        .finally(() => (busy = false));
+    }, 66);
+    return () => clearInterval(timer);
+  }, [audio, id, bands]);
+  return dbs;
+}
+
+const XW = 760;
+const XH = 120;
+
+/**
+ * The spectrum split by crossovers: each band a region, each crossover a line dragged sideways.
+ * `fill(i)` gives how high to draw band i (0–1): a multiband's reduction, a width.
+ */
+function Crossovers({ kind, ids, params, bands, fill, onPreview, onCommit }: { kind: "multiband" | "width"; ids: string[]; params: Params; bands: number; fill(i: number): number; onPreview(p: Params): void; onCommit(p: Params): void }) {
+  const { lang } = useApp();
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const [drag, setDrag] = useState<{ id: string; value: number } | null>(null);
+  const value = (id: string) => params[id] ?? defOf(kind, id).default;
+  const used = ids.slice(0, bands - 1);
+  const xs = used.map((id) => xOf(value(id)) * (XW / EQ_W));
+  useEffect(() => {
+    const c = canvas.current;
+    if (!c) return;
+    const dpr = window.devicePixelRatio || 1;
+    c.width = XW * dpr;
+    c.height = XH * dpr;
+    const g = c.getContext("2d")!;
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.clearRect(0, 0, XW, XH);
+    g.font = "10px 'IBM Plex Mono', monospace";
+    g.fillStyle = T.text2;
+    g.strokeStyle = T.lineSoft;
+    for (const f of [50, 100, 200, 500, 1000, 2000, 5000, 10000]) {
+      const x = Math.round(xOf(f) * (XW / EQ_W)) + 0.5;
+      g.beginPath();
+      g.moveTo(x, 0);
+      g.lineTo(x, XH);
+      g.stroke();
+      g.fillText(f >= 1000 ? `${f / 1000}k` : String(f), x + 3, XH - 4);
+    }
+    const edges = [0, ...xs, XW];
+    for (let i = 0; i < bands; i++) {
+      const w = edges[i + 1]! - edges[i]!;
+      const amount = Math.max(0, Math.min(1, fill(i)));
+      if (kind === "width") {
+        // The band's width, from the bottom (100 % at half height).
+        const h = amount * (XH - 46);
+        g.fillStyle = i % 2 ? "rgba(127,161,150,0.16)" : "rgba(127,161,150,0.24)";
+        g.fillRect(edges[i]!, XH - 18 - h, w, h);
+      } else {
+        // Each band a quiet region; how much it reduces now hangs from the top, like a meter.
+        g.fillStyle = i % 2 ? "rgba(127,161,150,0.06)" : "rgba(127,161,150,0.11)";
+        g.fillRect(edges[i]!, 0, w, XH - 18);
+        g.fillStyle = T.rec;
+        g.globalAlpha = 0.55;
+        g.fillRect(edges[i]!, 0, w, amount * (XH - 18));
+        g.globalAlpha = 1;
+      }
+      g.fillStyle = T.text2;
+      g.font = "11px 'IBM Plex Sans', sans-serif";
+      g.fillText(BAND_NAMES[i]![lang], edges[i]! + 8, 44);
+      g.font = "10px 'IBM Plex Mono', monospace";
+    }
+    g.strokeStyle = T.text;
+    g.lineWidth = 1.5;
+    for (const x of xs) {
+      g.beginPath();
+      g.moveTo(Math.round(x) + 0.5, 0);
+      g.lineTo(Math.round(x) + 0.5, XH);
+      g.stroke();
+    }
+  });
+  const at = (e: React.PointerEvent) => {
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    return ((e.clientX - r.left) / r.width) * XW;
+  };
+  const valueAt = (id: string, x: number) => {
+    const d = defOf(kind, id);
+    return unitToParam(d, paramToUnit(d, fOf(x * (EQ_W / XW))));
+  };
+  return (
+    <div className="fxcurve fxcross">
+      <canvas
+        ref={canvas}
+        style={{ width: XW, height: XH }}
+        onPointerDown={(e) => {
+          const x = at(e);
+          let best = -1;
+          let dist = 10;
+          xs.forEach((cx, i) => {
+            if (Math.abs(cx - x) < dist) (best = i), (dist = Math.abs(cx - x));
+          });
+          if (best < 0) return;
+          e.currentTarget.setPointerCapture(e.pointerId);
+          setDrag({ id: used[best]!, value: value(used[best]!) });
+        }}
+        onPointerMove={(e) => {
+          if (!drag) return;
+          const v = valueAt(drag.id, at(e));
+          setDrag({ id: drag.id, value: v });
+          onPreview({ [drag.id]: v });
+        }}
+        onPointerUp={() => {
+          if (drag) onCommit({ [drag.id]: drag.value });
+          setDrag(null);
+        }}
+      />
+      {used.map((id, i) => (
+        <span key={id} className="fxxval" style={{ left: `${(xs[i]! / XW) * 100}%` }}>
+          <TypedValue def={defOf(kind, id)} value={value(id)} onCommit={(v) => onCommit({ [id]: v })} />
+        </span>
+      ))}
+    </div>
+  );
+}
+
+/** A small on/off button with a letter (S for solo, B for bypass), as on a console strip. */
+function Letter({ on, letter, title, onClick }: { on: boolean; letter: string; title: string; onClick(): void }) {
+  return (
+    <button className={on ? "fxon on" : "fxon"} aria-pressed={on} title={title} onClick={onClick}>
+      {letter}
+    </button>
+  );
+}
+
+/**
+ * MA2: the multiband compressor. The spectrum with its crossovers above (how much each band reduces
+ * now fills it); a column per band below with its reduction and its five values, solo and bypass.
+ */
+function MultibandView({ audio, id, params, onPreview, onCommit }: ViewProps & { audio: AudioLayer; id: string }) {
+  const { t, lang } = useApp();
+  const value = (k: string) => params[k] ?? defOf("multiband", k).default;
+  const bands = value("band4") >= 0.5 ? 4 : 3;
+  const reductions = useBandReductions(audio, id, bands);
+  return (
+    <div className="fxeq fxmb">
+      <Crossovers kind="multiband" ids={["cross1", "cross2", "cross3"]} params={params} bands={bands} fill={(i) => (reductions[i] ?? 0) / 12} onPreview={onPreview} onCommit={onCommit} />
+      <div className="fxbands" style={{ gridTemplateColumns: `repeat(${bands}, 1fr)` }}>
+        {Array.from({ length: bands }, (_, i) => {
+          const b = i + 1;
+          const off = value(`off${b}`) >= 0.5;
+          const db = reductions[i] ?? 0;
+          return (
+            <div key={b} className={`fxband fxmbband${off ? " off" : ""}`}>
+              <div className="fxbandhead">
+                <span className="fxbandname">{BAND_NAMES[i]![lang]}</span>
+                <Letter on={value(`solo${b}`) >= 0.5} letter="S" title={t("fxSolo")} onClick={() => onCommit({ [`solo${b}`]: value(`solo${b}`) >= 0.5 ? 0 : 1 })} />
+                <Letter on={off} letter="B" title={t("fxBandBypass")} onClick={() => onCommit({ [`off${b}`]: off ? 0 : 1 })} />
+              </div>
+              <div className="fxmbgr" title={`${t("fxReduction")}: ${db.toFixed(1)} dB`}>
+                <div style={{ width: `${Math.min(1, db / 12) * 100}%` }} />
+              </div>
+              {["threshold", "ratio", "attack", "release", "gain"].map((k) => (
+                <div key={k} className="fxmbrow">
+                  <span className="fxlabel">{paramLabel({ ...defOf("multiband", `${k}${b}`), id: k === "gain" ? "makeup" : k }, lang).replace(/^(Low|Mid|High|Air) /, "")}</span>
+                  <TypedValue def={defOf("multiband", `${k}${b}`)} value={value(`${k}${b}`)} onCommit={(v) => onCommit({ [`${k}${b}`]: v })} />
+                </div>
+              ))}
+            </div>
+          );
+        })}
+      </div>
+      <div className="fxfoot">
+        <ToggleRow def={defOf("multiband", "band4")} value={value("band4")} onCommit={(v) => onCommit({ band4: v })} />
+        <ParamRow def={defOf("multiband", "output")} value={value("output")} onPreview={(v) => onPreview({ output: v })} onCommit={(v) => onCommit({ output: v })} />
+      </div>
+    </div>
+  );
+}
+
+/** MA3: stereo width in three bands, and the lows summed to mono below a frequency. */
+function WidthView({ params, onPreview, onCommit }: ViewProps) {
+  const { lang } = useApp();
+  const value = (k: string) => params[k] ?? defOf("width", k).default;
+  const ids = ["widthLow", "widthMid", "widthHigh"];
+  const mono = value("monoBelow") >= 0.5;
+  return (
+    <div className="fxeq fxwidth">
+      <Crossovers kind="width" ids={["cross1", "cross2"]} params={params} bands={3} fill={(i) => value(ids[i]!) / 200} onPreview={onPreview} onCommit={onCommit} />
+      <div className="fxbands" style={{ gridTemplateColumns: "repeat(3, 1fr)" }}>
+        {ids.map((k, i) => {
+          const d = defOf("width", k);
+          return (
+            <div key={k} className="fxband">
+              <div className="fxbandhead">
+                <span className="fxbandname">{BAND_NAMES[i]![lang]}</span>
+                <TypedValue def={d} value={value(k)} onCommit={(v) => onCommit({ [k]: v })} />
+              </div>
+              <Fader className="fxfader" value={paramToUnit(d, value(k))} min={0} max={1} reset={paramToUnit(d, d.default)} label={BAND_NAMES[i]![lang]} valueText={paramText(d, value(k), lang)} onInput={(u) => onPreview({ [k]: unitToParam(d, u) })} onCommit={(u) => onCommit({ [k]: unitToParam(d, u) })} />
+              <div className="fxscale">
+                <span>mono</span>
+                <span>100 %</span>
+                <span>200 %</span>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      <div className="fxfoot">
+        <ToggleRow def={defOf("width", "monoBelow")} value={value("monoBelow")} onCommit={(v) => onCommit({ monoBelow: v })} />
+        <div className={mono ? "" : "fxdim"}>
+          <ParamRow def={defOf("width", "monoFreq")} value={value("monoFreq")} onPreview={(v) => onPreview({ monoFreq: v })} onCommit={(v) => onCommit({ monoFreq: v })} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+const SC = 180;
+
+/** The saturation's curve, input to output, as `saturate` in the engine draws it (for the window). */
+export function saturationCurve(character: number, driveDb: number, x: number): number {
+  const k = Math.pow(10, driveDb / 20);
+  if (character < 0.5) return Math.tanh(k * x) / Math.tanh(k);
+  // Tube: asymmetric, the positive half rounds sooner (even harmonics). 1 still gives 1.
+  const pos = 1.25;
+  const neg = 0.8;
+  const y = x >= 0 ? Math.tanh(k * pos * x) / pos : Math.tanh(k * neg * x) / neg;
+  return y / (Math.tanh(k * pos) / pos);
+}
+
+/** MA4: saturation, tape or tube, with its curve; drive, tone, mix, output and auto gain. */
+function SaturationView({ params, onPreview, onCommit }: ViewProps) {
+  const { t, lang } = useApp();
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const value = (k: string) => params[k] ?? defOf("saturation", k).default;
+  const character = defOf("saturation", "character");
+  useEffect(() => {
+    const c = canvas.current;
+    if (!c) return;
+    const dpr = window.devicePixelRatio || 1;
+    c.width = SC * dpr;
+    c.height = SC * dpr;
+    const g = c.getContext("2d")!;
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.clearRect(0, 0, SC, SC);
+    g.strokeStyle = T.lineSoft;
+    g.lineWidth = 1;
+    g.beginPath();
+    g.moveTo(SC / 2 + 0.5, 0);
+    g.lineTo(SC / 2 + 0.5, SC);
+    g.moveTo(0, SC / 2 + 0.5);
+    g.lineTo(SC, SC / 2 + 0.5);
+    g.stroke();
+    g.strokeStyle = T.lineStrong;
+    g.setLineDash([3, 3]);
+    g.beginPath();
+    g.moveTo(0, SC);
+    g.lineTo(SC, 0);
+    g.stroke();
+    g.setLineDash([]);
+    g.beginPath();
+    for (let i = 0; i <= 120; i++) {
+      const x = -1 + i / 60;
+      const y = saturationCurve(value("character"), value("drive"), x);
+      const px = ((x + 1) / 2) * SC;
+      const py = SC - ((Math.max(-1.05, Math.min(1.05, y)) + 1) / 2) * SC;
+      if (i === 0) g.moveTo(px, py);
+      else g.lineTo(px, py);
+    }
+    g.strokeStyle = T.text;
+    g.lineWidth = 1.75;
+    g.stroke();
+  });
+  return (
+    <div className="fxdyn sat">
+      <div className="fxgraph">
+        <canvas ref={canvas} style={{ width: SC, height: SC }} aria-hidden="true" />
+        <div className="fxaxes">
+          <span>{t("fxIn")} →</span>
+          <span>↑ {t("fxOut")}</span>
+        </div>
+      </div>
+      <div className="fxrows">
+        <div className="fxrow">
+          <span className="fxlabel">{paramLabel(character, lang)}</span>
+          <span className="fxseg">
+            {(character.choices ?? []).map((c, i) => (
+              <button key={c.id} className={Math.round(value("character")) === i ? "tgl on" : "tgl"} aria-pressed={Math.round(value("character")) === i} onClick={() => onCommit({ character: i })}>
+                {lang === "es" ? c.es : c.en}
+              </button>
+            ))}
+          </span>
+        </div>
+        {["drive", "tone", "mix", "output"].map((k) => (
+          <ParamRow key={k} def={defOf("saturation", k)} value={value(k)} onPreview={(v) => onPreview({ [k]: v })} onCommit={(v) => onCommit({ [k]: v })} />
+        ))}
+        <ToggleRow def={defOf("saturation", "autoGain")} value={value("autoGain")} onCommit={(v) => onCommit({ autoGain: v })} />
+      </div>
     </div>
   );
 }

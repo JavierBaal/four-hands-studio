@@ -636,6 +636,26 @@ juce::var Link::handle (const juce::var& m, Connection& from)
         return obj ({ { "type", "reductions" }, { "values", juce::var (out.get()) } });
     }
 
+    if (type == "bandStats")
+    {
+        // MA5: each multiband's reduction per band since the last ask (analyze_mix).
+        juce::DynamicObject::Ptr out = new juce::DynamicObject();
+        if (auto* ids = m["ids"].getArray())
+            for (const auto& id : *ids)
+            {
+                juce::Array<juce::var> bands;
+                for (auto [mean, most] : engine.insertBandStats (id.toString()))
+                {
+                    juce::DynamicObject::Ptr b = new juce::DynamicObject();
+                    b->setProperty ("mean", mean);
+                    b->setProperty ("max", most);
+                    bands.add (juce::var (b.get()));
+                }
+                out->setProperty (id.toString(), bands);
+            }
+        return obj ({ { "type", "bandStats" }, { "values", juce::var (out.get()) } });
+    }
+
     if (type == "params")
     {
         // A plugin's parameters: an effect's (`id`) or an instrument's (`slot`).

@@ -15,7 +15,7 @@
 import { z } from "zod";
 
 /** Bumped whenever a tool, its parameters or its meaning changes. The app refuses other bridges. */
-export const TOOLS_VERSION = 29;
+export const TOOLS_VERSION = 30;
 
 /**
  * Track colours by name (H3.2). The app's palette (desktop/src/shared/track-colors.ts) has the same
@@ -721,16 +721,19 @@ export const TOOLS: readonly ToolDefinition[] = [
     title: "Add an insert effect",
     description:
       "Put an effect on a track's or bus's chain (after its sound, before its fader) or on the Master ('master'). " +
-      "Four Hands' own: 'eq' (low and high cut, low and high shelf, two bells), 'compressor', 'limiter' (5 ms look-ahead; the engine keeps the other tracks in time), " +
+      "Four Hands' own: 'eq' (low and high cut, low and high shelf, two bells), 'compressor', 'limiter' (its ceiling is a true peak, dBTP: what get_levels and analyze_mix measure; 5 ms look-ahead, the engine keeps the other tracks in time), " +
       "'reverb' (the song's GS reverb: mix, time, tone, pre-delay; all wet on a bus, lower its mix on a track), " +
       "'delay' (repeats synced to the song's tempo: 'Note: 1/8 dotted', '1/4 triplet'…, or 'Sync: off' and 'Time: 300 ms'; feedback, mix, low and high cut on the repeats, ping-pong). " +
+      "For mastering (or a bus): 'multiband' (three bands, four with '4 bands: on'; crossovers, and per band threshold, ratio, attack, release, gain, solo and bypass, e.g. 'Low threshold: -24 dB', 'Low ratio: 2'; it starts gentle, 1.5:1 at -12 dB), " +
+      "'width' (stereo width per band, 0 % mono to 200 %, and 'Mono below: on' with its frequency, for the lows in the centre), " +
+      "'saturation' ('Character: Tape' or 'Tube', drive, tone -100 dark to +100 bright, mix, output, 'Auto gain' on by default so With / Without is not louder). " +
       "Or a plugin effect by its name, as list_instruments lists the user's plugins (e.g. 'Pro-Q 3', 'Valhalla VintageVerb'). " +
       "It starts neutral (an EQ flat, a compressor at -18 dB 3:1): shape it with set_effect. Prefer fixing the arrangement when that is the cause; " +
       "use effects for what only they can do. You cannot hear the result: measure with get_levels and let the user listen (B compares with and without).",
     inputSchema: {
       intervention_id: INTERVENTION,
       track: z.string().describe("Track or bus id or name, or 'master'"),
-      effect: z.string().describe("'eq', 'compressor', 'limiter', 'reverb', 'delay', or a plugin effect's name"),
+      effect: z.string().describe("'eq', 'compressor', 'limiter', 'reverb', 'delay', 'multiband', 'width', 'saturation', or a plugin effect's name"),
       position: z.number().int().min(1).optional().describe("Place in the chain, 1 = first; the end if left out"),
       settings: z.string().optional().describe("Optional, as in set_effect: one per line, 'name: value'"),
       name: z.string().max(60).optional().describe("Optional: a name for it in the user's language, when there are several alike (e.g. 'EQ graves')"),

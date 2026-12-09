@@ -17,6 +17,8 @@
 #include "Engine.h"
 #include "Link.h"
 #include "SoundFontSynth.h"
+#include "Effects.h"
+#include "TruePeak.h"
 
 #include <cmath>
 #include <iostream>
@@ -28,6 +30,23 @@ juce::String argAfter (const juce::StringArray& args, const juce::String& name)
 {
     const auto i = args.indexOf (name);
     return i >= 0 && i + 1 < args.size() ? args[i + 1].unquoted() : juce::String();
+}
+
+/** The true peak of a channel (TruePeak.h), as the master's meter reads it. */
+float truePeakOf (const juce::AudioBuffer<float>& b, int channel, int start, int length)
+{
+    const auto& tp = fh::truePeakTaps();
+    const float* x = b.getReadPointer (channel);
+    float most = 0;
+    for (int i = start + 11; i < start + length; ++i)
+        for (int phase = 0; phase < 4; ++phase)
+        {
+            float acc = 0;
+            for (int k = 0; k < 12; ++k)
+                acc += x[i - 11 + k] * tp[(size_t) phase][(size_t) k];
+            most = juce::jmax (most, std::abs (acc));
+        }
+    return most;
 }
 
 /** The S2 self test without a device: scan, load, play C4 for half a second, measure. */
@@ -314,7 +333,7 @@ int selfTest (const juce::String& folder)
         const auto squeezed = rmsWith ({ comp });
         engine.setChain (0, { Spec { "x3", "limiter", "", false, { { "gain", 12 }, { "ceiling", -12 } } } });
         const auto lim = play (1.0, 0.0);
-        const auto peak = lim.getMagnitude (0, 0, lim.getNumSamples());
+        const auto peak = juce::jmax (lim.getMagnitude (0, 0, lim.getNumSamples()), truePeakOf (lim, 0, 0, lim.getNumSamples()));
         std::cout << "effects: plain " << plain << ", high cut " << cut << ", eq off " << eqOff << ", compressed " << squeezed
                   << ", limiter peak " << peak << " (ceiling 0.251), latency " << engine.chainLatency (0) << ", compensation " << engine.compensation() << std::endl;
         if (cut > plain * 0.6f || std::abs (eqOff / plain - 1.0f) > 0.02f)
@@ -327,12 +346,188 @@ int selfTest (const juce::String& folder)
             std::cout << "FAIL the compressor" << std::endl;
             return 13;
         }
-        if (peak > 0.2512f + 1e-4f || engine.chainLatency (0) != 240 || engine.compensation() != 240)
+        if (peak > 0.2512f + 1e-4f || engine.chainLatency (0) != 245 || engine.compensation() != 245)
         {
             std::cout << "FAIL the limiter" << std::endl;
             return 14;
         }
-        // Compensation: strip 1 has no effects, so it waits the limiter's 240 samples. A note on
+        // MA1 (ESTUDIO_EFECTOS_MASTER.md, 4.1): a ceiling in true peak. A sine at a quarter of the
+        // rate, 45 degrees off, has its samples at 0.85 and its peaks between them at 1.2: a limiter
+        // by samples lets it through untouched; this one brings the true peak to the ceiling.
+        {
+            auto limiter = fh::makeOwnEffect ("limiter");
+            limiter->prepare (48000.0, 512);
+            limiter->setParam ("ceiling", -1.0);
+            juce::AudioBuffer<float> sine (2, 48000);
+            for (int i = 0; i < sine.getNumSamples(); ++i)
+                for (int c = 0; c < 2; ++c)
+                    sine.setSample (c, i, 1.2f * (float) std::sin (juce::MathConstants<double>::halfPi * i + juce::MathConstants<double>::pi / 4));
+            const float samplesIn = sine.getMagnitude (0, 0, 48000), trueIn = truePeakOf (sine, 0, 0, 48000);
+            for (int at = 0; at < sine.getNumSamples(); at += 512)
+            {
+                const int n = juce::jmin (512, sine.getNumSamples() - at);
+                limiter->process (sine.getWritePointer (0, at), sine.getWritePointer (1, at), n, false);
+            }
+            const float trueOut = truePeakOf (sine, 0, 4800, 43200);
+            const float ceiling = std::pow (10.0f, -1.0f / 20);
+            std::cout << "true-peak limiter: in samples " << samplesIn << ", true peak " << trueIn << "; out true peak " << trueOut << " (ceiling " << ceiling << ")" << std::endl;
+            if (trueOut > ceiling * 1.003f || trueOut < ceiling * 0.97f || trueIn < 1.15f)
+            {
+                std::cout << "FAIL the true-peak limiter" << std::endl;
+                return 62;
+            }
+        }
+        // MA2 to MA4 (ESTUDIO_EFECTOS_MASTER.md, 7): the mastering effects, outside the engine.
+        {
+            constexpr double pi = juce::MathConstants<double>::pi;
+            // Runs an effect over a stereo buffer in blocks of 512.
+            auto run = [] (fh::OwnEffect& fx, juce::AudioBuffer<float>& b) {
+                for (int at = 0; at < b.getNumSamples(); at += 512)
+                {
+                    const int n = juce::jmin (512, b.getNumSamples() - at);
+                    fx.process (b.getWritePointer (0, at), b.getWritePointer (1, at), n, false);
+                }
+            };
+            // Amplitude of a frequency in a channel (Goertzel over [start, start + length)).
+            auto level = [pi] (const juce::AudioBuffer<float>& b, int ch, double f, int start, int length) {
+                const double w = 2 * pi * f / 48000, k = 2 * std::cos (w);
+                double s1 = 0, s2 = 0;
+                const float* x = b.getReadPointer (ch);
+                for (int i = start; i < start + length; ++i)
+                {
+                    const double s0 = x[i] + k * s1 - s2;
+                    s2 = s1;
+                    s1 = s0;
+                }
+                return std::sqrt (s1 * s1 + s2 * s2 - k * s1 * s2) * 2 / length;
+            };
+            auto sines = [pi] (std::initializer_list<std::pair<double, double>> parts, int length, double sidePhase = 0) {
+                juce::AudioBuffer<float> b (2, length);
+                for (int i = 0; i < length; ++i)
+                {
+                    double l = 0, r = 0;
+                    for (auto [f, a] : parts)
+                    {
+                        l += a * std::sin (2 * pi * f * i / 48000);
+                        r += a * std::sin (2 * pi * f * i / 48000 + sidePhase);
+                    }
+                    b.setSample (0, i, (float) l);
+                    b.setSample (1, i, (float) r);
+                }
+                return b;
+            };
+            // MA2 at rest (signal far under the thresholds): the bands add back to the input, flat.
+            double worstFlat = 0;
+            for (int bands : { 3, 4 })
+            {
+                auto mb = fh::makeOwnEffect ("multiband");
+                mb->prepare (48000.0, 512);
+                mb->setParam ("band4", bands == 4 ? 1 : 0);
+                auto impulse = juce::AudioBuffer<float> (2, 16384);
+                impulse.clear();
+                impulse.setSample (0, 0, 0.01f);
+                impulse.setSample (1, 0, 0.01f);
+                run (*mb, impulse);
+                for (double f : { 40.0, 100.0, 200.0, 700.0, 3000.0, 6000.0, 9000.0, 15000.0 })
+                {
+                    double re = 0, im = 0;
+                    for (int i = 0; i < 16384; ++i)
+                    {
+                        re += impulse.getSample (0, i) * std::cos (2 * pi * f * i / 48000);
+                        im -= impulse.getSample (0, i) * std::sin (2 * pi * f * i / 48000);
+                    }
+                    worstFlat = juce::jmax (worstFlat, std::abs (20 * std::log10 (std::sqrt (re * re + im * im) / 0.01)));
+                }
+            }
+            // MA2 at work: a loud 60 Hz under a 5 kHz; the low band presses, the high one does not.
+            auto mb = fh::makeOwnEffect ("multiband");
+            mb->prepare (48000.0, 512);
+            mb->setParam ("threshold1", -30);
+            mb->setParam ("ratio1", 4);
+            auto pressed = sines ({ { 60, 0.5 }, { 5000, 0.05 } }, 48000);
+            run (*mb, pressed);
+            const double lowAfter = level (pressed, 0, 60, 24000, 24000), highAfter = level (pressed, 0, 5000, 24000, 24000);
+            const float lowGr = mb->bandReduction (0), highGr = mb->bandReduction (2);
+            const auto stats = mb->takeBandStats();
+            const bool statsOk = stats.size() == 3 && stats[0].first > 10 && stats[0].second >= stats[0].first && stats[2].second < 0.1f && mb->takeBandStats()[0].second == 0;
+            // Solo on the mid band: the 60 Hz is gone.
+            auto mbSolo = fh::makeOwnEffect ("multiband");
+            mbSolo->prepare (48000.0, 512);
+            mbSolo->setParam ("solo2", 1);
+            auto soloed = sines ({ { 60, 0.5 }, { 1000, 0.1 } }, 48000);
+            run (*mbSolo, soloed);
+            const double soloLow = level (soloed, 0, 60, 24000, 24000), soloMid = level (soloed, 0, 1000, 24000, 24000);
+            std::cout << "multiband: at rest within " << worstFlat << " dB; 60 Hz " << lowAfter << " (in 0.5, band 1 reduces " << lowGr << " dB), 5 kHz " << highAfter
+                      << " (in 0.05, band 3 reduces " << highGr << " dB); solo on the mids: 60 Hz " << soloLow << ", 1 kHz " << soloMid << std::endl;
+            std::cout << "multiband statistics: low band mean " << (stats.empty() ? -1.0f : stats[0].first) << " dB, most " << (stats.empty() ? -1.0f : stats[0].second) << " dB" << std::endl;
+            if (! statsOk || worstFlat > 0.05 || lowGr < 6 || highGr > 0.1f || std::abs (highAfter - 0.05) > 0.003 || soloLow > 0.01 || std::abs (soloMid - 0.1) > 0.01)
+            {
+                std::cout << "FAIL the multiband" << std::endl;
+                return 63;
+            }
+            // MA3: width 0 % is mono exactly; «Mono below» 120 Hz takes the side out of 50 Hz, not 2 kHz.
+            auto wd = fh::makeOwnEffect ("width");
+            wd->prepare (48000.0, 512);
+            for (auto k : { "widthLow", "widthMid", "widthHigh" })
+                wd->setParam (k, 0);
+            auto wide = sines ({ { 80, 0.3 }, { 1000, 0.3 }, { 8000, 0.3 } }, 24000, pi / 2);
+            run (*wd, wide);
+            float monoDiff = 0;
+            for (int i = 0; i < 24000; ++i)
+                monoDiff = juce::jmax (monoDiff, std::abs (wide.getSample (0, i) - wide.getSample (1, i)));
+            auto wm = fh::makeOwnEffect ("width");
+            wm->prepare (48000.0, 512);
+            wm->setParam ("monoBelow", 1);
+            auto sides = sines ({ { 50, 0.3 }, { 2000, 0.3 } }, 48000, pi);
+            run (*wm, sides);
+            juce::AudioBuffer<float> side (2, 48000);
+            for (int i = 0; i < 48000; ++i)
+            {
+                side.setSample (0, i, (sides.getSample (0, i) - sides.getSample (1, i)) * 0.5f);
+                side.setSample (1, i, 0);
+            }
+            const double side50 = level (side, 0, 50, 24000, 24000), side2k = level (side, 0, 2000, 24000, 24000);
+            std::cout << "width: 0 % leaves L - R at most " << monoDiff << "; mono below 120 Hz: side at 50 Hz " << side50 << ", at 2 kHz " << side2k << " (in 0.3)" << std::endl;
+            if (monoDiff > 1e-5f || side50 > 0.03 || std::abs (side2k - 0.3) > 0.01)
+            {
+                std::cout << "FAIL the stereo width" << std::endl;
+                return 64;
+            }
+            // MA4: tape at 12 dB of drive keeps the level (auto gain) and folds nothing back: a 15 kHz
+            // sine makes no 3 kHz (its third harmonic folded once) nor 9 kHz (its seventh twice).
+            auto sat = fh::makeOwnEffect ("saturation");
+            sat->prepare (48000.0, 512);
+            sat->setParam ("drive", 12);
+            auto tone = sines ({ { 1000, 0.5 } }, 48000);
+            const float rmsIn = tone.getRMSLevel (0, 24000, 24000);
+            run (*sat, tone);
+            const float rmsOut = tone.getRMSLevel (0, 24000, 24000);
+            const double third = level (tone, 0, 3000, 24000, 24000) / level (tone, 0, 1000, 24000, 24000);
+            auto high = fh::makeOwnEffect ("saturation");
+            high->prepare (48000.0, 512);
+            high->setParam ("drive", 12);
+            auto air = sines ({ { 15000, 0.5 } }, 48000);
+            run (*high, air);
+            const double ref = level (air, 0, 15000, 24000, 24000);
+            const double alias3 = level (air, 0, 3000, 24000, 24000) / ref, alias9 = level (air, 0, 9000, 24000, 24000) / ref;
+            auto tubeFx = fh::makeOwnEffect ("saturation");
+            tubeFx->prepare (48000.0, 512);
+            tubeFx->setParam ("character", 1);
+            tubeFx->setParam ("drive", 12);
+            auto warm = sines ({ { 1000, 0.5 } }, 48000);
+            run (*tubeFx, warm);
+            const double second = level (warm, 0, 2000, 24000, 24000) / level (warm, 0, 1000, 24000, 24000);
+            const double dcLeft = warm.getSample (0, 0) * 0 + [&] { double m = 0; for (int i = 24000; i < 48000; ++i) m += warm.getSample (0, i); return m / 24000; }();
+            std::cout << "saturation: level " << 20 * std::log10 (rmsOut / rmsIn) << " dB with auto gain, tape third harmonic " << 20 * std::log10 (third)
+                      << " dB; 15 kHz folds to 3 kHz at " << 20 * std::log10 (alias3 + 1e-12) << " dB, to 9 kHz at " << 20 * std::log10 (alias9 + 1e-12)
+                      << " dB; tube second harmonic " << 20 * std::log10 (second) << " dB, DC " << dcLeft << "; latency " << sat->latency() << std::endl;
+            if (std::abs (20 * std::log10 (rmsOut / rmsIn)) > 0.5 || third < 0.01 || alias3 > 0.003 || alias9 > 0.003 || second < 0.01 || std::abs (dcLeft) > 0.002)
+            {
+                std::cout << "FAIL the saturation" << std::endl;
+                return 65;
+            }
+        }
+        // Compensation: strip 1 has no effects, so it waits the limiter's 245 samples (5 ms and the six of its true-peak detection, less one). A note on
         // each strip at the same time starts at the same sample on both.
         engine.load (1, chosen);
         auto onset = [&] (int strip) {
@@ -493,7 +688,7 @@ int selfTest (const juce::String& folder)
             std::cout << "FAIL the sends" << std::endl;
             return 32;
         }
-        // Compensation through a bus: bus 0 has the limiter (240 samples); strip 0 goes through it,
+        // Compensation through a bus: bus 0 has the limiter (245 samples); strip 0 goes through it,
         // strip 1 straight to the master. Both start at the same sample.
         engine.load (1, chosen);
         engine.setChain (fh::Engine::kBusChain, { Spec { "x9", "limiter", "", false, { { "gain", 0 }, { "ceiling", 0 } } } });
@@ -825,7 +1020,7 @@ int selfTest (const juce::String& folder)
         }
     }
     // F2.4, second part (04/12/2026): stems in the same pass as the mix. Strip 300 goes to bus 0,
-    // whose limiter adds 240 samples of latency; strip 1 goes to the master with a send to bus 1
+    // whose limiter adds 245 samples of latency; strip 1 goes to the master with a send to bus 1
     // (a reverb); strip 2 is muted. The stems that reach the master must add up to the mix, read
     // back from the files; a stem that never sounds leaves no file.
     {

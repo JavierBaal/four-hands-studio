@@ -13,7 +13,8 @@ They are written in English, the language models follow best, with examples in S
 | [`listening-review`](listening-review/SKILL.md) | Reviewing what was written before handing it back, with `analyze`: mud in the bass, a crowded midrange, copied blocks, ramp dynamics, clichés, the song's limits |
 | [`orchestration-register`](orchestration-register/SKILL.md) | Layers and registers, low-interval limits, voice spacing, doubling and the comfortable range of each instrument |
 | [`styles`](styles/SKILL.md) | An atlas of styles (experimental title sequences, cinematic and hybrid, dark synth…): what defines each, typical moves and the clichés that pull it towards a neighbouring genre |
-| [`mixing`](mixing/SKILL.md) | Mixing and mastering by measuring, not guessing, with `analyze_mix` and Four Hands' own effects or the user's plugins |
+| [`mixing`](mixing/SKILL.md) | Mixing by measuring, not guessing, with `analyze_mix` and Four Hands' own effects or the user's plugins |
+| [`mastering`](mastering/SKILL.md) | Mastering four-handed: the Master's chain in order (EQ, multiband, saturation, width, true-peak limiter), each step measured against the destination and the reference |
 | [`sample-libraries`](sample-libraries/SKILL.md) | Working with sampled instruments in plugins (Kontakt and similar): velocity, CC11, CC1, range and keyswitches, and the library card |
 | [`jury`](jury/SKILL.md) | Three judges (craft, brief, destination) assess a finished piece with scores, a verdict and the three changes that matter most. Only on request ("call the jury") |
 
