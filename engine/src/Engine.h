@@ -6,6 +6,7 @@
 #pragma once
 
 #include "Analyzer.h"
+#include "Reference.h"
 #include "Effects.h"
 #include "GsEffects.h"
 #include "SoundFontSynth.h"
@@ -219,6 +220,15 @@ public:
     // device. While exporting, the device's callback is off: nothing else processes audio.
 
     /**
+     * The reference track (docs/audio-engine.md, 10.3). Message thread: takes a file already read
+     * (readReference), resampled to the sound card; null removes it.
+     */
+    void setReference (std::unique_ptr<ReferenceAudio> reference);
+    /** Any thread: what is heard, the mix or the reference, and the reference's gain (loudness matching). */
+    void listenToReference (bool on, float gain);
+    bool hasReference() const;
+
+    /**
      * One stem (docs/audio-engine.md, 10.1): a track after its fader, a bus after its fader, or what the
      * built-in sounds add to the master on their own (their SoundFont reverb and chorus). Every stem is
      * delayed by what it still lacks to reach the master, so all of them line up with the mix.
@@ -429,6 +439,16 @@ private:
     std::vector<BusMix> busMix = std::vector<BusMix> ((size_t) kBuses);
     std::vector<Meter> busMeters = std::vector<Meter> ((size_t) kBuses);
     juce::AudioBuffer<float> busBuffers, masterIn, edgeBuffer;
+
+    // The reference track (F2.4, second part; docs/audio-engine.md, 10.3): played instead of the
+    // mix while the user listens to it, at its own position, which moves only while the song plays.
+    juce::SpinLock referenceLock;
+    std::unique_ptr<ReferenceAudio> referenceSource;
+    juce::AudioBuffer<float> referencePlay;
+    juce::int64 referencePos = 0;
+    std::atomic<bool> referenceOn { false };
+    std::atomic<float> referenceGain { 1.0f };
+    void playReference (float* const* outputs, int numOutputs, int numSamples);
 
     // Stems (F2.4, second part): set up by renderExport before its first block and read after each
     // one. Only the export's thread processes audio then (the device's callback is off).

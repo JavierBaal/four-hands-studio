@@ -175,6 +175,13 @@ void Engine::prepare (double rate, int block)
         }
     }
     analyzer.prepare (rate);
+    // The reference plays at the sound card's rate: a new output may have another.
+    {
+        const juce::SpinLock::ScopedLockType sl (referenceLock);
+        if (referenceSource != nullptr)
+            referencePlay = resampleReference (*referenceSource, rate);
+        referencePos = 0;
+    }
     ensureAnalysisTaps();
     // Plugins are prepared out of the lock: Kontakt takes its time, and the audio is stopped anyway.
     for (auto* p : plugins)
@@ -627,7 +634,69 @@ void Engine::process (float* const* outputs, int numOutputs, int numSamples)
             else if (c < 2)
                 juce::FloatVectorOperations::copy (outputs[c], master.getReadPointer (c), numSamples);
         }
+    // A/B with the reference: what is heard changes, never what is measured or exported.
+    if (referenceOn.load() && ! exportActive.load())
+        playReference (outputs, numOutputs, numSamples);
     position.store (end);
+}
+
+void Engine::setReference (std::unique_ptr<ReferenceAudio> reference)
+{
+    auto play = reference != nullptr ? resampleReference (*reference, sampleRate) : juce::AudioBuffer<float>();
+    const juce::SpinLock::ScopedLockType sl (referenceLock);
+    referenceSource = std::move (reference);
+    referencePlay = std::move (play);
+    referencePos = 0;
+}
+
+void Engine::listenToReference (bool on, float gain)
+{
+    referenceGain.store (juce::jlimit (0.0f, 16.0f, gain));
+    referenceOn.store (on);
+}
+
+bool Engine::hasReference() const
+{
+    const juce::SpinLock::ScopedLockType sl (referenceLock);
+    return referencePlay.getNumSamples() > 0;
+}
+
+void Engine::playReference (float* const* outputs, int numOutputs, int numSamples)
+{
+    // The message thread only holds the lock to swap the buffer: if it does now, the mix plays
+    // for this block.
+    const juce::SpinLock::ScopedTryLockType tl (referenceLock);
+    const int length = referencePlay.getNumSamples();
+    if (! tl.isLocked() || length == 0)
+        return;
+    const float gain = referenceGain.load();
+    // It moves while the song plays, and loops: switching back and forth keeps each where it was.
+    const bool moving = current.playing;
+    for (int c = 0; c < numOutputs; ++c)
+        if (outputs[c] != nullptr)
+            juce::FloatVectorOperations::clear (outputs[c], numSamples);
+    if (! moving)
+        return;
+    int done = 0;
+    while (done < numSamples)
+    {
+        const int pos = (int) (referencePos % length);
+        const int n = juce::jmin (numSamples - done, length - pos);
+        for (int c = 0; c < numOutputs; ++c)
+        {
+            if (outputs[c] == nullptr)
+                continue;
+            if (numOutputs == 1)
+            {
+                juce::FloatVectorOperations::addWithMultiply (outputs[c] + done, referencePlay.getReadPointer (0, pos), 0.5f * gain, n);
+                juce::FloatVectorOperations::addWithMultiply (outputs[c] + done, referencePlay.getReadPointer (1, pos), 0.5f * gain, n);
+            }
+            else if (c < 2)
+                juce::FloatVectorOperations::copyWithMultiply (outputs[c] + done, referencePlay.getReadPointer (c, pos), gain, n);
+        }
+        done += n;
+        referencePos = (referencePos + n) % length;
+    }
 }
 
 void Engine::scheduleTransport (double delaySeconds, const TransportPoint& point)

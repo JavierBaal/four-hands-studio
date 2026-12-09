@@ -22,7 +22,7 @@ juce_add_gui_app(FourHandsEngine
   BUNDLE_ID com.fourhandsstudio.engine
   VERSION 0.1.0)
 
-target_sources(FourHandsEngine PRIVATE src/Main.cpp src/Engine.cpp src/Effects.cpp src/Analyzer.cpp src/CrashDump.cpp src/Link.cpp src/SoundFontSynth.cpp src/SoundBank.cpp)
+target_sources(FourHandsEngine PRIVATE src/Main.cpp src/Engine.cpp src/Effects.cpp src/Analyzer.cpp src/Reference.cpp src/CrashDump.cpp src/Link.cpp src/SoundFontSynth.cpp src/SoundBank.cpp)
 # The built-in sounds (F2.1, 31/10 and 01/11/2026): voices that follow SpessaSynth (Apache-2.0), on
 # banks read by TinySoundFont (MIT) with stb_vorbis (MIT or public domain), single files kept in
 # third_party with their licences.
@@ -34,6 +34,8 @@ target_compile_definitions(FourHandsEngine PRIVATE
   JUCE_PLUGINHOST_LV2=0
   JUCE_WEB_BROWSER=0
   JUCE_USE_CURL=0
+  # The reference track reads MP3 too (F2.4, second part; JUCE's own decoder, under the engine's AGPL).
+  JUCE_USE_MP3AUDIOFORMAT=1
   JUCE_WASAPI=1
   JUCE_ASIO=0
   JUCE_DISPLAY_SPLASH_SCREEN=0

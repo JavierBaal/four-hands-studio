@@ -18,31 +18,37 @@ juce::var error (const juce::String& request, const juce::String& message)
 }
 
 /** What the AI's ear measured (the "analysis" reply; also sent with "measureDone", F2.4). */
-juce::var analysisReply (Engine& engine)
+/** One measured place as the app reads it; the Master (and a reference) also has stereo per second. */
+juce::var resultVar (const Analyzer::Result& r, bool withStereo)
 {
     const auto round1 = [] (double v) { return std::round (v * 10.0) / 10.0; };
     const auto db = [] (double linear) { return linear > 1e-9 ? 20.0 * std::log10 (linear) : -120.0; };
+    juce::Array<juce::var> frames;
+    for (const auto& f : r.frames)
+    {
+        juce::Array<juce::var> row { std::round (f.ppq * 1000.0) / 1000.0, round1 (f.loudness) };
+        for (float b : f.bands)
+            row.add (round1 (b));
+        row.add (round1 (db (f.peak)));
+        if (withStereo)
+        {
+            row.add (std::round (f.correlation * 100.0) / 100.0);
+            row.add (std::round (f.side * 100.0) / 100.0);
+        }
+        frames.add (juce::var (row));
+    }
+    return obj ({ { "integrated", round1 (r.integrated) }, { "shortMax", round1 (r.shortMax) }, { "range", round1 (r.range) },
+                  { "peak", round1 (db (r.peak)) }, { "truePeak", round1 (db (r.truePeak)) }, { "seconds", round1 (r.seconds) }, { "frames", frames } });
+}
+
+juce::var analysisReply (Engine& engine)
+{
     juce::Array<juce::var> strips, buses;
     juce::var masterVar;
     for (const auto& r : engine.analysis())
     {
-        juce::Array<juce::var> frames;
         const bool isMaster = r.key == Engine::kMasterChain;
-        for (const auto& f : r.frames)
-        {
-            juce::Array<juce::var> row { std::round (f.ppq * 1000.0) / 1000.0, round1 (f.loudness) };
-            for (float b : f.bands)
-                row.add (round1 (b));
-            row.add (round1 (db (f.peak)));
-            if (isMaster)
-            {
-                row.add (std::round (f.correlation * 100.0) / 100.0);
-                row.add (std::round (f.side * 100.0) / 100.0);
-            }
-            frames.add (juce::var (row));
-        }
-        auto o = obj ({ { "integrated", round1 (r.integrated) }, { "shortMax", round1 (r.shortMax) }, { "range", round1 (r.range) },
-                        { "peak", round1 (db (r.peak)) }, { "truePeak", round1 (db (r.truePeak)) }, { "seconds", round1 (r.seconds) }, { "frames", frames } });
+        auto o = resultVar (r, isMaster);
         if (isMaster)
             masterVar = o;
         else if (r.key >= Engine::kBusChain)
@@ -373,6 +379,66 @@ juce::var Link::handle (const juce::var& m, Connection& from)
             });
         });
         return obj ({ { "type", "soundsLoading" }, { "id", id }, { "offset", offset } });
+    }
+
+    // The reference track (F2.4, second part; docs/audio-engine.md, 10.3). "referenceMeasure"
+    // { path, id }: read and measured on the loader's thread, then "referenceMeasured" { id, path,
+    // ok, error, measure } with what the ear measured (as the Master's). "referenceLoad" { path, id }:
+    // read to be played, "referenceLoaded" { id, ok, error, seconds }; an empty path removes it.
+    // "referenceListen" { on, gain }: what is heard (no reply).
+    if (type == "referenceMeasure" || type == "referenceLoad")
+    {
+        const auto path = m["path"].toString();
+        const auto id = m["id"].toString();
+        const bool measure = type == "referenceMeasure";
+        if (path.isEmpty() && ! measure)
+        {
+            engine.listenToReference (false, 1.0f);
+            engine.setReference (nullptr);
+            return obj ({ { "type", "referenceCleared" } });
+        }
+        if (! juce::File::isAbsolutePath (path))
+            return error (type, "A full path is needed");
+        juce::WeakReference<Link> self (this);
+        auto& e = engine;
+        const juce::File file (path);
+        loader.addJob ([self, &e, file, id, measure] {
+            juce::String problem;
+            auto audio = readReference (file, problem);
+            juce::var measured;
+            double seconds = 0;
+            if (audio != nullptr)
+            {
+                seconds = audio->audio.getNumSamples() / audio->rate;
+                if (measure)
+                    measured = resultVar (measureReference (*audio), true);
+            }
+            // The audio moves to the message thread, where the engine takes it.
+            auto shared = std::shared_ptr<ReferenceAudio> (audio.release());
+            juce::MessageManager::callAsync ([self, &e, id, file, measure, problem, measured, seconds, shared] {
+                auto* link = self.get();
+                if (link == nullptr)
+                    return;
+                if (! measure && shared != nullptr)
+                    e.setReference (std::make_unique<ReferenceAudio> (std::move (*shared)));
+                if (link->current != nullptr)
+                    link->current->send (obj ({ { "type", "event" },
+                                                { "event", measure ? "referenceMeasured" : "referenceLoaded" },
+                                                { "id", id },
+                                                { "path", file.getFullPathName() },
+                                                { "ok", problem.isEmpty() },
+                                                { "error", problem },
+                                                { "seconds", std::round (seconds * 10.0) / 10.0 },
+                                                { "measure", measured } }));
+            });
+        });
+        return obj ({ { "type", measure ? "referenceMeasuring" : "referenceLoading" }, { "id", id } });
+    }
+
+    if (type == "referenceListen")
+    {
+        engine.listenToReference ((bool) m.getProperty ("on", false), (float) (double) m.getProperty ("gain", 1.0));
+        return {};
     }
 
     if (type == "mix")

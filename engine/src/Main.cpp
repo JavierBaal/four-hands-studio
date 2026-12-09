@@ -860,6 +860,56 @@ int selfTest (const juce::String& folder)
             std::cout << "FAIL measuring without playing " << measured.error << std::endl;
             return 51;
         }
+
+        // F2.4, second part (09/12/2026): the reference track. An export of our own, measured as a
+        // reference, gives the export's loudness; played in A/B it is the file at its gain, it does
+        // not move while the song is stopped, and switching back gives the mix again.
+        juce::String problem;
+        const auto refFile = exportDir.getChildFile ("measure reference.wav");
+        auto audio = fh::readReference (refFile, problem);
+        if (audio == nullptr)
+        {
+            std::cout << "FAIL reading the reference " << problem << std::endl;
+            return 52;
+        }
+        const auto refMeasured = fh::measureReference (*audio);
+        const juce::AudioBuffer<float> original (audio->audio);
+        engine.setReference (std::move (audio));
+        engine.listenToReference (true, 0.5f);
+        engine.scheduleTransport (0.0, { true, 0.0, 120.0, 4, 4, 0.0 });
+        juce::AudioBuffer<float> heard (2, 24000);
+        heard.clear();
+        engine.renderOffline (heard);
+        auto worst = [&] (const juce::AudioBuffer<float>& got, int from) {
+            float w = 0;
+            for (int c = 0; c < 2; ++c)
+                for (int i = 0; i < got.getNumSamples(); ++i)
+                    w = juce::jmax (w, std::abs (got.getSample (c, i) - 0.5f * original.getSample (c, from + i)));
+            return w;
+        };
+        const float played = worst (heard, 0);
+        engine.scheduleTransport (0.0, { false, 0.0, 120.0, 4, 4, 0.0 });
+        juce::AudioBuffer<float> stopped (2, 4800);
+        stopped.clear();
+        engine.renderOffline (stopped);
+        engine.scheduleTransport (0.0, { true, 0.0, 120.0, 4, 4, 0.0 });
+        juce::AudioBuffer<float> again (2, 4800);
+        again.clear();
+        engine.renderOffline (again);
+        const float resumed = worst (again, 24000);
+        engine.listenToReference (false, 1.0f);
+        juce::AudioBuffer<float> mix (2, 4800);
+        mix.clear();
+        engine.renderOffline (mix);
+        engine.scheduleTransport (0.0, { false, 0.0, 120.0, 4, 4, 0.0 });
+        engine.setReference (nullptr);
+        std::cout << "reference: " << refMeasured.integrated << " LUFS (its export " << exportedLufs << "), played at half " << played << ", stopped " << stopped.getMagnitude (0, 4800)
+                  << ", resumed " << resumed << ", back to the mix " << mix.getMagnitude (0, 4800) << std::endl;
+        if (std::abs (refMeasured.integrated - exportedLufs) > 0.1 || played > 1e-4f || stopped.getMagnitude (0, 4800) > 0.0f || resumed > 1e-4f || mix.getMagnitude (0, 4800) > 1e-4f)
+        {
+            std::cout << "FAIL the reference track" << std::endl;
+            return 53;
+        }
     }
     exportDir.deleteRecursively();
 
@@ -1169,6 +1219,26 @@ public:
             for (int k = i + 4; k < args.size(); ++k)
                 extra.add (args[k].unquoted());
             setApplicationReturnValue (renderSong (args[i + 1].unquoted(), args[i + 2].unquoted(), args[i + 3].unquoted(), extra));
+            quit();
+            return;
+        }
+        // --measure-reference <file>: what the AI's ear measures in a reference (F2.4, second part).
+        if (args.contains ("--measure-reference"))
+        {
+            juce::String problem;
+            auto audio = fh::readReference (juce::File (args[args.indexOf ("--measure-reference") + 1].unquoted()), problem);
+            if (audio == nullptr)
+            {
+                std::cout << "FAIL " << problem << std::endl;
+                setApplicationReturnValue (1);
+            }
+            else
+            {
+                const auto r = fh::measureReference (*audio);
+                std::cout << audio->audio.getNumSamples() / audio->rate << " s at " << audio->rate << " Hz: " << r.integrated << " LUFS, range " << r.range << " LU, true peak "
+                          << juce::Decibels::gainToDecibels (r.truePeak) << " dBTP, " << r.frames.size() << " frames" << std::endl;
+                setApplicationReturnValue (0);
+            }
             quit();
             return;
         }
