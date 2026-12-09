@@ -12,6 +12,7 @@ import { InlineEdit } from "./InlineEdit.js";
 import { modLabel } from "../editor.js";
 import { keyName, noteName, transportPosition } from "../music.js";
 import { GearIcon, KeyboardIcon, LoopIcon, PlayIcon, RecordIcon, StopIcon, ToStartIcon } from "./Icons.js";
+import { RefButton, harnessReferences } from "./ReferenceStrip.js";
 
 /**
  * The state of the file, not a clock (15/10/2026: "Guardado hace 12 min" read as "not saved
@@ -150,6 +151,8 @@ export function TopBar({ audio }: { audio: AudioLayer }) {
   const actions = useActions();
   const song = useSong();
   const now = useClock(1000);
+  // SKETCH (09/12/2026): "Ref" with the harness's data, until the reference track is wired.
+  const [references] = useState(harnessReferences);
   useSyncExternalStore(audio.subscribe, audio.getVersion);
   const p = audio.player;
   const file = replica.file;
@@ -185,6 +188,7 @@ export function TopBar({ audio }: { audio: AudioLayer }) {
         >
           <KeyboardIcon />
         </button>
+        {references && <RefButton state={references} />}
       </div>
       {audio.pianoMode && (
         <span className="chip" title={t("pianoKeysHelp", { mod: modLabel })}>

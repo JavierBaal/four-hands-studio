@@ -22,6 +22,7 @@ import { Fader } from "./Fader.js";
 import { InlineEdit } from "./InlineEdit.js";
 import { ModeButton } from "./RollToolbar.js";
 import { EFFECT_DRAG } from "./SoundsBrowser.js";
+import { ReferenceStrip, harnessReferences } from "./ReferenceStrip.js";
 
 /** About 30 readings a second, only while the console is on screen. */
 const METER_MS = 33;
@@ -698,6 +699,8 @@ export interface ConsoleProps {
 
 export function Console({ audio, onSelectTrack, onToggle }: ConsoleProps) {
   const song = useSong();
+  // SKETCH (09/12/2026): the reference strip with the harness's data, until it is wired.
+  const [references] = useState(harnessReferences);
   const actions = useActions();
   // The selected bus and what is being typed (a bus's name, a send's level) live in the actions.
   useSyncExternalStore(actions.subscribe, actions.getVersion);
@@ -767,6 +770,7 @@ export function Console({ audio, onSelectTrack, onToggle }: ConsoleProps) {
           ))}
         </div>
         <div className="cmasterzone">
+          {references && <ReferenceStrip state={references} />}
           <MasterStrip audio={audio} meter={meterOf("master")} onClearClip={() => meters.clear("master")} />
         </div>
       </div>

@@ -890,3 +890,42 @@ input.inline.fxval.bad { border-color: var(--clip); }
 .expstemfiles { max-height: 196px; overflow-y: auto; }
 .expstemfiles li { padding: 5px 0; font-size: 12px; }
 .expstemfiles li.off { color: var(--text-2); }
+/* The reference track (F2.4, second part; ESTUDIO_MEZCLA_MASTER.md, R6–R7): SKETCH 09/12/2026, pending Fran's approval. */
+.cstrip.refstrip { width: 120px; background: var(--bg-panel); border-style: dashed; border-color: var(--line-on); margin-right: 4px; }
+.cstrip.refstrip.on { border-style: solid; border-color: var(--text); }
+.refband { background: repeating-linear-gradient(90deg, var(--text-2) 0 6px, transparent 6px 10px); opacity: .6; }
+.refstrip.on .refband { background: var(--text); opacity: 1; }
+.refname { all: unset; box-sizing: border-box; display: flex; flex-direction: column; gap: 2px; flex: none; padding: 4px 2px 0; cursor: pointer; min-width: 0; }
+.refnametext { font-size: 12px; color: var(--text); line-height: 15px; max-height: 30px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.refchange { font-size: 11px; color: var(--text-2); }
+.refname:hover .refchange { color: var(--text); text-decoration: underline; }
+.refname:focus-visible { outline: 2px solid var(--line-on); outline-offset: 1px; border-radius: 3px; }
+.refmeas { display: flex; flex-direction: column; gap: 3px; flex: none; border-top: 1px solid var(--line-soft); padding-top: 5px; }
+.refrow { display: flex; justify-content: space-between; align-items: baseline; gap: 4px; }
+.refk { font-size: 10px; color: var(--text-2); white-space: nowrap; }
+.refv { font-size: 11px; color: var(--text); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.refab { all: unset; box-sizing: border-box; flex: none; height: 32px; border-radius: 6px; border: 1px solid var(--line-control); background: var(--bg-control); font-size: 11px; line-height: 14px; text-align: center; color: var(--text-2); cursor: pointer; display: grid; place-items: center; padding: 0 4px; }
+.refab:hover { background: var(--bg-control-hover); color: var(--text); }
+.refab.on { background: var(--text); border-color: var(--text); color: var(--text-on-light); font-weight: 600; }
+.refab:focus-visible { outline: 2px solid var(--line-on); outline-offset: 1px; }
+.refmeterzone { justify-content: center; }
+.refmeter { display: flex; gap: 2px; width: 12px; }
+.refmatch { all: unset; display: flex; align-items: center; gap: 5px; font-size: 10px; color: var(--text-2); cursor: pointer; flex: none; }
+.refmatch .expcheck { width: 13px; height: 13px; }
+.refmatch.on > .expcheck { background: var(--text); border-color: var(--text); }
+.refempty { flex: 1; display: flex; flex-direction: column; gap: 8px; padding-top: 8px; }
+.refempty p { margin: 0; font-size: 11px; line-height: 15px; color: var(--text-2); }
+.refempty .cslot.add { cursor: pointer; font: inherit; font-size: 11px; height: 24px; line-height: 22px; }
+.refbtn { width: auto; padding: 0 10px; font-size: 12px; font-weight: 600; letter-spacing: .02em; }
+.refdlg { width: 560px; }
+.reflist { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 8px; }
+.reflist li { display: flex; align-items: center; gap: 10px; padding: 8px 12px; min-height: 44px; box-sizing: border-box; }
+.reflist li + li { border-top: 1px solid var(--line-soft); }
+.reflist .expcheck.on { background: var(--text); border-color: var(--text); }
+.refli { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.reflname { font-size: 13px; color: var(--text); }
+.reflpath { font-size: 11px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.reflist li.missing .reflpath { color: var(--author-user); white-space: normal; }
+.refdef { all: unset; font-size: 11px; color: var(--text-2); border: 1px solid var(--line-control); border-radius: 12px; padding: 2px 9px; cursor: pointer; white-space: nowrap; }
+.refdef.on { color: var(--text); border-color: var(--line-on); background: var(--bg-control-on); }
+.refdef:hover { color: var(--text); }
