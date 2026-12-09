@@ -19,7 +19,8 @@
 import { CommandError, type Transaction } from "./document.js";
 import { OWN_EFFECTS, findInsert, insertName, paramText } from "./effects.js";
 import { formatPosition } from "./compact.js";
-import type { AutomationLane, AutoPoint, Insert, Song } from "./model.js";
+import { PPQ } from "./time.js";
+import { type AutomationLane, type AutoPoint, type Insert, type Song, barAt } from "./model.js";
 
 export type { AutomationLane, AutoPoint } from "./model.js";
 
@@ -327,6 +328,8 @@ export function laneValueText(song: Song, key: string, value: number, lang: "es"
 export function laneText(song: Song, owner: AutomationOwner, key: string, from = 0, to = Infinity, lang: "es" | "en" = "en"): string {
   const points = lanesOf(song, owner)[key]?.points ?? [];
   const val = (v: number) => laneValueText(song, key, v, lang);
+  // The last tick of a span (where writeAutomation ends a line) reads "before 25.1", not "24.4+959/960".
+  const where = (tick: number) => ((tick + 1) % (PPQ / 8) === 0 && tick % (PPQ / 8) !== 0 ? `before ${formatPosition(song.meter, tick + 1)}` : formatPosition(song.meter, tick));
   const out: string[] = [];
   for (let i = 0; i < points.length; i++) {
     const p = points[i]!;
@@ -336,7 +339,7 @@ export function laneText(song: Song, owner: AutomationOwner, key: string, from =
       i++;
       continue;
     }
-    if (p.tick >= from && p.tick < to) out.push(`${formatPosition(song.meter, p.tick)} ${val(p.value)}`);
+    if (p.tick >= from && p.tick < to) out.push(`${where(p.tick)} ${val(p.value)}`);
   }
   return out.join(", ");
 }
@@ -349,7 +352,9 @@ export function laneBars(song: Song, owner: AutomationOwner, key: string): { sta
   let end = -1;
   for (let i = 1; i < points.length; i++)
     if (points[i]!.value !== points[i - 1]!.value) {
-      if (start < 0) start = points[i - 1]!.tick;
+      // A jump (one tick) happens at its second point; a line, from its first.
+      const jump = points[i]!.tick - points[i - 1]!.tick <= 1;
+      if (start < 0) start = jump ? points[i]!.tick : points[i - 1]!.tick;
       end = points[i]!.tick;
     }
   return start < 0 ? null : { start, end };
@@ -366,4 +371,17 @@ export function automationChanges(before: Song, after: Song, owner: AutomationOw
   }
   for (const key of Object.keys(a)) if (!b[key]) d.push(`− ${laneLabel(before, owner, key)}`);
   return d.join(", ");
+}
+
+/** An owner's lanes in a line: "vol c. 17–32, send Reverb c. 25–40, pan (flat)". "" without lanes. */
+export function automationSummary(song: Song, owner: AutomationOwner): string {
+  return Object.keys(lanesOf(song, owner))
+    .map((key) => {
+      const span = laneBars(song, owner, key);
+      if (!span) return `${laneLabel(song, owner, key)} (flat)`;
+      const a = barAt(song.meter, span.start);
+      const b = barAt(song.meter, Math.max(span.start, span.end - 1));
+      return `${laneLabel(song, owner, key)} c. ${a === b ? a : `${a}–${b}`}`;
+    })
+    .join(", ");
 }

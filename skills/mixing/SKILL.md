@@ -30,6 +30,17 @@ When the song has one (the overview says "Reference track: …"), the user has s
 6. **Dynamics: compress only what really jumps.** Do not put compressors on tracks by default, least of all on sampled orchestral parts (strings, brass, timpani, choir): a compressor erases the dynamics written in the score with velocity and CC11 (in Dilatación, 2:1 compressors on the double bass, the strings and the horns made velocity changes and a horn crescendo inaudible). Before compressing, ask whether the part really jumps when it should not; if it does, threshold where it peaks, ratio 2–3:1, attack 10–30 ms, and listen that the phrasing survives. Loudness range over 15 LU is fine for film, a lot for streaming: lower it with faders and the Master's limiter, not by squashing every track.
 7. **Loudness last, on the Master.** A limiter at the end of the Master's chain: ceiling at the target's true peak (−1 dBTP), input gain until the integrated loudness reaches the target. If it needs more than 6 dB of gain, the mix is too quiet: raise the faders first. If the true peak is over the ceiling, the limiter is missing or its ceiling is too high.
 
+## Automation: a mix that moves
+
+A static mix is a still photograph. With `automate`, a volume, a balance, a send or an effect's parameter changes over the bars: a part that comes forward when it has the tune and steps back when it accompanies, the strings' reverb that opens in the bridge, a delay that repeats only the last note of a phrase, a high cut that opens when the chorus arrives, the Master a little louder at the climax.
+
+- **Not for musical dynamics.** A crescendo, a swell, a phrase that grows: write them in the score, with velocity, expression (CC11) or the dynamics the library card says it answers to (often CC1). An instrument played louder changes its colour; a fader only makes it louder. Automate the mix when the notes are right and the balance or the space must change.
+- **Write it by spans.** One line per span of bars: `17-24 -12>-4` a line, `25-40 -4` a value held. Each line changes only its own bars, and where it ends the lane goes back to what it was: a rise that must stay needs its line after it. Make the moves musical: a ramp over two to eight bars, a jump on a downbeat or a section change, never in the middle of a held note.
+- **Small moves.** 2 to 4 dB moves a part in or out of the foreground; more than 6 dB is a different mix. A send to the reverb moves the space by 6 to 10 dB.
+- **Check it.** `analyze_mix` (render: true) gives the loudness of each section and, under it, what each automated parameter does in each section: the change must show in the right place. `read_automation` gives the points.
+- **The fader of an automated volume or send moves the whole curve** (set_mix does that too, and says so). An automated balance or effect parameter changes only with `automate`.
+- Say what you automated and why, in a line each: the user will see the lanes in the arrangement and hear them with Con / Sin.
+
 ## When a change does not show
 
 - **"I changed the velocity and nothing changed":** first suspect a compressor on the track (set its ratio to 1:1 or bypass it); then the library (many respond to velocity mostly above v80, some barely at all: use CC11). The `sample-libraries` skill has the test.

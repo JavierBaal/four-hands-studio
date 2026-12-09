@@ -103,6 +103,7 @@ The project has been developed and tested **on Windows only**, and without a har
 | **Track** | id (`t3`), name, instrument (General MIDI program), sound (built-in bank, user bank or plugin), volume, pan, mute, solo, colour, output bus, sends, insert effects |
 | **Note** | id (`n482`), track, pitch (MIDI number), start and duration in ticks, velocity, **author** (`user` or `ai`, and which AI client) |
 | **Pedal and curves** | sustain pedal spans; expression (CC11) and modulation (CC1) curves per track |
+| **Mix automation** (F2.4) | lanes on tracks, buses (`automation`) and the Master (`masterAutomation`), keyed by parameter (`vol`, `pan`, `send:b2`, `fx:x4:highCutFreq`, `fx:x7:#34`, `inst:#12`): points `{ tick, value }` joined by straight lines, in the parameter's units (dB for volume and sends). A lane overrides the static value; it goes with its effect, send or instrument (core `automation.ts`; to the engine, `shared/automation.ts` and docs/audio-engine.md, 10.4) |
 | **Section** | id (`s2`), name, first and last bar |
 | **Harmony** | a chord per bar or per beat (`Am`, `F/A`) |
 | **Annotation** | id (`a4`), range, text, author |

@@ -3,7 +3,7 @@
  * as compact text in English. Pure functions of the song, so they are tested without the app.
  * Notes themselves are formatted by the core (compact.ts).
  */
-import { type Insert, busList, insertName, kindName, paramDefs, paramText } from "@fourhands/core";
+import { type Insert, automationSummary, busList, insertName, kindName, paramDefs, paramText } from "@fourhands/core";
 import { type EngineLevels, type EngineLoad, levelsReport } from "../../shared/mix.js";
 import { trackColorId } from "../../shared/track-colors.js";
 import {
@@ -135,6 +135,9 @@ export function overviewText(song: Song, extras: OverviewExtras = { open: [] }):
     }
     if (track.curves?.expression?.length) parts.push("expression curve (CC11)");
     if (track.curves?.modulation?.length) parts.push("modulation curve (CC1)");
+    // F2.4: the mix automation (read_automation gives its points).
+    const auto = automationSummary(song, track.id);
+    if (auto) parts.push(`automated: ${auto}`);
     lines.push(parts.join(" · "));
   }
 
@@ -147,6 +150,8 @@ export function overviewText(song: Song, extras: OverviewExtras = { open: [] }):
       const senders = [...orderedTracks(song), ...buses].filter((c) => c.sends?.some((x) => x.bus === b.id)).map((c) => c.name);
       const parts = [`${b.id} ${b.name}`, mixText({ ...b, mute: !!b.mute, solo: !!b.solo }, song).replace(/^mix /, "")];
       if (b.inserts?.length) parts.push(`effects: ${chainText(b.inserts)}`);
+      const auto = automationSummary(song, b.id);
+      if (auto) parts.push(`automated: ${auto}`);
       if (feeders.length) parts.push(`fed by ${feeders.join(", ")}`);
       if (senders.length) parts.push(`sends from ${senders.join(", ")}`);
       if (!feeders.length && !senders.length) parts.push("nothing goes into it");
@@ -154,7 +159,8 @@ export function overviewText(song: Song, extras: OverviewExtras = { open: [] }):
     }
   } else lines.push("Buses: none yet. Reverb or delay shared by tracks: add_bus (reverb: true) and sends with set_mix; for one track, add_effect 'reverb' on it");
   // F2.2 part B: the master fader, 0-100 like the tracks' volume (100 = 0 dB).
-  lines.push(`Master: vol ${Math.round((song.masterVolume ?? 1) * 100)}${(song.masterVolume ?? 1) === 1 ? " (0 dB)" : ""}${song.masterInserts?.length ? ` · effects: ${chainText(song.masterInserts)}` : ""}`);
+  const masterAuto = automationSummary(song, "master");
+  lines.push(`Master: vol ${Math.round((song.masterVolume ?? 1) * 100)}${(song.masterVolume ?? 1) === 1 ? " (0 dB)" : ""}${song.masterInserts?.length ? ` · effects: ${chainText(song.masterInserts)}` : ""}${masterAuto ? ` · automated: ${masterAuto}` : ""}`);
   // F2.4, second part: the reference the user compares the mix with.
   const ref = song.references?.list.find((r) => r.id === song.references?.active);
   if (ref) lines.push(`Reference track: ${ref.name}${song.references!.list.length > 1 ? ` (also: ${song.references!.list.filter((r) => r !== ref).map((r) => r.name).join(", ")})` : ""}; compare_reference compares the mix with it`);

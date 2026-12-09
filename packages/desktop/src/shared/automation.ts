@@ -133,3 +133,14 @@ export function automationSignature(song: Song): string {
   }
   return parts.join("|");
 }
+
+/**
+ * A parameter's value without automation, in its lane's units: what a new lane keeps outside the
+ * bars it writes (the fader in dB, the balance, a send in dB, an effect's setting).
+ */
+export function staticValue(song: Song, owner: AutomationOwner, key: string): number {
+  const ref = laneRef(song, owner, key, { stripOf: () => 0, busIndex: () => 0 });
+  if (ref) return ref.base;
+  const track = song.tracks[owner];
+  return track && key === "vol" ? faderDb(track.volume) : track && key === "pan" ? track.pan : 0;
+}

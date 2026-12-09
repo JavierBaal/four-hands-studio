@@ -638,6 +638,26 @@ async function startAi(): Promise<void> {
         return null;
       }
     },
+    instrumentParams: async (trackId) => {
+      if (!engine || engine.current.state !== "ready" || trackStrips[trackId] === undefined) return null;
+      try {
+        const reply = await engine.request({ type: "params", slot: trackStrips[trackId] });
+        return Array.isArray(reply.params) && reply.params.length ? (reply.params as EffectParam[]) : null;
+      } catch {
+        return null;
+      }
+    },
+    paramValue: async (where, index, text) => {
+      if (!engine || engine.current.state !== "ready") return null;
+      const target = "insertId" in where ? { id: where.insertId } : trackStrips[where.trackId] === undefined ? null : { slot: trackStrips[where.trackId] };
+      if (!target) return null;
+      try {
+        const reply = await engine.request({ type: "paramValue", ...target, index, text });
+        return reply.ok ? Number(reply.value) : null;
+      } catch {
+        return null;
+      }
+    },
     setEffectParam: async (id, index, text) => {
       if (!engine || engine.current.state !== "ready") return null;
       try {
