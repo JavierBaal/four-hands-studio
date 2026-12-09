@@ -204,6 +204,8 @@ interface Intervention {
   removed: number;
   other: string[];
   trackIds: Set<string>;
+  /** Owners whose automation lanes it wrote (F2.4). */
+  automated: Set<string>;
   start: number | null;
   end: number | null;
   closed: null | { how: "ai" | "user" | "timeout" | "song"; revision: number; proposal?: boolean };
@@ -663,6 +665,7 @@ export class AiDesk {
           changed: iv.changed,
           removed: iv.removed,
           trackIds: [...iv.trackIds],
+          ...(iv.automated.size ? { automated: [...iv.automated] } : {}),
           start: iv.start,
           end: iv.end,
           at: this.now(),
@@ -946,6 +949,7 @@ export class AiDesk {
         removed: 0,
         other: [],
         trackIds: new Set(),
+        automated: new Set(),
         start: null,
         end: null,
         closed: null,
@@ -2006,6 +2010,7 @@ export class AiDesk {
       });
       for (const sp of spans) this.span(iv, sp.from, sp.to, owner !== "master" && !isBusId(owner) ? owner : undefined);
       iv.other.push(`automation of ${this.chainName(owner)}`);
+      iv.automated.add(owner);
       this.emit();
       const now = laneText(this.song, owner, param.key);
       return `Automation of ${this.chainName(owner)} · ${laneLabel(this.song, owner, param.key)}: ${now || "none (the static value applies)"}\nBetween points, straight lines; outside them, the first and last values hold.\n${this.rev()}`;

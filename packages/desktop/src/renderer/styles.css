@@ -952,3 +952,11 @@ button.expcheck.on { background: var(--text); border-color: var(--text); }
 .addlane { display: flex; align-items: center; padding: 0 8px 0 16px; box-sizing: border-box; border-bottom: 1px solid var(--line-soft); background: var(--bg-app); }
 .addlane button { height: 18px; padding: 0 8px; border-radius: 5px; border: 1px dashed var(--line-on); background: transparent; color: var(--text-2); font-size: 11px; cursor: pointer; }
 .addlane button:hover { color: var(--text); }
+.alh { position: relative; }
+.alresize { position: absolute; left: 0; right: 0; bottom: -3px; height: 6px; cursor: ns-resize; z-index: 1; }
+.alresize:hover { background: var(--line-on); opacity: .6; }
+.autotip { position: absolute; z-index: 3; pointer-events: none; padding: 2px 6px; border-radius: 6px; background: var(--bg-menu); border: 1px solid var(--line-strong); color: var(--text); font-size: 11px; white-space: nowrap; }
+.autotype { position: absolute; z-index: 3; width: 90px; }
+.cpan.automated .fader { pointer-events: none; opacity: .7; }
+.cpan.automated { cursor: pointer; }
+.fader.fpan.automated { pointer-events: none; opacity: .7; }

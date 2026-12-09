@@ -35,14 +35,23 @@ export interface RowSizes {
  * lanes the user opened; `busesOpen`: the group unfolded. Compact: tracks only, no lanes (there is
  * no room; the badge still says there is automation).
  */
-export function arrangementRows(song: Song, top: number, sizes: RowSizes, open: ReadonlySet<string>, busesOpen: boolean, compact = false): { rows: ArrangementRow[]; bottom: number } {
+export function arrangementRows(
+  song: Song,
+  top: number,
+  sizes: RowSizes,
+  open: ReadonlySet<string>,
+  busesOpen: boolean,
+  compact = false,
+  heights: Readonly<Record<string, number>> = {},
+): { rows: ArrangementRow[]; bottom: number } {
   const rows: ArrangementRow[] = [];
   let y = top;
   const lanesFor = (owner: string) => {
     if (compact || !open.has(owner)) return;
     for (const key of Object.keys(lanesOf(song, owner))) {
-      rows.push({ kind: "lane", owner, key, y, h: sizes.lane });
-      y += sizes.lane;
+      const h = laneHeight(heights, owner, key, sizes.lane);
+      rows.push({ kind: "lane", owner, key, y, h });
+      y += h;
     }
     rows.push({ kind: "add", owner, y, h: sizes.add });
     y += sizes.add;
@@ -67,6 +76,15 @@ export function arrangementRows(song: Song, top: number, sizes: RowSizes, open: 
     lanesFor(id);
   }
   return { rows, bottom: y };
+}
+
+/** The lowest and highest a lane can be dragged to (Fran, 09/12/2026). */
+export const LANE_MIN = 34;
+export const LANE_MAX = 160;
+
+export function laneHeight(heights: Readonly<Record<string, number>>, owner: string, key: string, normal: number): number {
+  const h = heights[`${owner}|${key}`];
+  return h === undefined ? normal : Math.max(LANE_MIN, Math.min(LANE_MAX, h));
 }
 
 /** The row under a y (canvas coordinates), or null. */

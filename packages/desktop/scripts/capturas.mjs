@@ -490,6 +490,7 @@ export const SHOTS = [
   { name: "auto_1_carriles", h: 1300, q: `?song=invasion&view=${view({ autoOpen: ["t3"], arrHeight: 1000 })}`, act: invasionAutomation },
   { name: "auto_2_sin_abrir", h: 1300, q: `?song=invasion&view=${view({ arrHeight: 1000 })}`, act: invasionAutomation },
   { name: "auto_3_buses_abiertos", h: 1300, q: `?song=invasion&view=${view({ autoOpen: ["t13", "master"], busesOpen: true, arrHeight: 1100 })}`, act: invasionAutomation },
+  { name: "auto_6_carril_alto", h: 1300, q: `?song=invasion&view=${view({ autoOpen: ["t3"], laneHeights: { "t3|vol": 130 }, arrHeight: 1000 })}`, act: invasionAutomation },
   { name: "auto_5_consola", q: `?song=invasion&view=${view({ bottom: "mix" })}`, act: invasionAutomation },
   { name: "auto_4_compacta_880", w: 880, h: 900, q: `?song=invasion&view=${view({ autoOpen: ["t3"] })}`, act: invasionAutomation },
   { name: "boton_mezcla_editor_880", w: 880, h: 800, q: `?song=boceto&view=${sketchView(880 - 48 - 56, 8)}` },

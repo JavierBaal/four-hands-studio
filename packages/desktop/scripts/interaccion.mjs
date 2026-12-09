@@ -1602,6 +1602,88 @@ check("«Usar otra ficha…» lists the catalog's cards and links the chosen one
 console.log(`${passed} passed, ${failures.length} failed`);
 for (const f of failures) console.log("FAIL", f);
 if (errors.length) console.log("page errors", errors);
+// --- F2.4, AU3: automation lanes in the arrangement (ESTUDIO_AUTOMATIZACION.md, 5.5 and 9.1)
+{
+  await page.keyboard.press("Escape");
+  await page.evaluate(() => {
+    window.fhTest.view.set({ tool: "arrow", bottom: "editor", autoOpen: [], laneHeights: {} });
+    return window.fhTest.replica.run("x", [{ type: "setAutomation", owner: "t1", key: "vol", points: [{ tick: 0, value: -6 }] }]);
+  });
+  await settle();
+  check("a lane does not open by itself", (await page.locator(".alh").count()) === 0);
+  await page.locator(".thdr .autob").first().click();
+  await settle();
+  check("the A badge opens the track's lanes", (await page.locator(".alh").count()) === 1 && /Volumen/.test(await page.locator(".alh").first().innerText()));
+  const lanes = await page.locator(".lanes canvas:not(.playhead-layer)").boundingBox();
+  const lh = await page.locator(".alh").first().boundingBox();
+  const at = (fx, fy) => ({ x: lanes.x + lanes.width * fx, y: lh.y + 4 + (lh.height - 9) * fy });
+  const points = async () => (await song()).tracks.t1.automation?.vol?.points ?? [];
+  const before = (await song()).trackOrder.map((id) => (s) => s).length;
+  // Arrow: a click adds a point where it is; dragging it moves it.
+  let p = at(0.5, 0.25);
+  await page.mouse.click(p.x, p.y);
+  await settle();
+  check("a click on a lane adds a point there", (await points()).length === 2, JSON.stringify(await points()));
+  const added = (await points()).find((q) => q.tick > 0);
+  await page.mouse.move(p.x, p.y);
+  await page.mouse.down();
+  await page.mouse.move(p.x + 4, p.y + 8, { steps: 4 });
+  await page.mouse.up();
+  await settle();
+  const moved = (await points()).find((q) => q.tick > 0);
+  check("dragging a point moves it (one undo step)", moved && moved.value < added.value, `${added?.value} → ${moved?.value}`);
+  check("…with its line in the history", /punto/.test((await lastLabel()) ?? ""), await lastLabel());
+  // Supr deletes the chosen point (and not the notes of the piano roll).
+  const notesBefore = Object.keys((await song()).notes).length;
+  await page.keyboard.press("Delete");
+  await settle();
+  check("Supr deletes the chosen point, not notes", (await points()).length === 1 && Object.keys((await song()).notes).length === notesBefore);
+  // Pencil: a stroke writes the lane under it.
+  await page.evaluate(() => window.fhTest.view.set({ tool: "pencil" }));
+  const a = at(0.2, 0.2);
+  const b = at(0.45, 0.8);
+  await page.mouse.move(a.x, a.y);
+  await page.mouse.down();
+  await page.mouse.move(b.x, b.y, { steps: 12 });
+  await page.mouse.up();
+  await settle();
+  const drawn = (await points()).length;
+  check("the pencil draws the lane", drawn > 3 && /dibujaste/.test((await lastLabel()) ?? ""), `${drawn} points`);
+  // Eraser: a stroke removes the points under it.
+  await page.evaluate(() => window.fhTest.view.set({ tool: "eraser" }));
+  const c = at(0.15, 0.5);
+  const d = at(0.5, 0.5);
+  await page.mouse.move(c.x, c.y);
+  await page.mouse.down();
+  await page.mouse.move(d.x, d.y, { steps: 6 });
+  await page.mouse.up();
+  await settle();
+  check("the eraser removes the points it crosses", (await points()).length < drawn, `${drawn} → ${(await points()).length}`);
+  await page.keyboard.press("Control+z");
+  await settle();
+  check("Ctrl+Z brings them back", (await points()).length === drawn);
+  await page.evaluate(() => window.fhTest.view.set({ tool: "arrow" }));
+  // The lane's height, dragging its bottom edge.
+  const grip = await page.locator(".alresize").first().boundingBox();
+  await page.mouse.move(grip.x + 20, grip.y + 3);
+  await page.mouse.down();
+  await page.mouse.move(grip.x + 20, grip.y + 63, { steps: 5 });
+  await page.mouse.up();
+  await settle();
+  const tall = await page.locator(".alh").first().boundingBox();
+  check("a lane grows by dragging its edge", tall.height > 80, tall.height);
+  // Right click offers; it never deletes by itself.
+  const e = at(0.8, 0.5);
+  await page.mouse.click(e.x, e.y + (tall.height - lh.height) / 2, { button: "right" });
+  await settle();
+  const menu = page.locator(".menu, [role=menu]").last();
+  check("right click opens the lane's menu, without deleting", (await points()).length === drawn && /Quitar esta automatización/.test(await menu.innerText()));
+  await page.getByText("Quitar esta automatización").click();
+  await settle();
+  check("…and removing the lane from it", !(await song()).tracks.t1.automation);
+  void before;
+}
+
 await browser.close();
 server.close();
 process.exit(failures.length || errors.length ? 1 : 0);

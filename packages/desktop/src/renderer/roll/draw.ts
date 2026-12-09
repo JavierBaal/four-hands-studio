@@ -2,7 +2,8 @@
  * Canvas drawing of the piano roll, the keyboard, the velocity lane and the arrangement lanes
  * (docs/architecture.md, 8), with the colours and sizes of docs/design.md (2.9, 4, 5).
  */
-import { type Meter, type Note, type Song, type Track, SILENCE_DB, barAt, barStart, barTicks, beatTicks, findInsert, keyAt, laneValueAt, lanesOf, orderedSections, paramDefs, parseLaneKey, songEnd } from "@fourhands/core";
+import { type AutoPoint, type Meter, type Note, type Song, type Track, barAt, barStart, barTicks, beatTicks, keyAt, laneValueAt, lanesOf, orderedSections, parseLaneKey, songEnd } from "@fourhands/core";
+import { scaleMarks, toFraction } from "./automation-edit.js";
 import type { ArrangementRow } from "./arrangement-rows.js";
 import { staticValue } from "../../shared/automation.js";
 import { type NoteNames, isBlack, noteName } from "../music.js";
@@ -404,10 +405,24 @@ export function drawArrangement(s: Surface, song: Song, tracks: readonly Track[]
       ctx.fillRect(X(n.start), Math.round(y), Math.max(1.5, n.duration * px - 0.5), 2);
     }
   });
+}
+
+/**
+ * The frame of what the piano roll shows, over the arrangement. Drawn last, after the automation
+ * rows, so their opaque bands do not cut it (09/12/2026).
+ */
+export function drawArrangementViewport(
+  s: Surface,
+  layout: { totalTicks: number; startTick?: number; viewport: { start: number; end: number } | null; height: number },
+): void {
+  const { ctx, width } = s;
+  const px = width / layout.totalTicks;
+  const t0 = layout.startTick ?? 0;
+  const X = (tick: number) => (tick - t0) * px;
   if (layout.viewport && X(layout.viewport.end) > 0 && X(layout.viewport.start) < width) {
     const x0 = Math.max(0, X(layout.viewport.start));
     const x1 = Math.min(width, X(layout.viewport.end));
-    const h = layout.bottom ?? layout.stripHeight + tracks.length * layout.laneHeight;
+    const h = layout.height;
     ctx.fillStyle = T.viewportFill;
     roundRect(ctx, x0, 0, x1 - x0, h, 3);
     ctx.fill();
@@ -509,7 +524,17 @@ export function drawAutomationRows(
   s: Surface,
   song: Song,
   rows: readonly ArrangementRow[],
-  layout: { totalTicks: number; startTick?: number; colors: ReadonlyMap<string, string>; cursor: number },
+  layout: {
+    totalTicks: number;
+    startTick?: number;
+    colors: ReadonlyMap<string, string>;
+    cursor: number;
+    lang: "es" | "en";
+    /** A gesture in progress: these points stand for the lane's until it is committed. */
+    preview?: { owner: string; key: string; points: readonly AutoPoint[] } | null;
+    /** The point chosen with the arrow (Supr deletes it). */
+    selected?: { owner: string; key: string; index: number } | null;
+  },
 ): void {
   const { ctx, width } = s;
   const px = width / layout.totalTicks;
@@ -550,13 +575,29 @@ export function drawAutomationRows(
     }
     const lane = lanesOf(song, row.owner)[row.key];
     if (!lane) continue;
+    const mine = layout.preview && layout.preview.owner === row.owner && layout.preview.key === row.key;
+    const points = mine ? layout.preview!.points : lane.points;
     const base = staticValue(song, row.owner, row.key);
-    const frac = laneFraction(song, row.owner, row.key);
+    const frac = toFraction(song, row.key);
     const Y = (v: number) => top + h * (1 - frac(v));
+    // A tall lane shows its scale (Fran, 09/12/2026): faint lines and their values on the right.
+    if (row.h >= 60) {
+      ctx.font = `10px ${FONT.mono}`;
+      ctx.textAlign = "right";
+      ctx.textBaseline = "middle";
+      for (const m of scaleMarks(song, row.key, layout.lang)) {
+        const y = Math.round(Y(m.value)) + 0.5;
+        ctx.fillStyle = T.lineSoft;
+        ctx.fillRect(0, y, width, 1);
+        ctx.fillStyle = T.text2;
+        ctx.fillText(m.label, width - 4, Math.max(top + 5, Math.min(top + h - 5, y - 6)));
+      }
+      ctx.textAlign = "left";
+    }
     const end = t0 + layout.totalTicks;
-    const pts: Array<[number, number]> = [[0, Y(laneValueAt(lane.points, t0, base))]];
-    for (const p of lane.points) if (p.tick > t0 && p.tick < end) pts.push([X(p.tick), Y(p.value)]);
-    pts.push([width, Y(laneValueAt(lane.points, end, base))]);
+    const pts: Array<[number, number]> = [[0, Y(laneValueAt(points, t0, base))]];
+    for (const p of points) if (p.tick > t0 && p.tick < end) pts.push([X(p.tick), Y(p.value)]);
+    pts.push([width, Y(laneValueAt(points, end, base))]);
     const color = row.owner === "master" ? T.authorOff : (layout.colors.get(row.owner) ?? T.authorOff);
     ctx.beginPath();
     ctx.moveTo(pts[0]![0], pts[0]![1]);
@@ -577,38 +618,23 @@ export function drawAutomationRows(
     // Points: one dot per change (the two points of a jump, one tick apart, are one dot).
     ctx.fillStyle = color;
     let lastX = -10;
-    for (const p of lane.points) {
-      if (p.tick < t0 || p.tick > end) continue;
+    const sel = layout.selected && layout.selected.owner === row.owner && layout.selected.key === row.key ? layout.selected.index : -1;
+    points.forEach((p, i) => {
+      if (p.tick < t0 || p.tick > end) return;
       const x = X(p.tick);
-      if (x - lastX < 3) continue;
+      if (x - lastX < 3 && i !== sel) return;
       lastX = x;
       ctx.beginPath();
-      ctx.arc(x, Y(p.value), 2.5, 0, Math.PI * 2);
+      ctx.arc(x, Y(p.value), i === sel ? 3.5 : 2.5, 0, Math.PI * 2);
       ctx.fill();
-    }
-  }
-}
-
-/** How high a value sits in its lane, 0–1, as its control would show it. */
-export function laneFraction(song: Song, _owner: string, key: string): (v: number) => number {
-  const k = parseLaneKey(key);
-  const clamp = (x: number) => Math.max(0, Math.min(1, x));
-  if (!k) return () => 0.5;
-  switch (k.kind) {
-    case "vol":
-    case "send":
-      // The fader's own curve (CC7, 40·log10): 0 dB at the top, −∞ at the bottom.
-      return (v) => (v <= SILENCE_DB ? 0 : clamp(Math.pow(10, v / 40)));
-    case "pan":
-      return (v) => clamp((v + 1) / 2);
-    case "own": {
-      const found = findInsert(song, k.insert);
-      const def = found && found.insert.kind !== "plugin" ? paramDefs(found.insert.kind).find((d) => d.id === k.param) : undefined;
-      if (!def) return () => 0.5;
-      if (def.log && def.min > 0) return (v) => clamp(Math.log(Math.max(def.min, v) / def.min) / Math.log(def.max / def.min));
-      return (v) => clamp((v - def.min) / (def.max - def.min));
-    }
-    default:
-      return (v) => clamp(v);
+      if (i === sel) {
+        // The chosen point: the selected note's ring (docs/design.md, 2.8).
+        ctx.strokeStyle = T.selectNote;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(x, Y(p.value), 6, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    });
   }
 }

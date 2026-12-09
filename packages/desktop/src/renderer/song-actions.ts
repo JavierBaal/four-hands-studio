@@ -3,7 +3,7 @@
  * sections, chords and annotations. Every action is one command list (one undo step) with its
  * sentence in the history. Also holds which field is being typed into (one at a time).
  */
-import { BUS_NAME_MAX, EFFECT_NAME_MAX, type InsertSpec, OWN_EFFECTS, OWN_KINDS, busList, findInsert, insertName, kindName, paramDefs, reaches } from "@fourhands/core";
+import { BUS_NAME_MAX, EFFECT_NAME_MAX, type InsertSpec, OWN_EFFECTS, OWN_KINDS, busList, findInsert, insertName, kindName, paramDefs, parseParamValue, reaches } from "@fourhands/core";
 import {
   type CommandData,
   type KeySignature,
@@ -38,7 +38,9 @@ import { PALETTE, type PaletteItem, instrumentName, paletteName } from "../share
 import { barRange, keyName } from "./music.js";
 import type { Replica } from "./replica.js";
 import { SIZE, TRACK_PALETTE, trackColor, trackColorIndex } from "./theme.js";
-import { formatDb, parseDb, parsePan, parseReverb } from "../shared/mix.js";
+import { dbToVolume, formatDb, parseDb, parsePan, parseReverb, volumeToDb } from "../shared/mix.js";
+import { SILENCE_DB, type AutoPoint, laneValueAt, lanesOf, parseLaneKey } from "@fourhands/core";
+import { staticValue } from "../shared/automation.js";
 
 /** A new send starts at half (−6 dB): heard, and with room both ways (F2.2 part D). */
 const DEFAULT_SEND = 0.5;
@@ -513,8 +515,137 @@ export class SongActions {
   /** Volume and pan of a track in one undo step. */
   setMix(id: string, volume: number, pan: number): void {
     const track = this.song.tracks[id];
-    if (!track || (track.volume === volume && track.pan === pan)) return;
-    void this.run(this.h("hMix", { name: track.name }), [{ type: "updateTrack", id, changes: { volume, pan } }]);
+    if (!track) return;
+    const auto = this.automatedMix(id, track.volume, volume);
+    // An automated balance moves only in its lane (A6): the fader keeps it.
+    const p = lanesOf(this.song, id).pan ? track.pan : pan;
+    if (!auto && track.volume === volume && track.pan === p) return;
+    void this.run(this.h("hMix", { name: track.name }), [...(auto?.commands ?? []), { type: "updateTrack", id, changes: { volume: auto?.volume ?? volume, pan: p } }]);
+  }
+
+  // -------------------------------------------------------------------------
+  // Mix automation (F2.4, AU3; ESTUDIO_AUTOMATIZACION.md, 5.3 and 5.5)
+
+  /**
+   * What a fader shows on an automated channel: the lane's value where the song is (as a 0–1
+   * fader value), or null without a lane. `at`: a tick (the player's while it plays).
+   */
+  automatedVolume(owner: string, at = this.song.context.cursor): number | null {
+    const lane = lanesOf(this.song, owner).vol;
+    if (!lane) return null;
+    const db = laneValueAt(lane.points, at, staticValue(this.song, owner, "vol"));
+    return db <= SILENCE_DB ? 0 : dbToVolume(db);
+  }
+
+  /**
+   * A6: moving the fader of an automated volume moves its whole curve by what the fader moved
+   * (from the lane's value at the cursor), and the static value with it; it stops at 0 dB.
+   */
+  private automatedMix(owner: string, staticVolume: number, volume: number): { commands: CommandData[]; volume: number } | null {
+    const shown = this.automatedVolume(owner);
+    if (shown === null || shown === volume) return null;
+    const delta = volumeToDb(volume) - volumeToDb(shown);
+    if (!Number.isFinite(delta)) return null;
+    const moved = volumeToDb(staticVolume) + delta;
+    return { commands: [{ type: "shiftAutomation", owner, key: "vol", delta }], volume: Number.isFinite(moved) ? dbToVolume(Math.min(0, moved)) : staticVolume };
+  }
+
+  /** A whole lane rewritten by a gesture (one undo step); no points removes it. */
+  setLane(owner: string, key: string, points: AutoPoint[], labelKey: "hAutoDraw" | "hAutoErase" | "hAutoPoint" | "hAutoClear" = "hAutoDraw"): void {
+    void this.run(this.h(labelKey, { name: this.chainLabel(owner), what: this.laneWhat(owner, key) }), [{ type: "setAutomation", owner, key, points }]);
+  }
+
+  /** What a lane moves, for the history ("el volumen", "el envío a Hall"). */
+  private laneWhat(owner: string, key: string): string {
+    const k = parseLaneKey(key);
+    if (!k) return key;
+    if (k.kind === "vol") return this.t("autoVol").toLowerCase();
+    if (k.kind === "pan") return this.t("autoPan").toLowerCase();
+    if (k.kind === "send") return this.t("autoSend", { bus: this.song.buses?.[k.bus]?.name ?? k.bus }).toLowerCase();
+    if (k.kind === "instrument") return lanesOf(this.song, owner)[key]?.name ?? key;
+    const found = findInsert(this.song, k.insert);
+    const fx = found ? insertName(found.insert, this.lang) : k.insert;
+    if (k.kind === "plugin") return `${fx}: ${lanesOf(this.song, owner)[key]?.name ?? k.index}`;
+    const def = found && found.insert.kind !== "plugin" ? paramDefs(found.insert.kind).find((d) => d.id === k.param) : undefined;
+    return `${fx}: ${def?.name ?? k.param}`;
+  }
+
+  /** Opens an owner's lanes in the arrangement: only the user does (the council, 09/12/2026). */
+  openLanes(owner: string): void {
+    const v = this.viewStore;
+    if (!v || v.state.autoOpen.includes(owner)) return;
+    v.set({ autoOpen: [...v.state.autoOpen, owner] });
+  }
+
+  /**
+   * "+ Automate" (and the console's "Automate"): the parameters this channel can automate that
+   * have no lane yet. Choosing one starts its lane at the static value, and opens the lanes.
+   */
+  automateMenu(owner: string, x: number, y: number): void {
+    const t = this.t;
+    const lanes = lanesOf(this.song, owner);
+    const items: MenuItem[] = [{ label: t("autoMenuHeader", { name: this.chainLabel(owner) }), header: true }];
+    const add = (key: string, label: string) => {
+      if (lanes[key]) return;
+      items.push({ label, run: () => (this.editor.closeMenus(), this.startLane(owner, key)) });
+    };
+    add("vol", t("autoVol"));
+    if (owner !== "master") add("pan", t("autoPan"));
+    const ch = this.song.tracks[owner] ?? this.song.buses?.[owner];
+    for (const send of ch?.sends ?? []) add(`send:${send.bus}`, t("autoSend", { bus: this.song.buses?.[send.bus]?.name ?? send.bus }));
+    const chain = owner === "master" ? (this.song.masterInserts ?? []) : (ch?.inserts ?? []);
+    for (const x2 of chain) {
+      if (x2.kind === "plugin") continue;
+      items.push({ separator: true }, { label: insertName(x2, this.lang), header: true });
+      for (const d of paramDefs(x2.kind)) add(`fx:${x2.id}:${d.id}`, d.name);
+    }
+    if (chain.some((x2) => x2.kind === "plugin") || this.song.tracks[owner]?.output === "plugin") items.push({ separator: true }, { label: t("autoPluginsAsk"), disabled: true });
+    if (items.length === 1) items.push({ label: t("autoNothingLeft"), disabled: true });
+    this.editor.openMenu(x, y, items);
+  }
+
+  private startLane(owner: string, key: string): void {
+    const base = staticValue(this.song, owner, key);
+    void this.run(this.h("hAutoStart", { name: this.chainLabel(owner), what: this.laneWhat(owner, key) }), [{ type: "setAutomation", owner, key, points: [{ tick: 0, value: base }] }]);
+    this.openLanes(owner);
+  }
+
+  /** Right click on a lane: never deletes by itself (docs/piano-roll.md); it offers. */
+  laneMenu(owner: string, key: string, point: number | null, x: number, y: number, typeValue: () => void): void {
+    const t = this.t;
+    const lane = lanesOf(this.song, owner)[key];
+    if (!lane) return;
+    const close = (fn: () => void) => () => (this.editor.closeMenus(), fn());
+    this.editor.openMenu(x, y, [
+      { label: this.laneWhat(owner, key), header: true },
+      ...(point !== null
+        ? [
+            { label: t("autoTypeValue"), shortcut: t("autoDoubleClick"), run: close(typeValue) },
+            { label: t("autoDeletePoint"), shortcut: "Supr", run: close(() => this.setLane(owner, key, lane.points.filter((_, i) => i !== point), "hAutoPoint")) },
+            { separator: true },
+          ]
+        : []),
+      { label: t("autoClearLane"), run: close(() => this.setLane(owner, key, [], "hAutoClear")) },
+    ]);
+  }
+
+  /** A value typed for a point, in the lane's units ("-6", "-6 dB", "L30", "2,5 kHz"). Null if it does not read. */
+  parseLaneValue(_owner: string, key: string, text: string): number | null {
+    const k = parseLaneKey(key);
+    if (!k) return null;
+    if (k.kind === "vol" || k.kind === "send") {
+      const x = text.toLowerCase().replace(/db$/, "").trim().replace("−", "-").replace(",", ".");
+      if (x === "-inf" || x === "-∞") return SILENCE_DB;
+      return /^[-+]?\d+(\.\d+)?$/.test(x) ? Math.max(SILENCE_DB, Math.min(0, Number(x))) : null;
+    }
+    if (k.kind === "pan") return parsePan(text);
+    if (k.kind === "own") {
+      const found = findInsert(this.song, k.insert);
+      const def = found && found.insert.kind !== "plugin" ? paramDefs(found.insert.kind).find((d) => d.id === k.param) : undefined;
+      return def ? parseParamValue(def, text) : null;
+    }
+    const n = Number(text.replace(",", ".").replace("%", ""));
+    return Number.isFinite(n) ? Math.max(0, Math.min(1, text.includes("%") ? n / 100 : n)) : null;
   }
 
   // -------------------------------------------------------------------------
@@ -601,8 +732,11 @@ export class SongActions {
 
   setBusMix(id: string, volume: number, pan: number): void {
     const bus = this.song.buses?.[id];
-    if (!bus || (bus.volume === volume && bus.pan === pan)) return;
-    void this.run(this.h("hBusMix", { name: bus.name }), [{ type: "updateBus", id, changes: { volume, pan } }]);
+    if (!bus) return;
+    const auto = this.automatedMix(id, bus.volume, volume);
+    const p = lanesOf(this.song, id).pan ? bus.pan : pan;
+    if (!auto && bus.volume === volume && bus.pan === p) return;
+    void this.run(this.h("hBusMix", { name: bus.name }), [...(auto?.commands ?? []), { type: "updateBus", id, changes: { volume: auto?.volume ?? volume, pan: p } }]);
   }
 
   previewBus(id: string, volume: number, pan: number): void {
@@ -895,8 +1029,9 @@ export class SongActions {
   /** The master fader (0–1, the tracks' curve), one undo step. */
   setMasterVolume(volume: number): void {
     const v = Math.max(0, Math.min(1, volume));
-    if (v === (this.song.masterVolume ?? 1)) return;
-    void this.run(this.t("hMaster", { db: formatDb(v, this.lang) }), [{ type: "setSongProperties", props: { masterVolume: v } }]);
+    const auto = this.automatedMix("master", this.song.masterVolume ?? 1, v);
+    if (!auto && v === (this.song.masterVolume ?? 1)) return;
+    void this.run(this.t("hMaster", { db: formatDb(auto?.volume ?? v, this.lang) }), [...(auto?.commands ?? []), { type: "setSongProperties", props: { masterVolume: auto?.volume ?? v } }]);
   }
 
   /** What sounds on a track, for its header, its card and the toolbar: the plugin, the bank preset or the instrument. */
