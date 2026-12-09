@@ -179,6 +179,8 @@ public:
     int compensation() const { return maxLatency.load(); }
     /** How much a compressor or limiter is reducing now, in dB (0 for others or unknown ids). */
     float insertReduction (const juce::String& id) const;
+    /** A multiband's reduction per band since the last call: mean and most (MA5). */
+    std::vector<std::pair<float, float>> insertBandStats (const juce::String& id);
     /** A plugin effect's window. False if it has none, or the id is not a plugin. */
     bool showInsert (const juce::String& id);
     juce::StringArray openInsertWindows() const;

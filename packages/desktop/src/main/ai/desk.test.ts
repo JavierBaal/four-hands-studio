@@ -76,6 +76,7 @@ async function open(file = DILATACION): Promise<void> {
     tone: () => tone,
     apply: () => apply,
     log: (e) => logs.push(e),
+    bandStats: async (ids) => Object.fromEntries(ids.map((id) => [id, [{ mean: 3.4, max: 7.1 }, { mean: 0.6, max: 2 }, { mean: 0, max: 0.2 }]])),
     exportAudio: async (choices) => {
       exportCalls.push(choices);
       return exportAnswer;
@@ -1055,6 +1056,26 @@ describe("insert effects for the AI (F2.2 part C)", () => {
     expect(fail("remove_effect", { intervention_id: id, effect: "x9" })).toMatch(/There is no effect x9/);
     ok("remove_effect", { intervention_id: id, effect: "x2" });
     expect(session.song.masterInserts!.map((x) => x.id)).toEqual(["x1"]);
+    ok("end_intervention", { intervention_id: id });
+  });
+
+  it("puts the mastering effects on the Master: multiband, width and saturation (ESTUDIO_EFECTOS_MASTER.md)", async () => {
+    const id = begin("Máster");
+    ok("add_effect", { intervention_id: id, track: "master", effect: "compresor multibanda", settings: "4 bands: on\nLow threshold: -24 dB\nLow ratio: 2" });
+    ok("add_effect", { intervention_id: id, track: "master", effect: "imagen estéreo", settings: "Low width: 60 %\nMono below: on" });
+    ok("add_effect", { intervention_id: id, track: "master", effect: "saturation", settings: "Character: Tube\nDrive: 4 dB" });
+    const [mb, wd, sat] = session.song.masterInserts!;
+    expect([mb!.kind, wd!.kind, sat!.kind]).toEqual(["multiband", "width", "saturation"]);
+    expect(mb!.params).toMatchObject({ band4: 1, threshold1: -24, ratio1: 2 });
+    expect(wd!.params).toMatchObject({ widthLow: 60, monoBelow: 1 });
+    expect(sat!.params).toMatchObject({ character: 1, drive: 4 });
+    const r = await desk.callAsync("c1", "list_effect_parameters", { effect: sat!.id });
+    expect(r.ok && r.text).toMatch(/Character: Tube \(Tape or Tube\)/);
+    const bad = await desk.callAsync("c1", "set_effect", { intervention_id: id, effect: sat!.id, settings: "Character: Valve amp" });
+    expect(!bad.ok && bad.error).toMatch(/Character is one of: Tape, Tube/);
+    // MA5: analyze_mix says how much each multiband pressed per band.
+    const mix = await desk.callAsync("c1", "analyze_mix", {});
+    expect(mix.ok && mix.text).toMatch(/x\d+ Multiband on the Master, reduction while it sounded: low 3.4 dB \(most 7.1\), mid 0.6 dB \(most 2.0\), high 0.0 dB/);
     ok("end_intervention", { intervention_id: id });
   });
 

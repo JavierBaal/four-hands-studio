@@ -24,7 +24,7 @@ import { type LoudnessTarget, TARGETS } from "../../shared/analysis.js";
 import { SILENCE_DB, automationOwners, kindName, laneLabel, laneText, lanesOf, shiftAutomation, writeAutomation, setAutomation } from "@fourhands/core";
 import { staticValue } from "../../shared/automation.js";
 import { parsePan } from "../../shared/mix.js";
-import { type ChainTarget, type Insert, type InsertKind, type InsertSpec, OWN_EFFECTS, addInsert, chainOf, findInsert, insertName, moveInsert, paramDefs, paramText, removeInsert, updateInsert, parseParamValue, NOTE_VALUES } from "@fourhands/core";
+import { type ChainTarget, type Insert, type InsertKind, type InsertSpec, OWN_EFFECTS, OWN_KINDS, addInsert, allInserts, chainOf, findInsert, insertName, moveInsert, paramDefs, paramText, removeInsert, updateInsert, parseParamValue, NOTE_VALUES } from "@fourhands/core";
 import { TRACK_PALETTE, trackColorByName, trackColorId } from "../../shared/track-colors.js";
 import {
   type Authorship,
@@ -153,6 +153,8 @@ export interface AiDeskOptions {
    * and setting one by its value text (what it reads after, and its normalised value).
    */
   effectParams?: (insertId: string) => Promise<EffectParam[] | null>;
+  /** MA5: each multiband's reduction per band since the last ask, mean and most in dB (null without engine). */
+  bandStats?: (insertIds: string[]) => Promise<Record<string, Array<{ mean: number; max: number }>> | null>;
   setEffectParam?: (insertId: string, index: number, text: string) => Promise<{ ok: boolean; text: string; value: number } | null>;
   /**
    * F2.4: an instrument plugin's parameters (the track's), and the normalised value a plugin
@@ -1893,6 +1895,26 @@ export class AiDesk {
     return { id, changes };
   }
 
+  /**
+   * MA5 (ESTUDIO_EFECTOS_MASTER.md, 5): how much each multiband pressed per band in what was just
+   * heard or rendered, so the AI knows how hard it is pushing. Empty without multibands or engine.
+   */
+  private async multibandLines(): Promise<string> {
+    const found = allInserts(this.song).filter((x) => x.kind === "multiband" && !x.bypass);
+    if (!found.length || !this.options.bandStats) return "";
+    const stats = await this.options.bandStats(found.map((x) => x.id)).catch(() => null);
+    if (!stats) return "";
+    const names = ["low", "mid", "high", "air"];
+    const lines = found.flatMap((x) => {
+      const bands = stats[x.id] ?? [];
+      if (!bands.length) return [];
+      const where = this.chainName(findInsert(this.song, x.id)!.target);
+      const parts = bands.map((b, i) => `${names[i]} ${b.mean.toFixed(1)} dB (most ${b.max.toFixed(1)})`);
+      return [`${x.id} ${insertName(x)} on ${where}, reduction while it sounded: ${parts.join(", ")}`];
+    });
+    return lines.length ? `\n\nMultiband compressors (mean reduction per band; over 3 dB on the Master is pressing hard):\n${lines.join("\n")}` : "";
+  }
+
   /** analyze_mix's bars: '37-44' or a section's name. */
   private barsOf(args: Record<string, unknown>): { fromBar?: number | undefined; toBar?: number | undefined } {
     const song = this.options.session().snapshot().song;
@@ -2018,7 +2040,9 @@ export class AiDesk {
 
     // F2.4, second part (08/12/2026): measure without playing, then the same report.
     analyze_mix: async (conn, args) => {
-      if (args.render !== true) return this.mixReportFor(args);
+      if (args.render !== true) return this.mixReportFor(args) + (await this.multibandLines());
+      // What the multibands pressed before this render is not this render's.
+      await this.multibandLines();
       if (!this.options.measureMix) throw new MusicError("This copy of Four Hands cannot measure without playing: ask the user to play the song and stop");
       const { fromBar, toBar } = this.barsOf(args);
       // The window says so while the engine is silent (ESTUDIO_MEZCLA_MASTER.md, M4).
@@ -2035,7 +2059,7 @@ export class AiDesk {
         if (measured.error === "playing") throw new MusicError("The user is playing or recording: measuring takes the sound card, so it does not interrupt them. Call analyze_mix without render to read the last playback, or try again when they stop");
         throw new MusicError(`Could not measure without playing (${measured.error})`);
       }
-      return this.mixReportFor(args);
+      return this.mixReportFor(args) + (await this.multibandLines());
     },
     // F2.4: the mix to WAV and MP3, as File > Exportar audio does.
     export_audio: async (_conn, args) => {
@@ -2073,7 +2097,10 @@ export class AiDesk {
       if (x.kind !== "plugin") {
         const rows = paramDefs(x.kind)
           .filter((d) => !search || fold(d.name).includes(search))
-          .map((d) => `${d.name}: ${paramText(d, x.params?.[d.id] ?? d.default)}${d.unit === "on" ? " (on/off)" : ` (${paramText(d, d.min)} to ${paramText(d, d.max)})`}`);
+          .map(
+            (d) =>
+              `${d.name}: ${paramText(d, x.params?.[d.id] ?? d.default)}${d.unit === "on" ? " (on/off)" : d.unit === "choice" ? ` (${(d.choices ?? []).map((c) => c.en).join(" or ")})` : ` (${paramText(d, d.min)} to ${paramText(d, d.max)})`}`,
+          );
         return [head, ...rows].join("\n");
       }
       const params = await this.options.effectParams?.(x.id);
@@ -2223,11 +2250,35 @@ export class AiDesk {
   /** 'eq', 'compressor', 'limiter' (also in Spanish), or a plugin effect by name. */
   private effectSpec(text: string): InsertSpec {
     const key = fold(text);
-    const own: Record<string, Exclude<InsertKind, "plugin">> = { eq: "eq", ecualizador: "eq", equalizer: "eq", compressor: "compressor", compresor: "compressor", limiter: "limiter", limitador: "limiter", reverb: "reverb", reverberacion: "reverb", delay: "delay", eco: "delay" };
+    const own: Record<string, Exclude<InsertKind, "plugin">> = {
+      eq: "eq",
+      ecualizador: "eq",
+      equalizer: "eq",
+      compressor: "compressor",
+      compresor: "compressor",
+      limiter: "limiter",
+      limitador: "limiter",
+      reverb: "reverb",
+      reverberacion: "reverb",
+      delay: "delay",
+      eco: "delay",
+      // ESTUDIO_EFECTOS_MASTER.md (MA2–MA4).
+      multiband: "multiband",
+      "multiband compressor": "multiband",
+      multibanda: "multiband",
+      "compresor multibanda": "multiband",
+      width: "width",
+      "stereo width": "width",
+      imager: "width",
+      "imagen estereo": "width",
+      saturation: "saturation",
+      saturacion: "saturation",
+      saturator: "saturation",
+    };
     if (own[key]) return { kind: own[key] };
     const list = (this.options.plugins?.() ?? []).filter((p) => !p.instrument);
     const found = list.find((p) => fold(p.name) === key) ?? list.find((p) => fold(p.name).startsWith(key));
-    if (!found) throw new MusicError(list.length ? `There is no effect '${text.trim()}': 'eq', 'compressor', 'limiter', or a plugin effect from list_instruments` : `'${text.trim()}' is not 'eq', 'compressor' or 'limiter', and Four Hands has not found plugin effects on this computer yet (Ajustes › Plugins)`);
+    if (!found) throw new MusicError(list.length ? `There is no effect '${text.trim()}': one of Four Hands' own (${OWN_KINDS.join(", ")}), or a plugin effect from list_instruments` : `'${text.trim()}' is not one of Four Hands' own effects (${OWN_KINDS.join(", ")}), and Four Hands has not found plugin effects on this computer yet (Ajustes › Plugins)`);
     return { kind: "plugin", plugin: { id: found.id, name: found.name } };
   }
 
@@ -2254,13 +2305,16 @@ export class AiDesk {
         params[def.id] = onOff(value, n) ? 1 : 0;
         continue;
       }
-      // The delay's note value: "1/8 dotted", "1/4 triplet", "1/16".
-      const v = def.unit === "note" ? parseParamValue(def, value) : def.unit === "%" ? readValue(value.replace(/\s*%$/, ""), def.unit) : readValue(value, def.unit);
+      // The delay's note value: "1/8 dotted", "1/4 triplet", "1/16"; a choice by its name ("Tube").
+      const v =
+        def.unit === "note" || def.unit === "choice" ? parseParamValue(def, value) : def.unit === "%" ? readValue(value.replace(/\s*%$/, ""), def.unit) : readValue(value, def.unit);
       if (v === null)
         throw new MusicError(
           def.unit === "note"
             ? `Line ${n}: '${value}' is not a note value. Use one of: ${NOTE_VALUES.map((x) => x.en).join(", ")}`
-            : `Line ${n}: '${value}' is not a value for ${def.name} (${paramText(def, def.min)} to ${paramText(def, def.max)})`,
+            : def.unit === "choice"
+              ? `Line ${n}: ${def.name} is one of: ${(def.choices ?? []).map((c) => c.en).join(", ")}`
+              : `Line ${n}: '${value}' is not a value for ${def.name} (${paramText(def, def.min)} to ${paramText(def, def.max)})`,
         );
       if (v < def.min - 1e-9 || v > def.max + 1e-9) throw new MusicError(`Line ${n}: ${def.name} goes from ${paramText(def, def.min)} to ${paramText(def, def.max)}`);
       params[def.id] = v;

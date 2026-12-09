@@ -628,6 +628,16 @@ async function startAi(): Promise<void> {
     analysis: () => lastAnalysis,
     libraries: () => catalog(),
     load: () => (engine && engine.current.state === "ready" ? lastLoad : null),
+    // MA5: how much each multiband pressed per band since the last ask.
+    bandStats: async (ids) => {
+      if (!engine || engine.current.state !== "ready") return null;
+      try {
+        const reply = await engine.request({ type: "bandStats", ids });
+        return (reply.values ?? {}) as Record<string, Array<{ mean: number; max: number }>>;
+      } catch {
+        return null;
+      }
+    },
     // F2.2 part C: a plugin effect's parameters, from the engine.
     effectParams: async (id) => {
       if (!engine || engine.current.state !== "ready") return null;
