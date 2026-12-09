@@ -158,7 +158,7 @@ juce::InterprocessConnection* Link::createConnectionObject()
 bool Link::isAudioOnly (const juce::String& type)
 {
     // Engine::schedule, scheduleTransport, panic and the mix setters take the engine's own lock.
-    return type == "midi" || type == "transport" || type == "panic" || type == "mix";
+    return type == "midi" || type == "transport" || type == "panic" || type == "mix" || type == "automation";
 }
 
 void Link::StallWatch::timerCallback()
@@ -321,6 +321,54 @@ juce::var Link::handle (const juce::var& m, Connection& from)
                 engine.scheduleTransport ((double) p["delay"], t);
             }
         return {};
+    }
+
+    if (type == "automation")
+    {
+        // F2.4 (docs/audio-engine.md, 10.4): { lanes: [{ target: { kind, strip | bus, to, id, name,
+        // index, slot }, db, reset, clear, points: [{ delay, value }] }], clearAll }. No reply.
+        if ((bool) m["clearAll"])
+            engine.clearAllAutomation();
+        if (auto* list = m["lanes"].getArray())
+            for (const auto& l : *list)
+            {
+                const auto& t = l["target"];
+                Engine::AutomationTarget target;
+                const auto kind = t["kind"].toString();
+                using K = Engine::AutomationTarget;
+                if (kind == "gain") target.kind = K::gain;
+                else if (kind == "pan") target.kind = K::pan;
+                else if (kind == "send") target.kind = K::send;
+                else if (kind == "busGain") target.kind = K::busGain;
+                else if (kind == "busPan") target.kind = K::busPan;
+                else if (kind == "busSend") target.kind = K::busSend;
+                else if (kind == "master") target.kind = K::master;
+                else if (kind == "param") target.kind = K::param;
+                else continue;
+                target.index = t.hasProperty ("strip") ? (int) t["strip"] : t.hasProperty ("bus") ? (int) t["bus"] : t.hasProperty ("slot") ? (int) t["slot"] : 0;
+                target.to = t.hasProperty ("to") ? (int) t["to"] : 0;
+                target.id = t["id"].toString();
+                target.name = t["name"].toString();
+                target.paramIndex = t.hasProperty ("index") ? (int) t["index"] : -1;
+                if ((bool) l["clear"])
+                {
+                    engine.clearAutomation (target);
+                    continue;
+                }
+                std::vector<Engine::AutomationPoint> points;
+                if (auto* ps = l["points"].getArray())
+                    for (const auto& p : *ps)
+                        points.push_back ({ (double) p["delay"], (double) p["value"] });
+                engine.automate (target, (bool) l["db"], points, (bool) l["reset"]);
+            }
+        return {};
+    }
+
+    if (type == "paramValue")
+    {
+        // The normalised value of a plugin parameter for a text ("-6 dB"), without setting it.
+        const auto v = engine.parameterValueFor (m["id"].toString(), m.hasProperty ("slot") ? (int) m["slot"] : -1, (int) m["index"], m["text"].toString());
+        return obj ({ { "type", "paramValue" }, { "ok", v >= 0.0f }, { "value", v } });
     }
 
     if (type == "panic")
