@@ -638,6 +638,26 @@ async function startAi(): Promise<void> {
         return null;
       }
     },
+    instrumentParams: async (trackId) => {
+      if (!engine || engine.current.state !== "ready" || trackStrips[trackId] === undefined) return null;
+      try {
+        const reply = await engine.request({ type: "params", slot: trackStrips[trackId] });
+        return Array.isArray(reply.params) && reply.params.length ? (reply.params as EffectParam[]) : null;
+      } catch {
+        return null;
+      }
+    },
+    paramValue: async (where, index, text) => {
+      if (!engine || engine.current.state !== "ready") return null;
+      const target = "insertId" in where ? { id: where.insertId } : trackStrips[where.trackId] === undefined ? null : { slot: trackStrips[where.trackId] };
+      if (!target) return null;
+      try {
+        const reply = await engine.request({ type: "paramValue", ...target, index, text });
+        return reply.ok ? Number(reply.value) : null;
+      } catch {
+        return null;
+      }
+    },
     setEffectParam: async (id, index, text) => {
       if (!engine || engine.current.state !== "ready") return null;
       try {
@@ -1144,6 +1164,10 @@ function registerIpc(): void {
   // While exporting, the engine plays the song from the export only (F2.4): the window's notes wait.
   ipcMain.on(CH.engineTransport, (_e, points: unknown) => {
     if (!exportJob && !measuring && Array.isArray(points) && points.length) engine?.send({ type: "transport", points });
+  });
+  // F2.4: the mix automation goes like the transport, and waits too while exporting or measuring.
+  ipcMain.on(CH.engineAutomation, (_e, lanes: unknown) => {
+    if (!exportJob && !measuring && Array.isArray(lanes) && lanes.length) engine?.send({ type: "automation", lanes });
   });
   ipcMain.on(CH.engineMidi, (_e, events: EngineMidiEvent[]) => {
     if (!exportJob && !measuring && Array.isArray(events) && events.length) engine?.send({ type: "midi", events });

@@ -1,4 +1,4 @@
-import { SongDocument, USER, addSection, addTrack, emptySong } from "@fourhands/core";
+import { SongDocument, USER, addSection, addTrack, emptySong, writeAutomation } from "@fourhands/core";
 import { describe, expect, it } from "vitest";
 import { BANDS, REFERENCE_BANDS, TARGETS, parseAnalysis, tonalBalance, type AnalysisFrame, type EngineAnalysis } from "../../shared/analysis.js";
 import { mixReport, referenceReport } from "./listen.js";
@@ -80,6 +80,15 @@ describe("the AI's ear (F2.3, 04/11/2026)", () => {
     expect(text).not.toContain("Possible masking");
     expect(mixReport(song(), null, { target: TARGETS.none! })).toMatch(/Nothing measured yet/);
     expect(mixReport(song(), ctx(), { target: TARGETS.none!, fromBar: 20, toBar: 24 })).toMatch(/Nothing measured in c\. 20–24/);
+  });
+
+  it("lays each automated parameter next to the sections (F2.4, A9)", () => {
+    const d = new SongDocument(song(), { now: () => 0 });
+    // The violas rise in the chorus (bars 5–8), from -12 to -4 dB, with the fader at 0 dB.
+    d.transact({ actor: USER, label: "x" }, (tx) => writeAutomation(tx, "t1", "vol", 4 * 3840, 8 * 3840, [-12, -4], 0));
+    const text = mixReport(d.song, ctx(), { target: TARGETS.none! });
+    expect(text).toMatch(/Automation by section/);
+    expect(text).toMatch(/- Violas vol: Intro 0\.0 dB, Coro −12\.0 dB→−4\.0 dB/);
   });
 
   it("says when the measurement comes from a render without playing (F2.4, second part)", () => {

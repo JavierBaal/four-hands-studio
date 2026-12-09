@@ -43,8 +43,8 @@ const transport = new StdioClientTransport({ command: process.execPath, args: [b
 const client = new Client({ name: "claude-ai", version: "e2e" });
 await client.connect(transport);
 const tools = (await client.listTools()).tools;
-check("the bridge lists the tools, analyze and the skills included", tools.length === 47 && ["analyze", "export_audio", "compare_reference", "add_effect", "add_bus", "remove_bus", "analyze_mix", "set_library_card", "set_effect", "list_effect_parameters", "get_levels", "remove_annotations", "list_skills", "load_skill", "get_changes_since", "get_history", "summarize"].every((n) => tools.some((t) => t.name === n)), tools.length);
-check("read tools are read-only for Claude's permissions", tools.filter((t) => t.annotations?.readOnlyHint).length === 15);
+check("the bridge lists the tools, analyze and the skills included", tools.length === 49 && ["analyze", "automate", "read_automation", "export_audio", "compare_reference", "add_effect", "add_bus", "remove_bus", "analyze_mix", "set_library_card", "set_effect", "list_effect_parameters", "get_levels", "remove_annotations", "list_skills", "load_skill", "get_changes_since", "get_history", "summarize"].every((n) => tools.some((t) => t.name === n)), tools.length);
+check("read tools are read-only for Claude's permissions", tools.filter((t) => t.annotations?.readOnlyHint).length === 16);
 const instructions = client.getInstructions() ?? "";
 check("the server instructions ask to load four-hands-basics first", instructions.includes('load_skill("four-hands-basics")'));
 await win.waitForFunction(() => document.querySelector(".aichip")?.textContent?.includes("Claude conectado"), null, { timeout: 8000 }).catch(() => {});
@@ -153,6 +153,22 @@ await win.waitForTimeout(300);
 const unmixed = await win.evaluate(() => window.fh.snapshot().then((s) => Object.values(s.song.tracks).map((t) => `${t.name}:${Math.round(t.volume * 100)}`)));
 check("Ctrl+Z puts the mix back in one step", unmixed.includes("Organo:80") && unmixed.includes("Violines:80"), unmixed);
 
+// --- F2.4: mix automation, from Claude (ESTUDIO_AUTOMATIZACION.md)
+iv = await call("begin_intervention", { description: "Abro las cuerdas en el puente", base_revision: `r${/r(\d+)/.exec((await call("get_song_overview")).text)[1]}` });
+const ivA = /Intervention (i\d+)/.exec(iv.text)?.[1];
+const auto = await call("automate", { intervention_id: ivA, channel: "Violines", parameter: "vol", lines: "17-24 -12>-4\n25-32 -4" });
+const badAuto = await call("automate", { intervention_id: ivA, channel: "Violines", parameter: "volumen del bajo", lines: "17 -6" });
+await call("end_intervention", { intervention_id: ivA });
+const lanes = await win.evaluate(() => window.fh.snapshot().then((s) => Object.values(s.song.tracks).find((t) => t.name === "Violines")?.automation?.vol?.points.length ?? 0));
+check("automate writes a lane in the real song", auto.ok && lanes >= 4 && /17\.1 .*−12,0 dB|17\.1 .*−12\.0 dB/.test(auto.text), `${auto.text} (${lanes} points)`);
+check("automate explains what it can move", !badAuto.ok && /'vol', 'pan', 'send <bus>'/.test(badAuto.text), badAuto.text);
+const readAuto = await call("read_automation", { channel: "Violines" });
+check("read_automation and the overview show it", readAuto.ok && /vol \[vol\]: 17\.1 −3\.8 dB → −12\.0 dB, before 25\.1 −4\.0 dB/.test(readAuto.text) && /automated: vol c\. 17–32/.test((await call("get_song_overview")).text), readAuto.text);
+await win.keyboard.press("Control+z");
+await win.waitForTimeout(300);
+const lanesAfter = await win.evaluate(() => window.fh.snapshot().then((s) => !!Object.values(s.song.tracks).find((t) => t.name === "Violines")?.automation));
+check("Ctrl+Z removes the automation in one step", !lanesAfter);
+
 // --- H3.2: track colours, from Claude
 const colorRead = await call("get_song_overview");
 check("the overview names the track colours", /color lavender/.test(colorRead.text), colorRead.text.slice(0, 600));
@@ -204,7 +220,7 @@ check("bridge.json removed on quit", !fs.existsSync(configFile));
 const logFile = path.join(home, ".config", "Four Hands Studio", "registro-app.jsonl");
 const log = fs.readFileSync(logFile, "utf8");
 const calls = log.split("\n").filter((l) => l.includes('"type":"ai_call"')).map((l) => JSON.parse(l));
-check("every call is in the app's log", calls.length === 27, calls.length);
+check("every call is in the app's log", calls.length === 34, calls.length);
 // Exporting renders the whole song: it is the one call that takes its time.
 check("calls answer fast (< 200 ms in the app)", calls.filter((c) => c.tool !== "export_audio").every((c) => c.ms < 200), JSON.stringify(calls.map((c) => c.ms)));
 check("no page errors", errors.length === 0, errors.join("\n"));

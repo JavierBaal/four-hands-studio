@@ -23,6 +23,8 @@ import { InlineEdit } from "./InlineEdit.js";
 import { ModeButton } from "./RollToolbar.js";
 import { EFFECT_DRAG } from "./SoundsBrowser.js";
 import { ReferenceStrip } from "./ReferenceStrip.js";
+import { laneValueAt, lanesOf } from "@fourhands/core";
+import { staticValue } from "../../shared/automation.js";
 
 /** About 30 readings a second, only while the console is on screen. */
 const METER_MS = 33;
@@ -457,7 +459,10 @@ function TrackStrip({ audio, track, narrow, active, silenced, meter, onClearClip
   const { t, lang } = useApp();
   const actions = useActions();
   const [live, setLive] = useState<number | null>(null);
-  const db = formatDb(live ?? track.volume, lang);
+  // F2.4: an automated volume shows its curve where the song is, and follows it while it plays.
+  const auto = useAutomated(audio, track.id);
+  const shown = live ?? auto.volume ?? track.volume;
+  const db = formatDb(shown, lang);
   const external = track.output === "external";
   const cls = `cstrip track${active ? " active" : ""}${track.mute || silenced ? " muted" : ""}${narrow ? " narrow" : ""}`;
   return (
@@ -476,10 +481,15 @@ function TrackStrip({ audio, track, narrow, active, silenced, meter, onClearClip
       ) : (
         <Output source={track.id} bus={track.bus} />
       )}
-      <div className="cpan">
+      <div
+        className={auto.pan !== null ? "cpan automated" : "cpan"}
+        title={auto.pan !== null ? t("autoFollows") : undefined}
+        onClick={() => auto.pan !== null && actions.openLanes(track.id)}
+        onContextMenu={(e) => (e.preventDefault(), actions.automateMenu(track.id, e.clientX, e.clientY))}
+      >
         <Fader
           className="fpan"
-          value={track.pan}
+          value={auto.pan ?? track.pan}
           min={-1}
           max={1}
           reset={0}
@@ -499,10 +509,10 @@ function TrackStrip({ audio, track, narrow, active, silenced, meter, onClearClip
           S
         </button>
       </div>
-      <div className="cfaderzone">
+      <div className="cfaderzone" onContextMenu={(e) => (e.preventDefault(), actions.automateMenu(track.id, e.clientX, e.clientY))}>
         {!narrow && <Scale />}
         <VFader
-          value={track.volume}
+          value={shown}
           reset={0.8}
           label={t("consoleFader", { track: track.name })}
           valueText={db}
@@ -518,6 +528,7 @@ function TrackStrip({ audio, track, narrow, active, silenced, meter, onClearClip
         <Meter m={meter} onClear={onClearClip} clipTitle={t("consoleClip")} />
       </div>
       <Typed className="cdb" text={db} title={t("consoleVolumeType")} commit={(v) => actions.typeMix(track.id, "volume", v)} />
+      <AutoMark lanes={track.automation} />
       <div className="cname">
         <span className="ctitle" title={track.name}>
           {track.name}
@@ -553,7 +564,9 @@ function BusStrip({ audio, bus, narrow, silenced, meter, onClearClip }: BusStrip
   const actions = useActions();
   const song = useSong();
   const [live, setLive] = useState<number | null>(null);
-  const db = formatDb(live ?? bus.volume, lang);
+  const auto = useAutomated(audio, bus.id);
+  const shown = live ?? auto.volume ?? bus.volume;
+  const db = formatDb(shown, lang);
   const selected = actions.selectedBus === bus.id;
   const cls = `cstrip bus${selected ? " active" : ""}${bus.mute || silenced ? " muted" : ""}${narrow ? " narrow" : ""}`;
   return (
@@ -596,10 +609,10 @@ function BusStrip({ audio, bus, narrow, silenced, meter, onClearClip }: BusStrip
           S
         </button>
       </div>
-      <div className="cfaderzone">
+      <div className="cfaderzone" onContextMenu={(e) => (e.preventDefault(), actions.automateMenu(bus.id, e.clientX, e.clientY))}>
         {!narrow && <Scale />}
         <VFader
-          value={bus.volume}
+          value={shown}
           reset={1}
           label={t("busFader", { bus: bus.name })}
           valueText={db}
@@ -615,6 +628,7 @@ function BusStrip({ audio, bus, narrow, silenced, meter, onClearClip }: BusStrip
         <Meter m={meter} onClear={onClearClip} clipTitle={t("consoleClip")} />
       </div>
       <Typed className="cdb" text={db} title={t("consoleVolumeType")} commit={(v) => actions.typeBusMix(bus.id, "volume", v)} />
+      <AutoMark lanes={bus.automation} />
       <div className="cname">
         {actions.typing?.kind === "busName" && actions.typing.id === bus.id ? (
           <InlineEdit
@@ -642,7 +656,9 @@ function MasterStrip({ audio, meter, onClearClip }: { audio: AudioLayer; meter: 
   const song = useSong();
   const volume = song.masterVolume ?? 1;
   const [live, setLive] = useState<number | null>(null);
-  const db = formatDb(live ?? volume, lang);
+  const auto = useAutomated(audio, "master");
+  const shown = live ?? auto.volume ?? volume;
+  const db = formatDb(shown, lang);
   const out = deviceName(audio.engineStatus.device) ?? t("consoleOutput");
   return (
     <div className="cstrip master" style={{ ["--strip" as string]: "var(--text)" }} data-track="master">
@@ -654,10 +670,10 @@ function MasterStrip({ audio, meter, onClearClip }: { audio: AudioLayer; meter: 
       </div>
       <div className="cpan" />
       <div className="cms" />
-      <div className="cfaderzone">
+      <div className="cfaderzone" onContextMenu={(e) => (e.preventDefault(), actions.automateMenu("master", e.clientX, e.clientY))}>
         <Scale />
         <VFader
-          value={volume}
+          value={shown}
           reset={1}
           label={t("consoleMasterHistory")}
           valueText={db}
@@ -683,6 +699,7 @@ function MasterStrip({ audio, meter, onClearClip }: { audio: AudioLayer; meter: 
           return true;
         }}
       />
+      <AutoMark lanes={useSong().masterAutomation} />
       <div className="cname">
         <span className="ctitle">{t("consoleMaster")}</span>
       </div>
@@ -774,4 +791,37 @@ export function Console({ audio, onSelectTrack, onToggle }: ConsoleProps) {
       </div>
     </section>
   );
+}
+
+/**
+ * F2.4 (AU3 sketch): an "A" under the volume of a channel with automation, with what it moves in
+ * its tooltip. The lanes themselves open in the arrangement.
+ */
+function AutoMark({ lanes }: { lanes: Record<string, unknown> | undefined }) {
+  const { t } = useApp();
+  const n = lanes ? Object.keys(lanes).length : 0;
+  if (n === 0) return null;
+  return (
+    <span className="cauto" title={t("autoBadge", { n })}>
+      A
+    </span>
+  );
+}
+
+/**
+ * F2.4: what an automated channel's controls show: the volume (0–1) and balance of its lanes where
+ * the song is, or where it plays (the console redraws with its meters, so the fader follows the
+ * curve). Null without a lane.
+ */
+function useAutomated(audio: AudioLayer, owner: string): { volume: number | null; pan: number | null } {
+  const actions = useActions();
+  const song = useSong();
+  const lanes = lanesOf(song, owner);
+  if (!lanes.vol && !lanes.pan) return { volume: null, pan: null };
+  const pos = audio.player.playing ? audio.player.position() : null;
+  const at = pos ?? song.context.cursor;
+  return {
+    volume: lanes.vol ? actions.automatedVolume(owner, at) : null,
+    pan: lanes.pan ? laneValueAt(lanes.pan.points, at, staticValue(song, owner, "pan")) : null,
+  };
 }

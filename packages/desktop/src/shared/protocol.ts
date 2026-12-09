@@ -140,6 +140,8 @@ export interface AiRecent {
   changed: number;
   removed: number;
   trackIds: string[];
+  /** F2.4: tracks, buses and "master" whose automation it wrote ("Ir" opens their lanes). */
+  automated?: string[];
   start: number | null;
   end: number | null;
   /** When it closed (ms since the epoch). */
@@ -173,6 +175,9 @@ export interface ViewInfo {
   noteNames: "solfege" | "letters";
   authorship: boolean;
   visible: { start: number; end: number } | null;
+  /** F2.4: the automation lanes the user has open in the arrangement, and the one chosen. */
+  lanesOpen?: Array<{ owner: string; key: string }>;
+  laneChosen?: { owner: string; key: string } | null;
 }
 
 /** IPC channel names. */
@@ -233,6 +238,7 @@ export const CH = {
   engineSetParam: "fh:engine-set-param",
   engineReductions: "fh:engine-reductions",
   engineTransport: "fh:engine-transport",
+  engineAutomation: "fh:engine-automation",
   builtinSounds: "fh:builtin-sounds",
   folders: "fh:folders",
   openFolder: "fh:open-folder",

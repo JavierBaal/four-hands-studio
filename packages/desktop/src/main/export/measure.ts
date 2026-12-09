@@ -19,6 +19,8 @@ export async function measureRender(engine: ExportEngine, plan: ExportPlan, meas
   if (ready.type !== "exportReady") return { ok: false, error: `Unexpected reply to exportBegin: ${ready.type}` };
   for (const events of chunks(plan.midi)) engine.send({ type: "midi", events });
   for (const points of chunks(plan.transport)) engine.send({ type: "transport", points });
+  // F2.4: the mix automation, every point of the range (docs/audio-engine.md, 10.4).
+  for (const lanes of chunks(plan.automation ?? [])) engine.send({ type: "automation", lanes });
   let stop = () => {};
   const done = new Promise<Reply>((resolve) => {
     stop = engine.listen((event) => {

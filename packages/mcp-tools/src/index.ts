@@ -15,7 +15,7 @@
 import { z } from "zod";
 
 /** Bumped whenever a tool, its parameters or its meaning changes. The app refuses other bridges. */
-export const TOOLS_VERSION = 28;
+export const TOOLS_VERSION = 29;
 
 /**
  * Track colours by name (H3.2). The app's palette (desktop/src/shared/track-colors.ts) has the same
@@ -752,6 +752,40 @@ export const TOOLS: readonly ToolDefinition[] = [
       settings: z.string().describe("One per line, 'name: value'"),
     },
     annotations: write,
+  },
+  {
+    name: "automate",
+    title: "Automate the mix",
+    description:
+      "Make a mix parameter move over time (F2.4): a track's, a bus's or the Master's volume ('vol', dB), balance ('pan': C, L30, R30), a send's level ('send Reverb', dB), " +
+      "a parameter of one of its effects ('x4: High cut freq', 'EQ graves: High-mid gain', 'Ozone: Maximizer Threshold') or of its instrument plugin ('instrument: Filter 1 Cutoff'). " +
+      "One line per span of bars: '<bars> <from>><to>' a straight line from the start of the span to its end (e.g. '17-24 -12>-4'), '<bars> <value>' held across the span, '<bars> clear' to drop the points inside it, or 'all clear' to remove the lane. " +
+      "Each line changes only its bars: where its span ends the lane goes back to what it was there, so a rise that must stay needs its own line after it ('25-40 -4'). " +
+      "Between points the value goes in a straight line (in dB for volumes and sends); a new lane keeps the static value outside its spans. The lane overrides the fader or the effect's setting while it exists; " +
+      "set_mix on an automated volume or send moves its whole curve. " +
+      "Use automation for balance and space (a part that must come forward or make room, a reverb that opens in the bridge, a delay on the last word, the Master at the climax), " +
+      "NOT for musical dynamics: a crescendo is velocity, expression (CC11) or dynamics (CC1, per the library card) in the score, because an instrument played louder changes its colour and a fader does not. " +
+      "Check it with analyze_mix (render: true) per section, and say what you automated and why. " +
+      `Bars: ${RANGE_HELP}`,
+    inputSchema: {
+      intervention_id: INTERVENTION,
+      channel: z.string().describe("A track or bus (id or name), or 'master'"),
+      parameter: z.string().describe("'vol', 'pan', 'send <bus>', '<effect>: <parameter>' or 'instrument: <parameter>'"),
+      lines: z.string().describe("One per line: '17-24 -12>-4', '25-40 -4', '41-44 clear', 'all clear'"),
+    },
+    annotations: write,
+  },
+  {
+    name: "read_automation",
+    title: "Read the mix automation",
+    description:
+      "The mix automation's points: of one channel (a track, a bus or 'master') or of the whole song, optionally inside some bars. " +
+      "Each lane says what it moves and its points as 'bar.beat value'; two points one tick apart are a jump, written '25.1 −4 dB → −3 dB'. Between points, straight lines. Read-only.",
+    inputSchema: {
+      channel: z.string().optional().describe("A track or bus (id or name), or 'master'. Absent: every channel with automation"),
+      range: z.string().optional().describe(RANGE_HELP),
+    },
+    annotations: readOnly,
   },
   {
     name: "list_effect_parameters",

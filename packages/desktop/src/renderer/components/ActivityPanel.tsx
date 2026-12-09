@@ -11,7 +11,7 @@ import type { Lang, Translate } from "../../shared/i18n.js";
 import { fullTime, relativeTime } from "../../shared/when.js";
 import { barAt, barStart } from "@fourhands/core";
 import type { AiRecent } from "../../shared/protocol.js";
-import { activeTrack, useAi, useApp, useClock, useSong, useView } from "../context.js";
+import { activeTrack, useActions, useAi, useApp, useClock, useSong, useView } from "../context.js";
 import { barRange, shortPosition } from "../music.js";
 import { ActiveSkills } from "./SkillsPanel.js";
 import { ConceptCard } from "./Concept.js";
@@ -57,6 +57,7 @@ function AiInterventions({ now }: { now: number }) {
   const song = useSong();
   const ai = useAi();
   const recent = ai.recent ?? [];
+  const actions = useActions();
   const comparable = replica.undo.lastAi;
   const goTo = (r: AiRecent) => {
     if (r.start === null) return;
@@ -64,6 +65,8 @@ function AiInterventions({ now }: { now: number }) {
     view.animate({ startTick: Math.max(0, barStart(song.meter, Math.max(1, bar - 1))) }, 260);
     const track = r.trackIds.find((id) => song.tracks[id]);
     if (track && song.context.activeTrackId !== track) void replica.setContext({ activeTrackId: track });
+    // F2.4: the lanes it wrote open, because the user asked to go there (the AI never opens them).
+    for (const owner of r.automated ?? []) actions.openLanes(owner);
   };
   return (
     <div className="aiivs">

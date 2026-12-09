@@ -36,6 +36,7 @@ const CONSOLE_MIN = 420;
 import { type Action, DEFAULT_SHORTCUTS, PIANO_MODE_ALLOWED, actionFor } from "./shortcuts.js";
 import { SIZE } from "./theme.js";
 import type { MenuAction } from "../shared/protocol.js";
+import { arrangementRows } from "./roll/arrangement-rows.js";
 
 export interface AppProps {
   audio: AudioLayer;
@@ -365,7 +366,9 @@ export function App({ audio, onEditor }: AppProps) {
   // default is ARR_SHARE of the height: the arrangement scrolls and the roll keeps room for notes
   // (its toolbar, strips and velocity lane alone take about ROLL_MIN).
   const laneH = compact ? SIZE.arrangeLaneCompact : SIZE.arrangeLane;
-  const arrNatural = SIZE.arrangeStrip + song.trackOrder.length * laneH + 27;
+  // F2.4: with the automation lanes and the "Buses" group, the rows say how tall it is.
+  const arrRows = arrangementRows(song, SIZE.arrangeStrip, { track: laneH, lane: SIZE.autoLane, group: SIZE.autoGroup, bus: SIZE.autoBus, add: SIZE.autoAdd, gap: SIZE.addTrackRow }, new Set(v.autoOpen), v.busesOpen, compact, v.laneHeights);
+  const arrNatural = arrRows.bottom + (arrRows.rows.some((r) => r.kind === "buses") ? 1 : 27);
   const arrMin = SIZE.arrangeStrip + laneH + 4;
   const arrMax = Math.max(arrMin, (workSize.height || 800) - ROLL_MIN);
   const arrDefault = arrNatural <= arrMax ? arrNatural : Math.min(arrMax, Math.max(arrMin, Math.round((workSize.height || 800) * ARR_SHARE)));
@@ -402,7 +405,8 @@ export function App({ audio, onEditor }: AppProps) {
   const playhead = audio.player.playing ? null : song.context.cursor;
   const visible = rollSize.width > 0 ? { start: v.startTick, end: v.startTick + rollSize.width / v.pxPerTick } : null;
 
-  // What the user sees, for the AI's get_user_context (note names, colours, visible bars).
+  // What the user sees, for the AI's get_user_context (note names, colours, visible bars, open lanes).
+  const lanesOpenKey = arrRows.rows.filter((r) => r.kind === "lane").map((r) => `${(r as { owner: string }).owner}|${(r as { key: string }).key}`).join(",");
   const visibleStart = visible ? Math.round(visible.start) : null;
   const visibleEnd = visible ? Math.round(visible.end) : null;
   useEffect(() => {
@@ -411,10 +415,12 @@ export function App({ audio, onEditor }: AppProps) {
         noteNames: v.noteNames,
         authorship: v.authorship,
         visible: visibleStart !== null && visibleEnd !== null ? { start: visibleStart, end: visibleEnd } : null,
+        lanesOpen: lanesOpenKey ? lanesOpenKey.split(",").map((x) => ({ owner: x.split("|")[0]!, key: x.split("|")[1]! })) : [],
+        laneChosen: v.laneChosen,
       });
     }, 300);
     return () => clearTimeout(id);
-  }, [v.noteNames, v.authorship, visibleStart, visibleEnd]);
+  }, [v.noteNames, v.authorship, visibleStart, visibleEnd, lanesOpenKey, v.laneChosen?.owner, v.laneChosen?.key]);
 
   return (
     <ActionsCtx.Provider value={actions}>

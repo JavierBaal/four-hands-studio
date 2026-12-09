@@ -33,7 +33,8 @@ import {
   updateTrack,
 } from "./commands.js";
 import { CommandError, type Transaction } from "./document.js";
-import type { Annotation, CcPoint, CurveKind, KeyChange, PedalSpan, Section, TempoPoint } from "./model.js";
+import { type AutomationOwner, setAutomation, shiftAutomation, writeAutomation } from "./automation.js";
+import type { Annotation, AutoPoint, CcPoint, CurveKind, KeyChange, PedalSpan, Section, TempoPoint } from "./model.js";
 
 export type CommandData =
   | { type: "addNotes"; trackId: string; notes: NoteSpec[] }
@@ -67,7 +68,10 @@ export type CommandData =
   | { type: "moveBus"; id: string; index: number }
   | { type: "setOutput"; source: string; bus: string | null }
   | { type: "setSend"; source: string; bus: string; changes: SendChanges }
-  | { type: "removeSend"; source: string; bus: string };
+  | { type: "removeSend"; source: string; bus: string }
+  | { type: "setAutomation"; owner: AutomationOwner; key: string; points: AutoPoint[]; name?: string }
+  | { type: "writeAutomation"; owner: AutomationOwner; key: string; from: number; to: number; values: number[]; base: number; name?: string }
+  | { type: "shiftAutomation"; owner: AutomationOwner; key: string; delta: number };
 
 /** What each command returns: new ids for the commands that create things, otherwise null. */
 export type CommandResult = string[] | string | null;
@@ -108,6 +112,15 @@ export function runCommand(tx: Transaction, c: CommandData): CommandResult {
       return null;
     case "setCurve":
       setCurve(tx, c.trackId, c.kind, c.from, c.to, c.points);
+      return null;
+    case "setAutomation":
+      setAutomation(tx, c.owner, c.key, c.points, c.name);
+      return null;
+    case "writeAutomation":
+      writeAutomation(tx, c.owner, c.key, c.from, c.to, c.values, c.base, c.name);
+      return null;
+    case "shiftAutomation":
+      shiftAutomation(tx, c.owner, c.key, c.delta);
       return null;
     case "setPedal":
       setPedal(tx, c.trackId, c.spans);

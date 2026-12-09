@@ -5,7 +5,8 @@
  *
  * A meter, not ears: the text says so, and the AI says it to the user.
  */
-import { PPQ, type Song, barAt, barStart, busList, orderedSections, orderedTracks } from "@fourhands/core";
+import { PPQ, type Song, automationOwners, barAt, barStart, busList, laneLabel, laneText, laneValueAt, laneValueText, lanesOf, orderedSections, orderedTracks } from "@fourhands/core";
+import { staticValue } from "../../shared/automation.js";
 import { ACTIVE_LUFS, BANDS, type ChannelAnalysis, type EngineAnalysis, type LoudnessTarget, bandLevels, findMasking, framesIn, playingLoudness, tonalBalance } from "../../shared/analysis.js";
 import { compareWithReference } from "../../shared/references.js";
 
@@ -110,6 +111,25 @@ export function mixReport(song: Song, ctx: AnalysisContext | null, options: MixR
     .filter((x) => x.frames.length)
     .map((x) => `${x.s.name} ${bars(x.s.startBar, x.s.endBar)} ${n1(playingLoudness(x.frames))}`);
   if (sectionText.length) lines.push(`Loudness by section (LUFS while playing): ${sectionText.join(" · ")}.`);
+  // F2.4 (ESTUDIO_AUTOMATIZACION.md, A9): what each automated parameter does in each section, so a
+  // change in loudness can be laid next to the automation that made it.
+  const autoLines: string[] = [];
+  for (const owner of automationOwners(song)) {
+    const who = owner === "master" ? "Master" : (song.tracks[owner]?.name ?? song.buses?.[owner]?.name ?? owner);
+    for (const [key, lane] of Object.entries(lanesOf(song, owner))) {
+      const base = staticValue(song, owner, key);
+      const per = sections
+        .map((sec) => {
+          const a = laneValueAt(lane.points, barStart(song.meter, sec.startBar), base);
+          const b = laneValueAt(lane.points, barStart(song.meter, sec.endBar + 1) - 1, base);
+          const t = (v: number) => laneValueText(song, key, v);
+          return `${sec.name} ${a === b ? t(a) : `${t(a)}→${t(b)}`}`;
+        })
+        .join(", ");
+      autoLines.push(`- ${who} ${laneLabel(song, owner, key)}: ${per || laneText(song, owner, key)}`);
+    }
+  }
+  if (autoLines.length) lines.push("Automation by section (value at the start→end of each; read_automation for the points):", ...autoLines);
 
   // Tracks and buses: how loud while they play, and where their energy is.
   const channels: Array<{ name: string; kind: "track" | "bus"; data: ChannelAnalysis }> = [];

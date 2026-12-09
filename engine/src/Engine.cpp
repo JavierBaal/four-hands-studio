@@ -1,6 +1,9 @@
 #include "Engine.h"
 #include "SoundFontSynth.h"
 
+#include <algorithm>
+#include <limits>
+
 namespace fh
 {
 namespace
@@ -379,6 +382,8 @@ void Engine::panic()
     const juce::SpinLock::ScopedLockType sl (lock);
     pending.clear();
     const auto now = position.load();
+    // Lanes keep the value they have now; Four Hands sends their points again when it plays.
+    freezeLanes (now);
     // Only on the channels each plugin was sent something on (09/11/2026): sixteen "all notes off" to
     // every Kontakt at once cost a block several times its budget when playback stopped.
     for (int s = 0; s < kSlots; ++s)
@@ -563,6 +568,8 @@ void Engine::process (float* const* outputs, int numOutputs, int numSamples)
         const auto channels = juce::jmax (plugin->getTotalNumInputChannels(), plugin->getTotalNumOutputChannels());
         juce::AudioBuffer<float> buffer (scratch.getArrayOfWritePointers(), juce::jmin (channels, scratch.getNumChannels()), numSamples);
         buffer.clear();
+        if (! paramLanes.empty())
+            applyPluginLanes (*plugin, {}, s, start);
         plugin->processBlock (buffer, midi[(size_t) s]);
         const auto outChannels = juce::jmin (plugin->getTotalNumOutputChannels(), buffer.getNumChannels());
         if (outChannels == 0)
@@ -612,7 +619,9 @@ void Engine::process (float* const* outputs, int numOutputs, int numSamples)
         mixLegacy (inUse, numSamples);
     if (auto* mc = chains[(size_t) kMasterChain].get(); mc != nullptr && ! mc->inserts.empty())
         runChain (*mc, master.getWritePointer (0), master.getWritePointer (1), numSamples);
-    if (const auto mg = (float) masterGain.load(); mg != 1.0f)
+    if (masterLane >= 0)
+        faderAt (master.getWritePointer (0), master.getWritePointer (1), numSamples, start, 1.0, 0.0, masterLane, -1);
+    else if (const auto mg = (float) masterGain.load(); mg != 1.0f)
     {
         juce::FloatVectorOperations::multiply (master.getWritePointer (0), mg, numSamples);
         juce::FloatVectorOperations::multiply (master.getWritePointer (1), mg, numSamples);
@@ -637,6 +646,8 @@ void Engine::process (float* const* outputs, int numOutputs, int numSamples)
     // A/B with the reference: what is heard changes, never what is measured or exported.
     if (referenceOn.load() && ! exportActive.load())
         playReference (outputs, numOutputs, numSamples);
+    if (! lanes.empty())
+        pruneLanes (end);
     position.store (end);
 }
 
@@ -797,7 +808,7 @@ void Engine::mixLegacy (int inUse, int numSamples)
             meters[(size_t) ch].add (L, R, numSamples);
             continue;
         }
-        applyFader (L, R, numSamples, p.gain, p.pan);
+        faderAt (L, R, numSamples, position.load(), p.gain, p.pan, stripGainLane[(size_t) ch], stripPanLane[(size_t) ch]);
         meters[(size_t) ch].add (L, R, numSamples);
         master.addFrom (0, 0, L, numSamples);
         master.addFrom (1, 0, R, numSamples);
@@ -849,29 +860,39 @@ void Engine::mixRouted (Routing& r, int inUse, int numSamples)
             meters[(size_t) ch].add (L, R, numSamples);
             continue;
         }
+        const auto start = position.load();
+        auto sendTo = [&] (int bus, float level) {
+            if (const int lane = sendLanes.empty() ? -1 : sendLane (ch, bus); lane >= 0)
+                addRamped (busBuffers.getWritePointer (2 * bus), busBuffers.getWritePointer (2 * bus + 1), L, R, numSamples, start, lane);
+            else
+                addTo (bus, L, R, level);
+        };
         for (const auto& send : route.sends)
             if (send.pre && send.bus < nb)
-                addTo (send.bus, L, R, send.level);
-        applyFader (L, R, numSamples, p.gain, p.pan);
+                sendTo (send.bus, send.level);
+        const int gainLane = stripGainLane[(size_t) ch];
+        faderAt (L, R, numSamples, start, p.gain, p.pan, gainLane, stripPanLane[(size_t) ch]);
         meters[(size_t) ch].add (L, R, numSamples);
         if (stemsOn && stemOfStrip[(size_t) ch] >= 0)
             tapStem (stemOfStrip[(size_t) ch], L, R, numSamples);
         addTo (route.out < nb ? route.out : -1, L, R, 1.0f);
         for (const auto& send : route.sends)
             if (! send.pre && send.bus < nb)
-                addTo (send.bus, L, R, send.level);
+                sendTo (send.bus, send.level);
+        // The built-in instruments' own reverb follows the fader: with a lane, its value mid-block.
+        const double faderGain = gainLane >= 0 ? lanes[(size_t) gainLane].linearAt (start + numSamples / 2) : p.gain;
         // What a built-in instrument sends to reverb on its own (its SoundFont's setting: 264 of the
         // 309 presets of MuseScore_General; CC91 is 0 now), after the fader. It is part of the
         // sound (04/11/2026): the GS reverb inside the engine, into the master, as always;
         // or a bus, if Four Hands names one.
         if (r.instrumentReverb >= 0 && r.instrumentReverb < nb)
         {
-            const auto g = (float) (p.gain / kLegacySendMatch);
+            const auto g = (float) (faderGain / kLegacySendMatch);
             juce::FloatVectorOperations::addWithMultiply (busBuffers.getWritePointer (2 * r.instrumentReverb), sends.getReadPointer (ch), g, numSamples);
             juce::FloatVectorOperations::addWithMultiply (busBuffers.getWritePointer (2 * r.instrumentReverb + 1), sends.getReadPointer (ch), g, numSamples);
         }
         else
-            juce::FloatVectorOperations::addWithMultiply (busIn.getWritePointer (0), sends.getReadPointer (ch), (float) p.gain, numSamples);
+            juce::FloatVectorOperations::addWithMultiply (busIn.getWritePointer (0), sends.getReadPointer (ch), (float) faderGain, numSamples);
     }
     if (r.instrumentReverb < 0 && busReverb != nullptr)
     {
@@ -922,11 +943,21 @@ void Engine::mixRouted (Routing& r, int inUse, int numSamples)
             busMeters[(size_t) b].add (L, R, numSamples);
             continue;
         }
+        const auto start = position.load();
         auto edge = [&] (Edge& e) {
             float* eL = edgeBuffer.getWritePointer (0);
             float* eR = edgeBuffer.getWritePointer (1);
-            juce::FloatVectorOperations::copyWithMultiply (eL, L, e.level, numSamples);
-            juce::FloatVectorOperations::copyWithMultiply (eR, R, e.level, numSamples);
+            if (const int lane = e.send && ! sendLanes.empty() ? busSendLane (b, e.to) : -1; lane >= 0)
+            {
+                juce::FloatVectorOperations::clear (eL, numSamples);
+                juce::FloatVectorOperations::clear (eR, numSamples);
+                addRamped (eL, eR, L, R, numSamples, start, lane);
+            }
+            else
+            {
+                juce::FloatVectorOperations::copyWithMultiply (eL, L, e.level, numSamples);
+                juce::FloatVectorOperations::copyWithMultiply (eR, R, e.level, numSamples);
+            }
             if (e.delay > 0)
             {
                 float* lines[2] = { eL, eR };
@@ -937,7 +968,7 @@ void Engine::mixRouted (Routing& r, int inUse, int numSamples)
         for (auto& e : r.edges[(size_t) b])
             if (e.pre)
                 edge (e);
-        applyFader (L, R, numSamples, bm.gain, bm.pan);
+        faderAt (L, R, numSamples, start, bm.gain, bm.pan, busGainLane[(size_t) b], busPanLane[(size_t) b]);
         busMeters[(size_t) b].add (L, R, numSamples);
         if (stemsOn && stemOfBus[(size_t) b] >= 0)
             tapStem (stemOfBus[(size_t) b], L, R, numSamples);
@@ -1001,6 +1032,255 @@ void Engine::setBusMix (int bus, double gain, double pan, bool on)
         return;
     const juce::SpinLock::ScopedLockType sl (lock);
     busMix[(size_t) bus] = { juce::jlimit (0.0, 4.0, gain), juce::jlimit (-1.0, 1.0, pan), on };
+}
+
+// -----------------------------------------------------------------------------
+// Automation (F2.4, docs/audio-engine.md, 10.4)
+
+namespace
+{
+/** Steps of the lines: short enough that a fade is smooth, long enough to cost nothing. */
+constexpr int kAutoStep = 32;
+
+double dbToGain (double db) { return db <= -100.0 ? 0.0 : std::pow (10.0, db / 20.0); }
+} // namespace
+
+double Engine::Lane::valueAt (juce::int64 sample) const
+{
+    if (points.empty())
+        return held;
+    auto next = std::upper_bound (points.begin(), points.end(), sample, [] (juce::int64 s, const auto& p) { return s < p.first; });
+    if (next == points.begin())
+        return hasHeld ? held : points.front().second;
+    if (next == points.end())
+        return points.back().second;
+    const auto& a = *(next - 1);
+    const auto& b = *next;
+    const double t = (double) (sample - a.first) / (double) (b.first - a.first);
+    return a.second + (b.second - a.second) * t;
+}
+
+double Engine::Lane::linearAt (juce::int64 sample) const
+{
+    const double v = valueAt (sample);
+    return db ? dbToGain (v) : v;
+}
+
+int Engine::findLane (const AutomationTarget& target) const
+{
+    for (size_t i = 0; i < lanes.size(); ++i)
+        if (lanes[i].target == target)
+            return (int) i;
+    return -1;
+}
+
+void Engine::reindexLanes()
+{
+    std::fill (stripGainLane.begin(), stripGainLane.end(), -1);
+    std::fill (stripPanLane.begin(), stripPanLane.end(), -1);
+    std::fill (busGainLane.begin(), busGainLane.end(), -1);
+    std::fill (busPanLane.begin(), busPanLane.end(), -1);
+    masterLane = -1;
+    sendLanes.clear();
+    paramLanes.clear();
+    for (size_t i = 0; i < lanes.size(); ++i)
+    {
+        const auto& t = lanes[i].target;
+        const bool strip = juce::isPositiveAndBelow (t.index, kStrips);
+        const bool bus = juce::isPositiveAndBelow (t.index, kBuses);
+        switch (t.kind)
+        {
+            case AutomationTarget::gain: if (strip) stripGainLane[(size_t) t.index] = (int) i; break;
+            case AutomationTarget::pan: if (strip) stripPanLane[(size_t) t.index] = (int) i; break;
+            case AutomationTarget::busGain: if (bus) busGainLane[(size_t) t.index] = (int) i; break;
+            case AutomationTarget::busPan: if (bus) busPanLane[(size_t) t.index] = (int) i; break;
+            case AutomationTarget::master: masterLane = (int) i; break;
+            case AutomationTarget::send:
+            case AutomationTarget::busSend: sendLanes.push_back ((int) i); break;
+            case AutomationTarget::param: paramLanes.push_back ((int) i); break;
+        }
+    }
+}
+
+void Engine::automate (const AutomationTarget& target, bool db, const std::vector<AutomationPoint>& points, bool reset)
+{
+    const juce::SpinLock::ScopedLockType sl (lock);
+    const auto now = position.load();
+    int i = findLane (target);
+    if (i < 0)
+    {
+        Lane lane;
+        lane.target = target;
+        lanes.push_back (std::move (lane));
+        i = (int) lanes.size() - 1;
+        reindexLanes();
+        if (target.kind == AutomationTarget::gain || target.kind == AutomationTarget::pan || target.kind == AutomationTarget::send)
+            touch (target.index);
+    }
+    auto& lane = lanes[(size_t) i];
+    if (lane.db != db && ! lane.points.empty())
+        lane.points.clear();
+    lane.db = db;
+    if (reset)
+    {
+        // What it is worth now stays as the line's start: a jump of the cursor glides, never clicks.
+        if (! lane.points.empty() || lane.hasHeld)
+        {
+            lane.held = lane.valueAt (now);
+            lane.hasHeld = true;
+        }
+        lane.points.clear();
+    }
+    for (const auto& p : points)
+    {
+        const auto at = now + (juce::int64) std::llround (juce::jmax (0.0, p.delay) * sampleRate);
+        auto it = std::lower_bound (lane.points.begin(), lane.points.end(), at, [] (const auto& q, juce::int64 s) { return q.first < s; });
+        if (it != lane.points.end() && it->first == at)
+            it->second = p.value;
+        else
+            lane.points.insert (it, { at, p.value });
+    }
+}
+
+void Engine::clearAutomation (const AutomationTarget& target)
+{
+    const juce::SpinLock::ScopedLockType sl (lock);
+    if (const int i = findLane (target); i >= 0)
+    {
+        lanes.erase (lanes.begin() + i);
+        reindexLanes();
+    }
+}
+
+void Engine::clearAllAutomation()
+{
+    const juce::SpinLock::ScopedLockType sl (lock);
+    lanes.clear();
+    reindexLanes();
+}
+
+double Engine::automationValue (const AutomationTarget& target)
+{
+    const juce::SpinLock::ScopedLockType sl (lock);
+    const int i = findLane (target);
+    return i < 0 ? std::numeric_limits<double>::quiet_NaN() : lanes[(size_t) i].valueAt (position.load());
+}
+
+int Engine::automationLanes()
+{
+    const juce::SpinLock::ScopedLockType sl (lock);
+    return (int) lanes.size();
+}
+
+void Engine::freezeLanes (juce::int64 sample)
+{
+    for (auto& lane : lanes)
+    {
+        if (! lane.points.empty())
+        {
+            lane.held = lane.valueAt (sample);
+            lane.hasHeld = true;
+        }
+        lane.points.clear();
+    }
+}
+
+void Engine::pruneLanes (juce::int64 sample)
+{
+    for (auto& lane : lanes)
+    {
+        // Keep the last point at or before `sample`: the next line starts from it.
+        auto past = std::upper_bound (lane.points.begin(), lane.points.end(), sample, [] (juce::int64 s, const auto& p) { return s < p.first; });
+        if (past - lane.points.begin() > 1)
+            lane.points.erase (lane.points.begin(), past - 1);
+    }
+}
+
+int Engine::sendLane (int strip, int bus) const
+{
+    for (int i : sendLanes)
+        if (const auto& t = lanes[(size_t) i].target; t.kind == AutomationTarget::send && t.index == strip && t.to == bus)
+            return i;
+    return -1;
+}
+
+int Engine::busSendLane (int bus, int to) const
+{
+    for (int i : sendLanes)
+        if (const auto& t = lanes[(size_t) i].target; t.kind == AutomationTarget::busSend && t.index == bus && t.to == to)
+            return i;
+    return -1;
+}
+
+void Engine::faderAt (float* L, float* R, int n, juce::int64 start, double gain, double pan, int gainLane, int panLane)
+{
+    if (gainLane < 0 && panLane < 0)
+    {
+        applyFader (L, R, n, gain, pan);
+        return;
+    }
+    auto sides = [] (double g, double p, double& l, double& r) {
+        l = g * (p <= 0 ? 1.0 : std::cos (p * juce::MathConstants<double>::halfPi));
+        r = g * (p >= 0 ? 1.0 : std::cos (-p * juce::MathConstants<double>::halfPi));
+    };
+    auto at = [&] (juce::int64 s, double& l, double& r) {
+        const double g = gainLane >= 0 ? lanes[(size_t) gainLane].linearAt (s) : gain;
+        const double p = panLane >= 0 ? juce::jlimit (-1.0, 1.0, lanes[(size_t) panLane].valueAt (s)) : pan;
+        sides (g, p, l, r);
+    };
+    double l0, r0;
+    at (start, l0, r0);
+    for (int i = 0; i < n; i += kAutoStep)
+    {
+        const int m = juce::jmin (kAutoStep, n - i);
+        double l1, r1;
+        at (start + i + m, l1, r1);
+        for (int k = 0; k < m; ++k)
+        {
+            const double f = (double) k / m;
+            L[i + k] *= (float) (l0 + (l1 - l0) * f);
+            R[i + k] *= (float) (r0 + (r1 - r0) * f);
+        }
+        l0 = l1;
+        r0 = r1;
+    }
+}
+
+void Engine::addRamped (float* dL, float* dR, const float* L, const float* R, int n, juce::int64 start, int lane)
+{
+    const auto& ln = lanes[(size_t) lane];
+    double g0 = juce::jlimit (0.0, 4.0, ln.linearAt (start));
+    for (int i = 0; i < n; i += kAutoStep)
+    {
+        const int m = juce::jmin (kAutoStep, n - i);
+        const double g1 = juce::jlimit (0.0, 4.0, ln.linearAt (start + i + m));
+        for (int k = 0; k < m; ++k)
+        {
+            const auto g = (float) (g0 + (g1 - g0) * k / m);
+            dL[i + k] += L[i + k] * g;
+            dR[i + k] += R[i + k] * g;
+        }
+        g0 = g1;
+    }
+}
+
+void Engine::applyPluginLanes (juce::AudioProcessor& p, const juce::String& id, int slot, juce::int64 start)
+{
+    const auto& params = p.getParameters();
+    for (int i : paramLanes)
+    {
+        auto& lane = lanes[(size_t) i];
+        const auto& t = lane.target;
+        const bool mine = id.isNotEmpty() ? t.id == id : (t.id.isEmpty() && t.index == slot);
+        if (! mine || ! juce::isPositiveAndBelow (t.paramIndex, params.size()))
+            continue;
+        const auto v = (float) juce::jlimit (0.0, 1.0, lane.valueAt (start));
+        if (v == lane.lastSent)
+            continue;
+        // Not "NotifyingHost": the host is us, and the song already knows its automation.
+        params[t.paramIndex]->setValue (v);
+        lane.lastSent = v;
+    }
 }
 
 void Engine::setRouting (std::vector<std::pair<int, Route>> stripRoutes, std::vector<std::pair<int, Route>> busRoutes, std::vector<int> order, int instrumentReverb)
@@ -1077,9 +1357,10 @@ void Engine::rebuildRouting()
         if (next->busInDelay[(size_t) b] > 0)
             next->busInLines[(size_t) b].setSize (next->busInDelay[(size_t) b]);
         const auto& route = next->buses[(size_t) b];
-        auto add = [&] (int to, float level, bool pre) {
+        auto add = [&] (int to, float level, bool pre, bool send) {
             Edge e;
             e.to = to;
+            e.send = send;
             e.level = level;
             e.pre = pre;
             e.delay = (to < 0 ? masterArrive : arrive[(size_t) to]) - leave[(size_t) b];
@@ -1087,9 +1368,9 @@ void Engine::rebuildRouting()
                 e.line.setSize (e.delay);
             next->edges[(size_t) b].push_back (std::move (e));
         };
-        add (route.out, 1.0f, false);
+        add (route.out, 1.0f, false, false);
         for (const auto& send : route.sends)
-            add (send.bus, send.level, send.pre);
+            add (send.bus, send.level, send.pre, true);
     }
     next->masterInDelay = masterArrive - t0;
     for (int b : next->order)
@@ -1280,6 +1561,7 @@ juce::String Engine::beginExport (double rate)
         pending.clear();
         pendingTransport.clear();
         current = {};
+        freezeLanes (position.load());
         position = 0;
     }
     // Notes left sounding by the last playback, off before the first note of the song.
@@ -1590,7 +1872,24 @@ void Engine::runChain (Chain& chain, float* L, float* R, int n)
         if (x->own != nullptr)
         {
             x->own->setTempo (bpm);
-            x->own->process (L, R, n, off);
+            // Automated: in 32-sample steps, each with its parameters where the lines are then.
+            bool automated = false;
+            for (int i : paramLanes)
+                automated = automated || lanes[(size_t) i].target.id == x->id;
+            if (! automated)
+            {
+                x->own->process (L, R, n, off);
+                continue;
+            }
+            const auto start = position.load();
+            for (int i = 0; i < n; i += kAutoStep)
+            {
+                const int m = juce::jmin (kAutoStep, n - i);
+                for (int l : paramLanes)
+                    if (const auto& lane = lanes[(size_t) l]; lane.target.id == x->id && lane.target.name.isNotEmpty())
+                        x->own->setParam (lane.target.name, lane.valueAt (start + i));
+                x->own->process (L + i, R + i, m, off);
+            }
             continue;
         }
         auto* plugin = x->plugin.get();
@@ -1611,6 +1910,8 @@ void Engine::runChain (Chain& chain, float* L, float* R, int n)
             buffer.copyFrom (1, 0, R, n);
         }
         noMidi.clear();
+        if (! paramLanes.empty())
+            applyPluginLanes (*plugin, x->id, -1, position.load());
         if (off)
             plugin->processBlockBypassed (buffer, noMidi);
         else
@@ -1870,6 +2171,24 @@ juce::String Engine::setParameter (const juce::String& id, int slot, int index, 
     if (valueAfter != nullptr)
         *valueAfter = q->getValue();
     return q->getCurrentValueAsText();
+}
+
+float Engine::parameterValueFor (const juce::String& id, int slot, int index, const juce::String& text)
+{
+    juce::AudioProcessor* p = nullptr;
+    if (id.isNotEmpty())
+    {
+        if (auto x = findInsert (id); x != nullptr)
+            p = x->plugin.get();
+    }
+    else if (slot >= 0 && slot < kSlots)
+        p = slots[(size_t) slot].get();
+    if (p == nullptr)
+        return -1.0f;
+    const auto& params = p->getParameters();
+    if (! juce::isPositiveAndBelow (index, params.size()))
+        return -1.0f;
+    return juce::jlimit (0.0f, 1.0f, params[index]->getValueForText (text));
 }
 
 } // namespace fh

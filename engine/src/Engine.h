@@ -189,6 +189,55 @@ public:
     std::vector<ParamInfo> parameters (const juce::String& id, int slot = -1);
     /** Sets a parameter by normalised value, or by text ("-6 dB") when `text` is not empty. Returns its text after. */
     juce::String setParameter (const juce::String& id, int slot, int index, float value, const juce::String& text, bool& ok, float* valueAfter = nullptr);
+    /** The normalised value a plugin parameter would take for `text`, without setting it (automation). -1 if unknown. */
+    float parameterValueFor (const juce::String& id, int slot, int index, const juce::String& text);
+
+    // -------------------------------------------------------------------------
+    // Automation (F2.4, docs/audio-engine.md, 10.4)
+    //
+    // A lane moves one parameter over time. Four Hands sends its points ahead, like the notes; between
+    // two points the value goes in a straight line (in dB for gains, so a fade sounds even). Gains,
+    // pans and send levels follow it sample by sample (32-sample steps); Four Hands' own effects in
+    // 32-sample steps too; plugin parameters once per block. A lane overrides the static value (the
+    // fader, the effect's setting) until it is cleared.
+
+    struct AutomationTarget
+    {
+        enum Kind { gain, pan, send, busGain, busPan, busSend, master, param };
+        Kind kind = gain;
+        /** The strip (gain, pan, send), the bus (busGain, busPan, busSend) or, for an instrument's parameter, its slot. */
+        int index = 0;
+        /** send and busSend: the bus the send goes to. */
+        int to = 0;
+        /** param: the insert's id; empty, the instrument plugin in slot `index`. */
+        juce::String id;
+        /** param of one of Four Hands' own effects: its name ("Threshold"). */
+        juce::String name;
+        /** param of a plugin: its index. */
+        int paramIndex = -1;
+        bool operator== (const AutomationTarget& o) const
+        {
+            return kind == o.kind && index == o.index && to == o.to && id == o.id && name == o.name && paramIndex == o.paramIndex;
+        }
+    };
+    struct AutomationPoint
+    {
+        /** Seconds from now, like a note's delay. */
+        double delay = 0;
+        double value = 0;
+    };
+    /**
+     * Adds points to a lane, creating it. `db`: the values are dB (gains and sends; -100 or below is
+     * silence). `reset`: the points still to come are dropped first (the song was edited or the cursor
+     * jumped). A point at the same sample as one already queued replaces it. Any thread.
+     */
+    void automate (const AutomationTarget& target, bool db, const std::vector<AutomationPoint>& points, bool reset);
+    /** The lane goes: the parameter is back to its static value (for an own effect, Four Hands sends it again). */
+    void clearAutomation (const AutomationTarget& target);
+    void clearAllAutomation();
+    /** A lane's value now, in its own units (dB for gains); NaN without the lane (tests). */
+    double automationValue (const AutomationTarget& target);
+    int automationLanes();
 
     // -------------------------------------------------------------------------
     // MIDI
@@ -396,6 +445,8 @@ private:
         int to = -1; // a bus, or -1: the master
         float level = 1;
         bool pre = false;
+        /** A send (automation can move its level), not the bus's output. */
+        bool send = false;
         int delay = 0;
         DelayLine line;
     };
@@ -472,6 +523,44 @@ private:
     double lastBlockStart = 0;
     /** Under `lock`: the MIDI channels each slot has been sent something on since the last panic (09/11/2026). */
     std::array<juce::uint16, kAllSlots> channelsSent {};
+
+    // Automation (docs/audio-engine.md, 10.4). Lanes and their lookup tables change on the message
+    // thread under `lock`; the audio thread reads them under the same lock, as it reads `pending`.
+    struct Lane
+    {
+        AutomationTarget target;
+        bool db = false;
+        /** Sorted by sample; the first may be in the past (the anchor the line starts from). */
+        std::vector<std::pair<juce::int64, double>> points;
+        /** The value when no point says otherwise (after a stop, or before the first point). */
+        double held = 0;
+        bool hasHeld = false;
+        /** Plugin parameters: the last value sent, so a still lane does not resend it every block. */
+        float lastSent = -1.0f;
+        double valueAt (juce::int64 sample) const;
+        /** Gains in dB to linear gain; any other value as it is. */
+        double linearAt (juce::int64 sample) const;
+    };
+    std::vector<Lane> lanes;
+    std::vector<int> stripGainLane = std::vector<int> ((size_t) kStrips, -1), stripPanLane = std::vector<int> ((size_t) kStrips, -1);
+    std::vector<int> busGainLane = std::vector<int> ((size_t) kBuses, -1), busPanLane = std::vector<int> ((size_t) kBuses, -1);
+    int masterLane = -1;
+    /** Lanes of sends and parameters (few): searched by target. */
+    std::vector<int> sendLanes, paramLanes;
+    int findLane (const AutomationTarget& target) const;
+    void reindexLanes();
+    /** Every lane keeps the value it has at `sample` and drops its points (a stop, an export starting). */
+    void freezeLanes (juce::int64 sample);
+    /** After a block: points behind `sample` go, but the last of them, the line's anchor. */
+    void pruneLanes (juce::int64 sample);
+    int sendLane (int strip, int bus) const;
+    int busSendLane (int bus, int to) const;
+    /** Fader and balance from `start`, following their lanes (if any) in 32-sample steps. */
+    void faderAt (float* L, float* R, int n, juce::int64 start, double gain, double pan, int gainLane, int panLane);
+    /** Adds L and R into a bus or the master's input at a lane's level (dB), in 32-sample steps. */
+    void addRamped (float* dL, float* dR, const float* L, const float* R, int n, juce::int64 start, int lane);
+    /** Plugin parameters of the instrument in `slot` (or of the insert `id`) for the block starting at `start`. */
+    void applyPluginLanes (juce::AudioProcessor& p, const juce::String& id, int slot, juce::int64 start);
 
     // The plugins' transport, and the points still to come.
     Transport transport;

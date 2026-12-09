@@ -10,8 +10,13 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { type Song, barStart, barTicks, orderedSections, orderedTracks } from "@fourhands/core";
 import { activeTrack, notesByTrack, trackColors, useActions, useApp, useSize, useSong, useView } from "../context.js";
-import { arrangementTotal, drawArrangement, prepare } from "../roll/draw.js";
-import { SIZE, T } from "../theme.js";
+import { arrangementTotal, drawArrangement, drawArrangementViewport, drawAutomationRows, prepare } from "../roll/draw.js";
+import { type ArrangementRow, LANE_MAX, LANE_MIN, arrangementRows, laneHeight, rowAt } from "../roll/arrangement-rows.js";
+import { addPoint, drawStroke, eraseBetween, fromFraction, movePoint, pointAt, snapTick, toFraction } from "../roll/automation-edit.js";
+import type { AutoPoint } from "@fourhands/core";
+import { busList, findInsert, insertName, laneValueAt, laneValueText, lanesOf, paramDefs, parseLaneKey } from "@fourhands/core";
+import { staticValue } from "../../shared/automation.js";
+import { SIZE, T, trackColor } from "../theme.js";
 import type { AudioLayer } from "../audio-layer.js";
 import { InlineEdit } from "./InlineEdit.js";
 import { Fader } from "./Fader.js";
@@ -56,7 +61,8 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
   };
   const laneTrack = (e: React.DragEvent) => {
     const rect = e.currentTarget.getBoundingClientRect();
-    return tracks[Math.floor((e.clientY - rect.top - SIZE.arrangeStrip) / laneHeight)] ?? null;
+    const row = rowAt(rows, e.clientY - rect.top + scrollTop);
+    return row?.kind === "track" ? (song.tracks[row.id] ?? null) : null;
   };
   const dragsSound = (e: React.DragEvent) => e.dataTransfer.types.includes(SOUND_DRAG);
   const soundDrop = (trackId: string | null) => ({
@@ -83,9 +89,47 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
   const tracks = orderedTracks(song);
   const active = activeTrack(song);
   const laneHeight = compact ? SIZE.arrangeLaneCompact : SIZE.arrangeLane;
+  // F2.4 (AU3): rows with the automation lanes the user opened and the "Buses" group.
+  const vs = useView();
+  const opened = useMemo(() => new Set(vs.autoOpen), [vs.autoOpen]);
+  const { rows, bottom } = useMemo(
+    () => arrangementRows(song, SIZE.arrangeStrip, { track: laneHeight, lane: SIZE.autoLane, group: SIZE.autoGroup, bus: SIZE.autoBus, add: SIZE.autoAdd, gap: SIZE.addTrackRow }, opened, vs.busesOpen, compact, vs.laneHeights),
+    [replica.version, opened, vs.busesOpen, compact, laneHeight, vs.laneHeights],
+  );
+  const trackY = useMemo(() => new Map(rows.filter((r) => r.kind === "track").map((r) => [(r as { id: string }).id, r.y])), [rows]);
+  const toggleOpen = (owner: string) => view.set({ autoOpen: opened.has(owner) ? vs.autoOpen.filter((o) => o !== owner) : [...vs.autoOpen, owner] });
+  // Editing a lane (F2.4, AU3): the gesture's points until it is committed, the chosen point, the
+  // value shown while dragging, and a point's value being typed.
+  const [preview, setPreview] = useState<{ owner: string; key: string; points: AutoPoint[] } | null>(null);
+  const [selPoint, setSelPoint] = useState<{ owner: string; key: string; index: number } | null>(null);
+  const [valueTip, setValueTip] = useState<{ x: number; y: number; text: string } | null>(null);
+  const [typingPoint, setTypingPoint] = useState<{ owner: string; key: string; index: number; x: number; y: number } | null>(null);
+  const gesture = useRef<LaneGesture | null>(null);
+  // Supr deletes the chosen point, before the piano roll's shortcuts see the key (they would
+  // delete notes).
+  useEffect(() => {
+    if (!selPoint) return;
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.key !== "Delete" && e.key !== "Backspace") || (e.target as HTMLElement)?.closest?.("input, textarea")) return;
+      const lane = lanesOf(song, selPoint.owner)[selPoint.key];
+      if (!lane || !lane.points[selPoint.index]) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      actions.setLane(selPoint.owner, selPoint.key, lane.points.filter((_, i) => i !== selPoint.index), "hAutoPoint");
+      setSelPoint(null);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [selPoint, replica.version]);
   const [boxRef, size] = useSize<HTMLDivElement>();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const colors = useMemo(() => trackColors(song), [replica.version]);
+  // Lanes take their track's colour, and a bus's its own (the Master's is neutral).
+  const autoColors = useMemo(() => {
+    const m = new Map(colors);
+    for (const b of busList(song)) m.set(b.id, trackColor(b.color ?? 0));
+    return m;
+  }, [colors]);
   const byTrack = useMemo(() => notesByTrack(song), [replica.version]);
   const full = arrangementTotal(song);
   // Zoomed arrangement (15/10/2026): a window over the song; null shows all of it.
@@ -126,7 +170,11 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
       activeTrackId: active?.id ?? null,
       viewport: visible,
       colors,
+      trackY,
+      bottom,
     });
+    drawAutomationRows(s, song, rows, { totalTicks: total, startTick: t0, colors: autoColors, cursor: song.context.cursor, lang, preview, selected: selPoint });
+    drawArrangementViewport(s, { totalTicks: total, startTick: t0, viewport: visible, height: bottom ?? SIZE.arrangeStrip + tracks.length * laneHeight });
   });
 
   // Playhead over the lanes (19/10/2026): the same line as in the piano roll, on its own
@@ -168,8 +216,13 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
     }
     const rect = e.currentTarget.getBoundingClientRect();
     const tick = tickAt(e);
-    const lane = Math.floor((e.clientY - rect.top + scrollTop - SIZE.arrangeStrip) / laneHeight);
-    const track = tracks[lane];
+    const row = rowAt(rows, e.clientY - rect.top + scrollTop);
+    if (row?.kind === "lane") {
+      laneDown(e, row, rect);
+      return;
+    }
+    if (selPoint) setSelPoint(null);
+    const track = row?.kind === "track" ? song.tracks[row.id] : undefined;
     if (track && track.id !== active?.id) onSelectTrack(track.id);
     if (!visible) return;
     const span = visible.end - visible.start;
@@ -180,7 +233,142 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
       onPan(Math.max(0, tick - span / 2), true);
     }
   };
+  /** Geometry of a lane row for the mouse: ticks and values from pixels and back. */
+  const laneGeo = (row: { owner: string; key: string; y: number; h: number }, width: number) => {
+    const frac = toFraction(song, row.key);
+    const inv = fromFraction(song, row.key);
+    const top = row.y + 4;
+    const h = row.h - 9;
+    return {
+      X: (tick: number) => ((tick - t0) / total) * width,
+      tickAtX: (x: number) => t0 + (x / width) * total,
+      Y: (v: number) => top + h * (1 - frac(v)),
+      valueAtY: (y: number) => inv(1 - (y - top) / h),
+      frac,
+      inv,
+      h,
+    };
+  };
+  const showValue = (row: { key: string }, x: number, y: number, value: number) => setValueTip({ x, y: y - scrollTop, text: laneValueText(song, row.key, value, lang) });
+
+  /** Arrow: move a point or add one; pencil (or Ctrl): draw; eraser: remove points. */
+  const laneDown = (e: React.PointerEvent<HTMLCanvasElement>, row: { owner: string; key: string; y: number; h: number }, rect: DOMRect) => {
+    const lane = lanesOf(song, row.owner)[row.key];
+    if (!lane) return;
+    const g = laneGeo(row, rect.width);
+    const mx = e.clientX - rect.left;
+    const my = e.clientY - rect.top + scrollTop;
+    const mode = tool === "eraser" ? "erase" : tool === "pencil" || vs.pencilHeld || e.ctrlKey || e.metaKey ? "draw" : "move";
+    if (vs.laneChosen?.owner !== row.owner || vs.laneChosen?.key !== row.key) view.set({ laneChosen: { owner: row.owner, key: row.key } });
+    const tick = snapTick(g.tickAtX(mx), e.altKey);
+    const value = g.valueAtY(my);
+    if (mode === "erase") {
+      gesture.current = { kind: "erase", owner: row.owner, key: row.key, row, from: tick, base: lane.points };
+      setPreview({ owner: row.owner, key: row.key, points: lane.points });
+      return;
+    }
+    if (mode === "draw") {
+      gesture.current = { kind: "draw", owner: row.owner, key: row.key, row, start: { tick, value }, samples: new Map([[tick, value]]), base: lane.points };
+      setPreview({ owner: row.owner, key: row.key, points: drawStroke(lane.points, [{ tick, value }]) });
+      showValue(row, mx, my, value);
+      return;
+    }
+    const hit = pointAt(lane.points, g.X, g.Y, mx, my);
+    const start = hit >= 0 ? { points: [...lane.points], index: hit } : addPoint(lane.points, tick, value);
+    const p = start.points[start.index]!;
+    gesture.current = { kind: "move", owner: row.owner, key: row.key, row, points: start.points, index: start.index, y0: my, f0: g.frac(p.value), added: hit < 0, moved: false };
+    setSelPoint({ owner: row.owner, key: row.key, index: start.index });
+    setPreview({ owner: row.owner, key: row.key, points: start.points });
+    showValue(row, g.X(p.tick), g.Y(p.value), p.value);
+  };
+
+  const laneMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const gs = gesture.current;
+    if (!gs) return false;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const g = laneGeo(gs.row, rect.width);
+    const mx = e.clientX - rect.left;
+    const my = e.clientY - rect.top + scrollTop;
+    const tick = snapTick(g.tickAtX(mx), e.altKey);
+    if (gs.kind === "erase") {
+      setPreview({ owner: gs.owner, key: gs.key, points: eraseBetween(gs.base, gs.from, tick) });
+      return true;
+    }
+    if (gs.kind === "draw") {
+      const value = g.valueAtY(my);
+      // Shift: a straight line from where the stroke started; otherwise one sample per sixteenth.
+      const stroke = e.shiftKey ? [gs.start, { tick, value }] : (gs.samples.set(tick, value), [...gs.samples.entries()].map(([t, v]) => ({ tick: t, value: v })));
+      setPreview({ owner: gs.owner, key: gs.key, points: drawStroke(gs.base, stroke) });
+      showValue(gs.row, mx, my, value);
+      return true;
+    }
+    if (!gs.moved && Math.abs(my - gs.y0) <= 2 && Math.abs(mx - g.X(gs.points[gs.index]!.tick)) <= 3) return true;
+    gs.moved = true;
+    // Shift: finer, a quarter of the mouse's movement (like the faders).
+    const value = e.shiftKey ? g.inv(Math.max(0, Math.min(1, gs.f0 + ((gs.y0 - my) / g.h) * 0.25))) : g.valueAtY(my);
+    const points = movePoint(gs.points, gs.index, tick, value);
+    setPreview({ owner: gs.owner, key: gs.key, points });
+    showValue(gs.row, g.X(points[gs.index]!.tick), g.Y(value), value);
+    return true;
+  };
+
+  const laneUp = () => {
+    const gs = gesture.current;
+    if (!gs) return false;
+    gesture.current = null;
+    setValueTip(null);
+    const points = preview?.owner === gs.owner && preview.key === gs.key ? preview.points : null;
+    setPreview(null);
+    const before = lanesOf(song, gs.owner)[gs.key]?.points ?? [];
+    if (!points || JSON.stringify(points) === JSON.stringify(before)) return true;
+    actions.setLane(gs.owner, gs.key, points, gs.kind === "erase" ? "hAutoErase" : gs.kind === "draw" ? "hAutoDraw" : "hAutoPoint");
+    return true;
+  };
+
+  const laneContext = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const row = rowAt(rows, e.clientY - rect.top + scrollTop);
+    if (row?.kind !== "lane") return;
+    e.preventDefault();
+    const lane = lanesOf(song, row.owner)[row.key];
+    if (!lane) return;
+    const g = laneGeo(row, rect.width);
+    const mx = e.clientX - rect.left;
+    const my = e.clientY - rect.top + scrollTop;
+    const hit = pointAt(lane.points, g.X, g.Y, mx, my);
+    if (hit >= 0) setSelPoint({ owner: row.owner, key: row.key, index: hit });
+    actions.laneMenu(row.owner, row.key, hit >= 0 ? hit : null, e.clientX, e.clientY, () =>
+      setTypingPoint({ owner: row.owner, key: row.key, index: hit, x: g.X(lane.points[hit]!.tick), y: g.Y(lane.points[hit]!.value) - scrollTop }),
+    );
+  };
+
+  const laneDouble = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const row = rowAt(rows, e.clientY - rect.top + scrollTop);
+    if (row?.kind !== "lane") return;
+    const lane = lanesOf(song, row.owner)[row.key];
+    if (!lane) return;
+    const g = laneGeo(row, rect.width);
+    const hit = pointAt(lane.points, g.X, g.Y, e.clientX - rect.left, e.clientY - rect.top + scrollTop);
+    if (hit >= 0) setTypingPoint({ owner: row.owner, key: row.key, index: hit, x: g.X(lane.points[hit]!.tick), y: g.Y(lane.points[hit]!.value) - scrollTop });
+  };
+
+  const commitTypedPoint = (text: string) => {
+    const tp = typingPoint;
+    if (!tp) return true;
+    const value = actions.parseLaneValue(tp.owner, tp.key, text);
+    if (value === null) return false;
+    const lane = lanesOf(song, tp.owner)[tp.key];
+    if (lane) actions.setLane(tp.owner, tp.key, lane.points.map((p, i) => (i === tp.index ? { ...p, value } : p)), "hAutoPoint");
+    setTypingPoint(null);
+    return true;
+  };
+
   const lanesMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (gesture.current) {
+      laneMove(e);
+      return;
+    }
     if (zoomBox && e.currentTarget.hasPointerCapture(e.pointerId)) {
       setZoomBox({ ...zoomBox, x1: e.clientX - e.currentTarget.getBoundingClientRect().left });
       return;
@@ -189,6 +377,7 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
     onPan(Math.max(0, tickAt(e) - pan.current.grabTick), false);
   };
   const lanesUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (laneUp()) return;
     pan.current = null;
     if (!zoomBox) return;
     const w = e.currentTarget.getBoundingClientRect().width;
@@ -293,6 +482,7 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
                   ) : (
                     <span className={tr.id === active?.id ? "tname on" : "tname"}>{tr.name}</span>
                   )}
+                  <AutoBadge owner={tr.id} count={Object.keys(lanesOf(song, tr.id)).length} open={opened.has(tr.id)} onToggle={toggleOpen} />
                   <span className="ms">
                     {tr.output === "plugin" && tr.plugin && audio && (
                       <PluginButton audio={audio} track={tr} />
@@ -340,6 +530,7 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
                 {!compact && <TrackMix track={tr} />}
               </div>
               {dropAt === i && dropAt > dragFrom && <div className="dropline" />}
+              {!compact && opened.has(tr.id) && <LaneHeaders song={song} owner={tr.id} />}
             </div>
           );
         })}
@@ -356,6 +547,7 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
             {t("addTrack")}
           </button>
         </div>
+        {!compact && <BusRows song={song} rows={rows} opened={opened} busesOpen={vs.busesOpen} onToggle={toggleOpen} onFold={() => view.set({ busesOpen: !vs.busesOpen })} colors={autoColors} />}
       </div>
       <div
         className="lanes"
@@ -389,9 +581,27 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
           onPointerDown={lanesDown}
           onPointerMove={lanesMove}
           onPointerUp={lanesUp}
+          onContextMenu={laneContext}
+          onDoubleClick={laneDouble}
           data-width={size.width}
         />
         <canvas ref={headRef} className="playhead-layer arrhead" style={{ top: scrollTop }} aria-hidden="true" />
+        {valueTip && (
+          <div className="autotip mono" style={{ left: valueTip.x + 10, top: valueTip.y + scrollTop - 26 }}>
+            {valueTip.text}
+          </div>
+        )}
+        {typingPoint && (
+          <div className="autotype" style={{ left: typingPoint.x + 8, top: typingPoint.y + scrollTop - 12 }}>
+            <InlineEdit
+              className="mixval"
+              value={laneValueText(song, typingPoint.key, lanesOf(song, typingPoint.owner)[typingPoint.key]?.points[typingPoint.index]?.value ?? 0, lang)}
+              maxLength={12}
+              onCommit={(v) => void commitTypedPoint(v)}
+              onCancel={() => setTypingPoint(null)}
+            />
+          </div>
+        )}
         <div className="strip">
           {orderedSections(song).map((s) => {
             const left = ((barStart(song.meter, s.startBar) - t0) / total) * 100;
@@ -403,7 +613,7 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
             );
           })}
         </div>
-        <div style={{ height: tracks.length * laneHeight }} />
+        <div style={{ height: bottom - SIZE.arrangeStrip }} />
       </div>
     </section>
   );
@@ -419,8 +629,13 @@ function TrackMix({ track }: { track: Track }) {
   const typing = actions.typing;
   const typingVolume = typing?.kind === "trackVolume" && typing.id === track.id;
   const typingPan = typing?.kind === "trackPan" && typing.id === track.id;
-  const volText = formatDb(track.volume, lang);
-  const panText = formatPan(track.pan);
+  // F2.4: with automation, the lane's value at the cursor (moving the fader moves the whole curve).
+  const song = useSong();
+  const volume = actions.automatedVolume(track.id) ?? track.volume;
+  const panLane = lanesOf(song, track.id).pan;
+  const pan = panLane ? laneValueAt(panLane.points, song.context.cursor, track.pan) : track.pan;
+  const volText = formatDb(volume, lang);
+  const panText = formatPan(pan);
   const commitTyped = (field: "volume" | "pan", text: string) => {
     if (actions.typeMix(track.id, field, text)) actions.type(null);
   };
@@ -428,7 +643,7 @@ function TrackMix({ track }: { track: Track }) {
     <div className={track.mute ? "tmix muted" : "tmix"}>
       <Fader
         className="fvol"
-        value={track.volume}
+        value={volume}
         min={0}
         max={1}
         reset={0.8}
@@ -445,9 +660,9 @@ function TrackMix({ track }: { track: Track }) {
         </span>
       )}
       <Fader
-        className="fpan"
+        className={panLane ? "fpan automated" : "fpan"}
         bipolar
-        value={track.pan}
+        value={pan}
         min={-1}
         max={1}
         reset={0}
@@ -500,3 +715,157 @@ function PluginButton({ audio, track }: { audio: AudioLayer; track: Track }) {
     </button>
   );
 }
+
+/** "A 3" on a header with automation (F2.4): opens or closes its lanes. The AI never opens them. */
+function AutoBadge({ owner, count, open, onToggle }: { owner: string; count: number; open: boolean; onToggle(owner: string): void }) {
+  const { t } = useApp();
+  if (count === 0) return null;
+  return (
+    <button
+      className={open ? "autob on" : "autob"}
+      title={t("autoBadge", { n: count })}
+      aria-label={t("autoBadge", { n: count })}
+      aria-expanded={open}
+      onPointerDown={(e) => e.stopPropagation()}
+      onDoubleClick={(e) => e.stopPropagation()}
+      onClick={(e) => {
+        e.stopPropagation();
+        onToggle(owner);
+      }}
+    >
+      A<span className="mono">{count}</span>
+    </button>
+  );
+}
+
+/** What a lane moves, in the interface's language. */
+export function laneName(song: Song, owner: string, key: string, t: ReturnType<typeof useApp>["t"], lang: "es" | "en"): string {
+  const k = parseLaneKey(key);
+  if (!k) return key;
+  switch (k.kind) {
+    case "vol":
+      return t("autoVol");
+    case "pan":
+      return t("autoPan");
+    case "send":
+      return t("autoSend", { bus: song.buses?.[k.bus]?.name ?? k.bus });
+    case "instrument":
+      return t("autoInstrument", { name: lanesOf(song, owner)[key]?.name ?? `#${k.index}` });
+    case "own":
+    case "plugin": {
+      const found = findInsert(song, k.insert);
+      const fx = found ? insertName(found.insert, lang) : k.insert;
+      if (k.kind === "plugin") return `${fx}: ${lanesOf(song, owner)[key]?.name ?? `#${k.index}`}`;
+      const def = found && found.insert.kind !== "plugin" ? paramDefs(found.insert.kind).find((d) => d.id === k.param) : undefined;
+      return `${fx}: ${def?.name ?? k.param}`;
+    }
+  }
+}
+
+/** The headers of an owner's open lanes: what each moves and its value at the cursor. */
+function LaneHeaders({ song, owner }: { song: Song; owner: string }) {
+  const { t, lang, view } = useApp();
+  const vs = useView();
+  const actions = useActions();
+  const cursor = song.context.cursor;
+  // Each lane's height, by dragging its bottom edge (Fran, 09/12/2026); double click, the normal one.
+  const resize = (key: string) => ({
+    onPointerDown: (e: React.PointerEvent<HTMLDivElement>) => {
+      e.stopPropagation();
+      e.currentTarget.setPointerCapture(e.pointerId);
+      const y0 = e.clientY;
+      const h0 = laneHeight(vs.laneHeights, owner, key, SIZE.autoLane);
+      const id = `${owner}|${key}`;
+      const move = (ev: PointerEvent) => view.set({ laneHeights: { ...view.state.laneHeights, [id]: Math.max(LANE_MIN, Math.min(LANE_MAX, h0 + ev.clientY - y0)) } });
+      const up = () => {
+        window.removeEventListener("pointermove", move);
+        window.removeEventListener("pointerup", up);
+      };
+      window.addEventListener("pointermove", move);
+      window.addEventListener("pointerup", up);
+    },
+    onDoubleClick: (e: React.MouseEvent) => {
+      e.stopPropagation();
+      const { [`${owner}|${key}`]: _gone, ...rest } = view.state.laneHeights;
+      view.set({ laneHeights: rest });
+    },
+  });
+  return (
+    <>
+      {Object.entries(lanesOf(song, owner)).map(([key, lane]) => {
+        const now = laneValueText(song, key, laneValueAt(lane.points, cursor, staticValue(song, owner, key)), lang);
+        return (
+          <div key={key} className="alh" style={{ height: laneHeight(vs.laneHeights, owner, key, SIZE.autoLane) }}>
+            <span className="alname">{laneName(song, owner, key, t, lang)}</span>
+            <span className="alval mono" title={t("autoNow", { value: now })}>
+              {now}
+            </span>
+            <div className="alresize" title={t("autoResize")} {...resize(key)} />
+          </div>
+        );
+      })}
+      <div className="addlane" style={{ height: SIZE.autoAdd }}>
+        <button
+          title={t("autoAddHint")}
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            const r = e.currentTarget.getBoundingClientRect();
+            actions.automateMenu(owner, r.left, r.bottom + 4);
+          }}
+        >
+          {t("autoAdd")}
+        </button>
+      </div>
+    </>
+  );
+}
+
+/** The "Buses" group (F2.4): folded, only the automated buses; unfolded, every bus and the Master. */
+function BusRows({
+  song,
+  rows,
+  opened,
+  busesOpen,
+  onToggle,
+  onFold,
+  colors,
+}: {
+  song: Song;
+  rows: readonly ArrangementRow[];
+  opened: ReadonlySet<string>;
+  busesOpen: boolean;
+  onToggle(owner: string): void;
+  onFold(): void;
+  colors: ReadonlyMap<string, string>;
+}) {
+  const { t } = useApp();
+  const group = rows.find((r) => r.kind === "buses");
+  if (!group || group.kind !== "buses") return null;
+  return (
+    <>
+      <button className="busgrp" style={{ height: group.h }} aria-expanded={busesOpen} title={t("autoBusesHint")} onClick={onFold}>
+        <span className={busesOpen ? "chev open" : "chev"}>›</span>
+        <span>{t("autoBuses")}</span>
+        {group.automated > 0 && <span className="busgrpn">{t("autoBusesAutomated", { n: group.automated })}</span>}
+      </button>
+      {rows.map((r) =>
+        r.kind === "bus" ? (
+          <div key={r.id}>
+            <div className="lh bush" style={{ height: r.h }}>
+              <span className="tchip" style={{ background: r.id === "master" ? T.authorOff : colors.get(r.id) }} />
+              <span className="tname">{r.id === "master" ? t("autoMaster") : (song.buses?.[r.id]?.name ?? r.id)}</span>
+              <AutoBadge owner={r.id} count={r.lanes} open={r.open} onToggle={onToggle} />
+            </div>
+            {opened.has(r.id) && <LaneHeaders song={song} owner={r.id} />}
+          </div>
+        ) : null,
+      )}
+    </>
+  );
+}
+
+/** A gesture on an automation lane (F2.4, AU3). */
+type LaneGesture =
+  | { kind: "move"; owner: string; key: string; row: { owner: string; key: string; y: number; h: number }; points: AutoPoint[]; index: number; y0: number; f0: number; added: boolean; moved: boolean }
+  | { kind: "draw"; owner: string; key: string; row: { owner: string; key: string; y: number; h: number }; start: AutoPoint; samples: Map<number, number>; base: readonly AutoPoint[] }
+  | { kind: "erase"; owner: string; key: string; row: { owner: string; key: string; y: number; h: number }; from: number; base: readonly AutoPoint[] };

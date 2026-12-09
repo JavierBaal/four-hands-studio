@@ -109,6 +109,30 @@ async function midiOutSetup(page, port) {
   await page.waitForTimeout(300);
 }
 
+
+/**
+ * F2.4 (AU3 sketch): Invasion with automation like the one Claude wrote on 09/12/2026: the melody
+ * and the pads forward in the chorus, the strings' sends to the Hall opening in the bridge, and the
+ * Master fading out at the end.
+ */
+async function invasionAutomation(page) {
+  await page.evaluate((bar) => {
+    const b = (n) => (n - 1) * bar;
+    const w = (owner, key, from, to, values, base) => ({ type: "writeAutomation", owner, key, from: b(from), to: b(to + 1), values, base });
+    window.fhTest.replica.run("x", [
+      w("t3", "vol", 27, 34, [-5, -1], -5),
+      w("t12", "vol", 27, 34, [-4], -7),
+      w("t13", "vol", 27, 34, [-4], -7),
+      w("t3", "send:b14", 19, 26, [-12, -6], -12),
+      w("t12", "send:b14", 19, 26, [-10, -4], -10.5),
+      w("t13", "send:b14", 19, 26, [-9, -3], -9),
+      w("t3", "fx:x6:highGain", 27, 34, [2], 0),
+      w("master", "vol", 41, 42, [0, -100], 0),
+    ]);
+  }, BAR);
+  await page.waitForTimeout(400);
+}
+
 export const SHOTS = [
   { name: "01_pantalla_completa", q: `?song=boceto&view=${sketchView(1440 - 288 - 72, 12)}` },
   { name: "04_panel_plegado", q: `?song=boceto&view=${view({ panelOpen: false, startTick: 16 * BAR, pxPerTick: (1440 - 48 - 72) / 12 / BAR, scrollY: (127 - 86) * 15 })}` },
@@ -462,6 +486,13 @@ export const SHOTS = [
   })),
   { name: "boton_mezcla_editor", q: `?song=boceto&view=${sketchView(1440 - 288 - 72, 12)}` },
   { name: "boton_mezcla_consola", q: `?song=boceto&view=${view({ bottom: "mix" })}`, act: consoleLevels },
+  // F2.4, AU3 sketch (09/12/2026): automation lanes in the arrangement, with the council's amendments.
+  { name: "auto_1_carriles", h: 1300, q: `?song=invasion&view=${view({ autoOpen: ["t3"], arrHeight: 1000 })}`, act: invasionAutomation },
+  { name: "auto_2_sin_abrir", h: 1300, q: `?song=invasion&view=${view({ arrHeight: 1000 })}`, act: invasionAutomation },
+  { name: "auto_3_buses_abiertos", h: 1300, q: `?song=invasion&view=${view({ autoOpen: ["t13", "master"], busesOpen: true, arrHeight: 1100 })}`, act: invasionAutomation },
+  { name: "auto_6_carril_alto", h: 1300, q: `?song=invasion&view=${view({ autoOpen: ["t3"], laneHeights: { "t3|vol": 130 }, arrHeight: 1000 })}`, act: invasionAutomation },
+  { name: "auto_5_consola", q: `?song=invasion&view=${view({ bottom: "mix" })}`, act: invasionAutomation },
+  { name: "auto_4_compacta_880", w: 880, h: 900, q: `?song=invasion&view=${view({ autoOpen: ["t3"] })}`, act: invasionAutomation },
   { name: "boton_mezcla_editor_880", w: 880, h: 800, q: `?song=boceto&view=${sketchView(880 - 48 - 56, 8)}` },
   // F2.4 (09/12/2026): the reference track, as built from the sketch approved that day.
   { name: "referencia_1_consola", q: `?song=boceto&ref=on&view=${view({ bottom: "mix" })}`, act: consoleLevels },

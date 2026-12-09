@@ -11,6 +11,7 @@
 import { CommandError, type Transaction } from "./document.js";
 import { defaultParams } from "./effects.js";
 import { type Bus, type Send, type Song, TRACK_COLOR_COUNT, type Track } from "./model.js";
+import { dropLanes } from "./automation.js";
 
 export class BusError extends CommandError {}
 
@@ -269,6 +270,9 @@ export function setOutput(tx: Transaction, sourceId: string, busId: string | nul
 }
 
 function writeSends(tx: Transaction, sourceId: string, sends: Send[]): void {
+  // A send that goes takes its automation with it (ESTUDIO_AUTOMATIZACION.md, A11).
+  const kept = new Set(sends.map((x) => x.bus));
+  dropLanes(tx, sourceId, (k) => k.startsWith("send:") && !kept.has(k.slice(5)));
   const path = [...pathOf(sourceId), "sends"];
   if (sends.length) tx.set(path, sends);
   else tx.remove(path);

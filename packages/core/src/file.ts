@@ -66,6 +66,14 @@ const insert = z.object({
   pluginBase: z.record(z.string().regex(/^\d+$/), z.number().min(0).max(1)).optional(),
 });
 
+// F2.4: mix automation lanes (automation.ts), by parameter key.
+const automation = z
+  .record(
+    z.string().regex(/^(vol|pan|send:b\d+|fx:x\d+:(#\d+|[A-Za-z][A-Za-z0-9]*)|inst:#\d+)$/),
+    z.object({ points: z.array(z.object({ tick, value: z.number() })).max(100000), name: z.string().min(1).max(200).optional() }),
+  )
+  .optional();
+
 // F2.2 part D: sends and buses.
 const send = z.object({ bus: z.string().regex(/^b\d+$/), level: z.number().min(0).max(1), pre: z.literal(true).optional() });
 
@@ -80,6 +88,7 @@ const bus = z.object({
   bus: z.string().regex(/^b\d+$/).optional(),
   sends: z.array(send).max(32).optional(),
   inserts: z.array(insert).max(64).optional(),
+  automation,
 });
 
 const track = z.object({
@@ -107,6 +116,7 @@ const track = z.object({
   extraEvents: z.array(passthrough),
   sound: z.object({ bank: z.string().min(1).max(255), program: int.min(0).max(127), bankMSB: int.min(0).max(127), name: z.string().max(100) }).optional(),
   inserts: z.array(insert).max(64).optional(),
+  automation,
 });
 
 const section = z.object({ id: z.string().regex(/^s\d+$/), name: z.string(), startBar: int.min(1), endBar: int.min(1) });
@@ -131,6 +141,7 @@ const song = z.object({
   masterVolume: z.number().min(0).max(1).optional(),
   references: z.object({ list: z.array(z.object({ id: z.string().min(1).max(64), name: z.string().max(200) })).max(64), active: z.string().max(64).optional() }).optional(),
   masterInserts: z.array(insert).max(64).optional(),
+  masterAutomation: automation,
   buses: z.record(z.string(), bus).optional(),
   busOrder: z.array(z.string()).optional(),
   revision: int.min(0),

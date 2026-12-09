@@ -152,6 +152,149 @@ int selfTest (const juce::String& folder)
             return 11;
         }
     }
+    // F2.4, automation (docs/audio-engine.md, 10.4): lanes move the fader, the balance, a send, the
+    // master, a plugin's parameter and an own effect's, and sound the same whatever the block size.
+    {
+        using T = fh::Engine::AutomationTarget;
+        T gainT;
+        gainT.kind = T::gain;
+        auto held = [&engine] (double seconds) {
+            engine.schedule (0, 0.0, juce::MidiMessage::noteOn (1, 60, (juce::uint8) 100));
+            engine.schedule (0, seconds, juce::MidiMessage::noteOff (1, 60));
+            juce::AudioBuffer<float> b (2, (int) (seconds * 48000) + 48000);
+            b.clear();
+            engine.renderOffline (b);
+            return b;
+        };
+        auto rmsAt = [] (const juce::AudioBuffer<float>& b, int ch, double second) {
+            return b.getRMSLevel (ch, (int) (second * 48000) - 1200, 2400);
+        };
+        engine.setMix (0, 1.0, 0.0);
+        sendToReverb (0.0);
+        // A fade in from -24 dB to 0 dB over one second, in a straight line in dB.
+        auto fadeIn = [&] {
+            // What the reverb tests before left in the Reverb bus dies away first: the two runs compare clean.
+            juce::AudioBuffer<float> quiet (2, 192000);
+            engine.renderOffline (quiet);
+            engine.automate (gainT, true, { { 0.0, -24.0 }, { 1.0, 0.0 } }, true);
+            return held (1.0);
+        };
+        const auto fade = fadeIn();
+        const auto quarter = rmsAt (fade, 0, 0.25) / during, middle = rmsAt (fade, 0, 0.5) / during, late = rmsAt (fade, 0, 0.9) / during;
+        engine.panic();
+        const auto frozen = engine.automationValue (gainT);
+        std::cout << "automation: fade at 0.25 s " << quarter << " (-18 dB is 0.126), at 0.5 s " << middle << " (-12 dB is 0.251), at 0.9 s "
+                  << late << " (-2.4 dB is 0.759), held after stop " << frozen << " dB" << std::endl;
+        if (std::abs (quarter - 0.126f) > 0.02f || std::abs (middle - 0.251f) > 0.03f || std::abs (late - 0.759f) > 0.06f)
+        {
+            std::cout << "FAIL the gain lane" << std::endl;
+            return 54;
+        }
+        if (std::abs (frozen) > 0.01)
+        {
+            std::cout << "FAIL a lane does not keep its value after a stop" << std::endl;
+            return 55;
+        }
+        // The same fade with blocks of 128: the same samples (the lines step every 32 samples of the song).
+        engine.prepareOffline (48000.0, 128);
+        const auto small = fadeIn();
+        engine.prepareOffline (48000.0, 512);
+        float worst = 0;
+        for (int i = 0; i < fade.getNumSamples(); ++i)
+            worst = juce::jmax (worst, std::abs (fade.getSample (0, i) - small.getSample (0, i)));
+        std::cout << "automation: largest difference between blocks of 512 and 128 " << worst << std::endl;
+        if (worst > 1e-5f)
+        {
+            std::cout << "FAIL the automation depends on the block size" << std::endl;
+            return 56;
+        }
+        engine.clearAutomation (gainT);
+        // A cursor jump (reset): the lane starts from where it is, not from the old points.
+        engine.automate (gainT, true, { { 0.0, -6.0 } }, true);
+        engine.automate (gainT, true, { { 0.0, -12.0 } }, true);
+        const auto jumped = engine.automationValue (gainT);
+        engine.clearAutomation (gainT);
+
+        // Balance all the way left; then the master at -6 dB.
+        T panT;
+        panT.kind = T::pan;
+        engine.automate (panT, false, { { 0.0, -1.0 } }, true);
+        const auto left = held (0.5);
+        engine.clearAutomation (panT);
+        const auto rightSide = rmsAt (left, 1, 0.25), leftSide = rmsAt (left, 0, 0.25);
+        T masterT;
+        masterT.kind = T::master;
+        engine.automate (masterT, true, { { 0.0, -6.0206 } }, true);
+        const auto masterHalf = rmsAt (held (0.5), 0, 0.25) / during;
+        engine.clearAutomation (masterT);
+        // The instrument's own "Gain" (the test synth's parameter 0), from 1 to 0 over a second.
+        T pluginT;
+        pluginT.kind = T::param;
+        pluginT.index = 0;
+        pluginT.paramIndex = 0;
+        engine.automate (pluginT, false, { { 0.0, 1.0 }, { 1.0, 0.0 } }, true);
+        const auto pluginFade = held (1.0);
+        engine.clearAutomation (pluginT);
+        bool ok = false;
+        engine.setParameter ({}, 0, 0, 1.0f, {}, ok);
+        const auto pluginMiddle = rmsAt (pluginFade, 0, 0.5) / during;
+        std::cout << "automation: after a jump " << jumped << " dB, balance left L " << leftSide << " R " << rightSide << ", master -6 dB " << masterHalf
+                  << ", plugin parameter at half way " << pluginMiddle << std::endl;
+        if (std::abs (jumped + 12.0) > 0.01 || rightSide > 1e-4f || leftSide < 0.001f || std::abs (masterHalf - 0.5f) > 0.06f || std::abs (pluginMiddle - 0.5f) > 0.08f)
+        {
+            std::cout << "FAIL the pan, master or plugin lane" << std::endl;
+            return 57;
+        }
+        // An own effect: the limiter (12 dB in) with its ceiling from 0 dB down to -12 dB; the end never passes 0.251.
+        {
+            using Spec = fh::Engine::InsertSpec;
+            engine.setChain (0, { Spec { "xa", "limiter", "", false, { { "gain", 12 }, { "ceiling", 0 } } } });
+            T ceilT;
+            ceilT.kind = T::param;
+            ceilT.id = "xa";
+            ceilT.name = "ceiling";
+            engine.automate (ceilT, false, { { 0.0, 0.0 }, { 0.5, -12.0 } }, true);
+            const auto b = held (1.0);
+            engine.clearAutomation (ceilT);
+            engine.setChain (0, {});
+            const auto start = b.getMagnitude (0, 2400, 2400), end = b.getMagnitude (0, 36000, 9600);
+            std::cout << "automation: limiter ceiling, peak at the start " << start << ", at the end " << end << " (ceiling 0.251)" << std::endl;
+            if (end > 0.2512f + 1e-3f || start < 0.3f)
+            {
+                std::cout << "FAIL the own effect's lane" << std::endl;
+                return 58;
+            }
+        }
+        // A send closed by its lane leaves no reverb; open, it does.
+        {
+            sendToReverb (1.0);
+            T sendT;
+            sendT.kind = T::send;
+            sendT.to = 0;
+            auto tailWith = [&] (double db) {
+                juce::AudioBuffer<float> quiet (2, 96000);
+                engine.renderOffline (quiet); // what earlier tests left in the reverb dies away
+                engine.automate (sendT, true, { { 0.0, db } }, true);
+                const auto b = held (0.5);
+                // From 0.8 s: the synth's own release (0.1 s) is over, only the reverb is left.
+                return b.getRMSLevel (0, 38400, 4800);
+            };
+            const auto closed = tailWith (-100.0), open = tailWith (0.0);
+            engine.clearAutomation (sendT);
+            sendToReverb (0.0);
+            std::cout << "automation: reverb tail with the send closed " << closed << ", open " << open << std::endl;
+            if (closed > 1e-6f || open < 1e-5f)
+            {
+                std::cout << "FAIL the send's lane" << std::endl;
+                return 59;
+            }
+        }
+        if (engine.automationLanes() != 0)
+        {
+            std::cout << "FAIL lanes left behind" << std::endl;
+            return 60;
+        }
+    }
     // F2.2 part C: insert effects on strip 0.
     {
         using Spec = fh::Engine::InsertSpec;
@@ -859,6 +1002,47 @@ int selfTest (const juce::String& folder)
         {
             std::cout << "FAIL measuring without playing " << measured.error << std::endl;
             return 51;
+        }
+
+        // Automation in an export (docs/audio-engine.md, 10.4): the same fade exported and played
+        // gives the same curve (here, how much quieter it is half way than at the end).
+        {
+            fh::Engine::AutomationTarget fadeT;
+            fadeT.index = 300;
+            auto shape = [] (const juce::AudioBuffer<float>& b) {
+                return b.getRMSLevel (0, 24000 - 1200, 2400) / b.getRMSLevel (0, 45600 - 1200, 2400);
+            };
+            engine.beginExport (48000.0);
+            engine.automate (fadeT, true, { { 0.0, -24.0 }, { 1.0, 0.0 } }, true);
+            engine.schedule (300, 0.0, juce::MidiMessage::noteOn (1, 60, (juce::uint8) 100));
+            engine.schedule (300, 1.0, juce::MidiMessage::noteOff (1, 60));
+            fh::Engine::ExportSpec spec;
+            spec.file = exportDir.getChildFile ("automation.wav");
+            spec.seconds = 1.0;
+            spec.maxTail = 0.5;
+            const auto result = engine.renderExport (spec, nullptr);
+            engine.endExport();
+            std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (spec.file));
+            juce::AudioBuffer<float> exported (2, 48000);
+            exported.clear();
+            if (reader != nullptr)
+                reader->read (&exported, 0, juce::jmin (48000, (int) reader->lengthInSamples), 0, true, true);
+            juce::AudioBuffer<float> quiet (2, 96000);
+            engine.renderOffline (quiet);
+            engine.automate (fadeT, true, { { 0.0, -24.0 }, { 1.0, 0.0 } }, true);
+            engine.schedule (300, 0.0, juce::MidiMessage::noteOn (1, 60, (juce::uint8) 100));
+            engine.schedule (300, 1.0, juce::MidiMessage::noteOff (1, 60));
+            juce::AudioBuffer<float> played (2, 48000);
+            played.clear();
+            engine.renderOffline (played);
+            engine.clearAutomation (fadeT);
+            const auto e = shape (exported), p = shape (played);
+            std::cout << "automation exported: half way against the end " << e << ", played " << p << " (10.8 dB is 0.288)" << std::endl;
+            if (result.error.isNotEmpty() || reader == nullptr || std::abs (e - 0.288f) > 0.01f || std::abs (e - p) > 0.005f)
+            {
+                std::cout << "FAIL the automation in an export " << result.error << std::endl;
+                return 61;
+            }
         }
 
         // F2.4, second part (09/12/2026): the reference track. An export of our own, measured as a

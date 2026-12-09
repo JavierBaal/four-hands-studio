@@ -10,6 +10,7 @@ import type { HistoryEntry } from "./document.js";
 import { type Authorship, type Insert, type Note, type Send, type Song, bpm, orderedSections, orderedTracks } from "./model.js";
 import { barHarmony, formatNote } from "./compact.js";
 import { barsOf, keyChangesText, keyText, songBars, tempoChangesText } from "./notation.js";
+import { automationChanges } from "./automation.js";
 
 export interface ChangesOptions {
   /** How the AI asked for it: "since your last call", "since r120". */
@@ -157,6 +158,8 @@ export function changesText(before: Song, after: Song, options: ChangesOptions):
   if (keysBefore !== keysAfter) songLines.push(`  key changes: ${keysBefore ? keysBefore.split("\n").join(" · ") : "none"} → ${keysAfter ? keysAfter.split("\n").join(" · ") : "none"}`);
   const masterFx = chainChanges(before.masterInserts ?? [], after.masterInserts ?? []);
   if (masterFx) songLines.push(`  master effects: ${masterFx}`);
+  const masterAuto = automationChanges(before, after, "master");
+  if (masterAuto) songLines.push(`  master automation: ${masterAuto}`);
   if ((before.masterVolume ?? 1) !== (after.masterVolume ?? 1))
     songLines.push(`  master vol ${Math.round((before.masterVolume ?? 1) * 100)} → ${Math.round((after.masterVolume ?? 1) * 100)}`);
   // F2.4, second part: what the song compares with.
@@ -187,6 +190,8 @@ export function changesText(before: Song, after: Song, options: ChangesOptions):
     if (JSON.stringify(old.pedal) !== JSON.stringify(t.pedal)) d.push("pedal rewritten");
     if (JSON.stringify(old.curves?.expression ?? []) !== JSON.stringify(t.curves?.expression ?? [])) d.push("expression (CC11) rewritten");
     if (JSON.stringify(old.curves?.modulation ?? []) !== JSON.stringify(t.curves?.modulation ?? [])) d.push("modulation (CC1) rewritten");
+    const auto = automationChanges(before, after, t.id);
+    if (auto) d.push(`automation: ${auto}`);
     if (d.length) trackLines.push(`  ${t.name} (${t.id}): ${d.join(", ")}`);
   }
   for (const t of orderedTracks(before)) if (!after.tracks[t.id]) trackLines.push(`  - ${t.name} (${t.id})`);
@@ -213,6 +218,8 @@ export function changesText(before: Song, after: Song, options: ChangesOptions):
     d.push(...routeChanges(before, after, old, b));
     const fx = chainChanges(old.inserts ?? [], b.inserts ?? []);
     if (fx) d.push(`effects: ${fx}`);
+    const auto = automationChanges(before, after, b.id);
+    if (auto) d.push(`automation: ${auto}`);
     if (d.length) busLines.push(`  ${b.name} (${b.id}): ${d.join(", ")}`);
   }
   for (const b of busList(before)) if (!after.buses?.[b.id]) busLines.push(`  - ${b.name} (${b.id})`);

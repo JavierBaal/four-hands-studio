@@ -3,7 +3,7 @@
  * as compact text in English. Pure functions of the song, so they are tested without the app.
  * Notes themselves are formatted by the core (compact.ts).
  */
-import { type Insert, busList, insertName, kindName, paramDefs, paramText } from "@fourhands/core";
+import { type Insert, automationSummary, busList, laneLabel, insertName, kindName, paramDefs, paramText } from "@fourhands/core";
 import { type EngineLevels, type EngineLoad, levelsReport } from "../../shared/mix.js";
 import { trackColorId } from "../../shared/track-colors.js";
 import {
@@ -37,6 +37,9 @@ export interface WindowInfo {
   authorship: boolean;
   /** Ticks shown in the piano roll. */
   visible: { start: number; end: number } | null;
+  /** F2.4: the automation lanes open in the arrangement, and the one the user last touched. */
+  lanesOpen?: Array<{ owner: string; key: string }>;
+  laneChosen?: { owner: string; key: string } | null;
 }
 
 export const DEFAULT_WINDOW: WindowInfo = { noteNames: "letters", authorship: true, visible: null };
@@ -135,6 +138,9 @@ export function overviewText(song: Song, extras: OverviewExtras = { open: [] }):
     }
     if (track.curves?.expression?.length) parts.push("expression curve (CC11)");
     if (track.curves?.modulation?.length) parts.push("modulation curve (CC1)");
+    // F2.4: the mix automation (read_automation gives its points).
+    const auto = automationSummary(song, track.id);
+    if (auto) parts.push(`automated: ${auto}`);
     lines.push(parts.join(" · "));
   }
 
@@ -147,6 +153,8 @@ export function overviewText(song: Song, extras: OverviewExtras = { open: [] }):
       const senders = [...orderedTracks(song), ...buses].filter((c) => c.sends?.some((x) => x.bus === b.id)).map((c) => c.name);
       const parts = [`${b.id} ${b.name}`, mixText({ ...b, mute: !!b.mute, solo: !!b.solo }, song).replace(/^mix /, "")];
       if (b.inserts?.length) parts.push(`effects: ${chainText(b.inserts)}`);
+      const auto = automationSummary(song, b.id);
+      if (auto) parts.push(`automated: ${auto}`);
       if (feeders.length) parts.push(`fed by ${feeders.join(", ")}`);
       if (senders.length) parts.push(`sends from ${senders.join(", ")}`);
       if (!feeders.length && !senders.length) parts.push("nothing goes into it");
@@ -154,7 +162,8 @@ export function overviewText(song: Song, extras: OverviewExtras = { open: [] }):
     }
   } else lines.push("Buses: none yet. Reverb or delay shared by tracks: add_bus (reverb: true) and sends with set_mix; for one track, add_effect 'reverb' on it");
   // F2.2 part B: the master fader, 0-100 like the tracks' volume (100 = 0 dB).
-  lines.push(`Master: vol ${Math.round((song.masterVolume ?? 1) * 100)}${(song.masterVolume ?? 1) === 1 ? " (0 dB)" : ""}${song.masterInserts?.length ? ` · effects: ${chainText(song.masterInserts)}` : ""}`);
+  const masterAuto = automationSummary(song, "master");
+  lines.push(`Master: vol ${Math.round((song.masterVolume ?? 1) * 100)}${(song.masterVolume ?? 1) === 1 ? " (0 dB)" : ""}${song.masterInserts?.length ? ` · effects: ${chainText(song.masterInserts)}` : ""}${masterAuto ? ` · automated: ${masterAuto}` : ""}`);
   // F2.4, second part: the reference the user compares the mix with.
   const ref = song.references?.list.find((r) => r.id === song.references?.active);
   if (ref) lines.push(`Reference track: ${ref.name}${song.references!.list.length > 1 ? ` (also: ${song.references!.list.filter((r) => r !== ref).map((r) => r.name).join(", ")})` : ""}; compare_reference compares the mix with it`);
@@ -224,6 +233,12 @@ export function userContextText(song: Song, win: WindowInfo, extras: ContextExtr
   lines.push(`Cursor: ${formatPosition(song.meter, ctx.cursor)}`);
   const active = ctx.activeTrackId ? song.tracks[ctx.activeTrackId] : undefined;
   lines.push(`Active track (open in the piano roll): ${active ? `${active.name} (${active.id})` : "none"}`);
+  // F2.4: the lanes the user has open (when they say "this curve", it is likely one of these).
+  if (win.lanesOpen?.length) {
+    const name = (o: string) => (o === "master" ? "Master" : (song.tracks[o]?.name ?? song.buses?.[o]?.name ?? o));
+    lines.push(`Automation lanes open in the arrangement: ${win.lanesOpen.map((l) => `${name(l.owner)} ${laneLabel(song, l.owner, l.key)}`).join(", ")}`);
+    if (win.laneChosen) lines.push(`  The user last touched: ${name(win.laneChosen.owner)} ${laneLabel(song, win.laneChosen.owner, win.laneChosen.key)} (read_automation)`);
+  }
   if (win.visible) {
     lines.push(`Visible in the piano roll: ${bars(barAt(song.meter, win.visible.start), barAt(song.meter, Math.max(win.visible.start, win.visible.end - 1)))}`);
   }

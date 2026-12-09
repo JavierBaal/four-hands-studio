@@ -100,6 +100,20 @@ export function curveValueAt(points: readonly CcPoint[] | undefined, kind: Curve
   return value;
 }
 
+/** A point of a mix automation lane (F2.4, automation.ts). Between two points, a straight line. */
+export interface AutoPoint {
+  tick: number;
+  /** In the lane's units: dB for the fader and sends, -1–1 for the balance, the parameter's own. */
+  value: number;
+}
+
+/** A parameter's automation: points sorted by tick, one per tick. */
+export interface AutomationLane {
+  points: AutoPoint[];
+  /** A plugin parameter's name when it was written ("Filter 1 Cutoff"), to read it without the plugin. */
+  name?: string;
+}
+
 /** A MIDI event the model does not interpret, kept so that exporting gives the file back unchanged. */
 export interface PassthroughEvent {
   tick: number;
@@ -152,6 +166,8 @@ export interface Track {
   library?: TrackLibrary;
   /** Expression (CC11) and modulation (CC1), sorted by tick, one point per tick. Absent: none. */
   curves?: Partial<Record<CurveKind, CcPoint[]>>;
+  /** Mix automation by parameter key (F2.4, automation.ts). Absent: none. */
+  automation?: Record<string, AutomationLane>;
   /** Events of this track the model does not interpret (controllers, pitch bend, text…). */
   extraEvents: PassthroughEvent[];
   /**
@@ -191,6 +207,8 @@ export interface Bus {
   bus?: string;
   sends?: Send[];
   inserts?: Insert[];
+  /** Mix automation (F2.4, automation.ts). Absent: none. */
+  automation?: Record<string, AutomationLane>;
 }
 
 /** An insert effect (F2.2 part C): one of Four Hands' own, or a plugin (VST3). */
@@ -340,6 +358,8 @@ export interface Song {
   references?: SongReferences;
   /** Insert effects on the Master, before its fader (F2.2 part C). Absent: none. */
   masterInserts?: Insert[];
+  /** The Master's automation (F2.4, automation.ts): its fader and its effects. Absent: none. */
+  masterAutomation?: Record<string, AutomationLane>;
   /**
    * Buses (F2.2 part D) by id, and their order in the console. Absent: none yet. A song starts
    * without buses (04/11/2026); one from before them with reverb on its tracks opens with the

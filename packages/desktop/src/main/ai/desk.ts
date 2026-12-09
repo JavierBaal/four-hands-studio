@@ -21,6 +21,9 @@ import { levelsText } from "./texts.js";
 import { type AnalysisContext, mixReport, referenceReport } from "./listen.js";
 import type { ChannelAnalysis } from "../../shared/analysis.js";
 import { type LoudnessTarget, TARGETS } from "../../shared/analysis.js";
+import { SILENCE_DB, automationOwners, kindName, laneLabel, laneText, lanesOf, shiftAutomation, writeAutomation, setAutomation } from "@fourhands/core";
+import { staticValue } from "../../shared/automation.js";
+import { parsePan } from "../../shared/mix.js";
 import { type ChainTarget, type Insert, type InsertKind, type InsertSpec, OWN_EFFECTS, addInsert, chainOf, findInsert, insertName, moveInsert, paramDefs, paramText, removeInsert, updateInsert, parseParamValue, NOTE_VALUES } from "@fourhands/core";
 import { TRACK_PALETTE, trackColorByName, trackColorId } from "../../shared/track-colors.js";
 import {
@@ -152,6 +155,12 @@ export interface AiDeskOptions {
   effectParams?: (insertId: string) => Promise<EffectParam[] | null>;
   setEffectParam?: (insertId: string, index: number, text: string) => Promise<{ ok: boolean; text: string; value: number } | null>;
   /**
+   * F2.4: an instrument plugin's parameters (the track's), and the normalised value a plugin
+   * parameter takes for a text, without setting it (automate). Null without the engine.
+   */
+  instrumentParams?: (trackId: string) => Promise<EffectParam[] | null>;
+  paramValue?: (where: { insertId: string } | { trackId: string }, index: number, text: string) => Promise<number | null>;
+  /**
    * F2.4: export_audio. Renders the song (or its loop) to files; the window builds what the engine
    * plays. Absent without the app's window.
    */
@@ -195,6 +204,8 @@ interface Intervention {
   removed: number;
   other: string[];
   trackIds: Set<string>;
+  /** Owners whose automation lanes it wrote (F2.4). */
+  automated: Set<string>;
   start: number | null;
   end: number | null;
   closed: null | { how: "ai" | "user" | "timeout" | "song"; revision: number; proposal?: boolean };
@@ -654,6 +665,7 @@ export class AiDesk {
           changed: iv.changed,
           removed: iv.removed,
           trackIds: [...iv.trackIds],
+          ...(iv.automated.size ? { automated: [...iv.automated] } : {}),
           start: iv.start,
           end: iv.end,
           at: this.now(),
@@ -937,6 +949,7 @@ export class AiDesk {
         removed: 0,
         other: [],
         trackIds: new Set(),
+        automated: new Set(),
         start: null,
         end: null,
         closed: null,
@@ -1489,6 +1502,26 @@ export class AiDesk {
       return `${track.name} (${trackId}) → ${cardText(saved)}.${linked ? " Linked to the track (one undo step)." : ""}${changed ? " Saved in the user's catalog: it serves every song that uses this library." : ""} ${this.rev()}`;
     },
 
+    read_automation: (_conn, args) => {
+      const song = this.song;
+      const which = this.str(args, "channel", false);
+      const owners = which ? [this.chainTarget(which)] : automationOwners(song);
+      const range = this.str(args, "range", false);
+      const r = range ? resolveRange(song, range, { allowBeyondEnd: true }) : null;
+      const out: string[] = [`Four Hands · r${song.revision} · mix automation${r ? ` in ${r.label}` : ""} (between points, straight lines; outside them, the first and last values hold)`];
+      for (const owner of owners) {
+        const lanes = Object.keys(lanesOf(song, owner));
+        if (lanes.length === 0) {
+          if (which) out.push(`${this.chainName(owner)}: no automation`);
+          continue;
+        }
+        out.push(`${this.chainName(owner)}:`);
+        for (const key of lanes) out.push(`  ${laneLabel(song, owner, key)} [${key}]: ${laneText(song, owner, key, r?.start ?? 0, r?.end ?? Infinity) || "(no point in that span)"}`);
+      }
+      if (out.length === 1) out.push("No automation in the song.");
+      return out.join("\n");
+    },
+
     set_mix: (conn, args) => {
       const iv = this.intervention(conn, args);
       const all = lines(this.str(args, "mix")!);
@@ -1518,7 +1551,31 @@ export class AiDesk {
         if (seen.has(c.id)) throw new MusicError(`Line ${c.line}: ${this.channelName(c.id)} appears twice`);
         seen.add(c.id);
       }
+      // A6 (ESTUDIO_AUTOMATIZACION.md): an automated volume or send moves its whole curve, by the
+      // difference with the static value; an automated balance is changed with automate.
+      const shifted: string[] = [];
+      for (const c of changes) {
+        const lanes = lanesOf(this.song, c.id);
+        if (c.changes.pan !== undefined && lanes.pan) throw new MusicError(`${this.channelName(c.id)}'s balance is automated: change it with automate (or clear it there first)`);
+      }
       this.write(iv, (tx) => {
+        for (const c of changes) {
+          const lanes = lanesOf(tx.song, c.id);
+          const ch = tx.song.tracks[c.id] ?? tx.song.buses![c.id]!;
+          if (c.changes.volume !== undefined && lanes.vol) {
+            const asked = staticDb(c.changes.volume) - staticDb(ch.volume);
+            const done = shiftAutomation(tx, c.id, "vol", asked);
+            shifted.push(`${ch.name} vol${done < asked - 0.05 ? ` (${done.toFixed(1)} dB of ${asked.toFixed(1)}: its highest point is at 0 dB)` : ""}`);
+          }
+          for (const x of c.changes.sends) {
+            const send = ch.sends?.find((s) => s.bus === x.bus);
+            if (send && x.level !== undefined && lanes[`send:${x.bus}`]) {
+              const asked = levelToDb(x.level) - levelToDb(send.level);
+              const done = shiftAutomation(tx, c.id, `send:${x.bus}`, asked);
+              shifted.push(`${ch.name} send ${this.song.buses?.[x.bus]?.name ?? x.bus}${done < asked - 0.05 ? ` (${done.toFixed(1)} dB of ${asked.toFixed(1)}: its highest point is at 0 dB)` : ""}`);
+            }
+          }
+        }
         for (const c of changes) {
           const { volume, pan, mute } = c.changes;
           const mix = { ...(volume === undefined ? {} : { volume }), ...(pan === undefined ? {} : { pan }), ...(mute === undefined ? {} : { mute }) };
@@ -1538,6 +1595,7 @@ export class AiDesk {
         return `${c.id} ${ch.name} · ${mixText({ ...ch, mute: !!ch.mute, solo: !!ch.solo }, this.song)}`;
       });
       if (master !== undefined) after.push(`Master · vol ${Math.round((this.song.masterVolume ?? 1) * 100)}`);
+      if (shifted.length) after.push(`Automated, so the whole curve moved: ${shifted.join(", ")} (read_automation)`);
       return `Mix set:\n${after.join("\n")}\n${this.rev()}`;
     },
 
@@ -1907,6 +1965,57 @@ export class AiDesk {
 
   /** Tools that may wait for the engine: a plugin effect's parameters. Own effects answer at once. */
   private readonly asyncHandlers: Record<string, (conn: Connection, args: Record<string, unknown>) => Promise<string>> = {
+    // F2.4 (ESTUDIO_AUTOMATIZACION.md): mix automation. Asynchronous: a plugin's values are read by the engine.
+    automate: async (conn, args) => {
+      const iv = this.intervention(conn, args);
+      const song = this.song;
+      const owner = this.chainTarget(this.str(args, "channel")!);
+      const param = await this.laneParam(owner, this.str(args, "parameter")!);
+      const base = staticValue(song, owner, param.key);
+      const spans: Array<{ from: number; to: number; values: number[]; label: string }> = [];
+      let clearAll = false;
+      for (const { n, text } of lines(this.str(args, "lines")!)) {
+        if (/^(all\s+clear|clear\s+all|todo\s+borrar)$/i.test(text.trim())) {
+          clearAll = true;
+          continue;
+        }
+        const m = /^(\S+)\s+(.+)$/.exec(text.trim());
+        if (!m) throw new MusicError(`Line ${n} ("${text}"): write '<bars> <value>', '<bars> <from>><to>', '<bars> clear' or 'all clear', e.g. '17-24 -12>-4'`);
+        let range;
+        try {
+          range = resolveRange(song, m[1]!, { allowBeyondEnd: true });
+        } catch (error) {
+          throw new MusicError(`Line ${n} ("${text}"): ${(error as Error).message}`);
+        }
+        const spec = m[2]!.trim();
+        const values: number[] = [];
+        if (!/^(clear|borrar)$/i.test(spec)) {
+          const parts = spec.split(">").map((v) => v.trim());
+          if (parts.length > 2 || parts.some((v) => !v)) throw new MusicError(`Line ${n} ("${text}"): one value, or two joined by '>'`);
+          for (const v of parts) {
+            const value = await param.read(v);
+            if (value === null) throw new MusicError(`Line ${n}: '${v}' is not a value for ${param.label} (${param.hint})`);
+            values.push(value);
+          }
+        }
+        spans.push({ from: range.start, to: range.end, values, label: range.label });
+      }
+      if (!clearAll && spans.length === 0) throw new MusicError("No lines: one span per line, e.g. '17-24 -12>-4'");
+      for (let i = 1; i < spans.length; i++)
+        for (let j = 0; j < i; j++)
+          if (spans[i]!.from < spans[j]!.to && spans[j]!.from < spans[i]!.to) throw new MusicError(`Lines ${j + 1} and ${i + 1} overlap: give each span its own bars`);
+      this.write(iv, (tx) => {
+        if (clearAll) setAutomation(tx, owner, param.key, []);
+        for (const sp of spans) writeAutomation(tx, owner, param.key, sp.from, sp.to, sp.values, base, param.name);
+      });
+      for (const sp of spans) this.span(iv, sp.from, sp.to, owner !== "master" && !isBusId(owner) ? owner : undefined);
+      iv.other.push(`automation of ${this.chainName(owner)}`);
+      iv.automated.add(owner);
+      this.emit();
+      const now = laneText(this.song, owner, param.key);
+      return `Automation of ${this.chainName(owner)} · ${laneLabel(this.song, owner, param.key)}: ${now || "none (the static value applies)"}\nBetween points, straight lines; outside them, the first and last values hold.\n${this.rev()}`;
+    },
+
     // F2.4, second part (08/12/2026): measure without playing, then the same report.
     analyze_mix: async (conn, args) => {
       if (args.render !== true) return this.mixReportFor(args);
@@ -2036,6 +2145,73 @@ export class AiDesk {
     if (target === "master") return "the Master";
     if (isBusId(target)) return `the bus ${this.song.buses?.[target]?.name ?? target} (${target})`;
     return `${this.song.tracks[target]?.name ?? target} (${target})`;
+  }
+
+  /**
+   * What `automate` moves on a channel: 'vol', 'pan', 'send <bus>', '<effect>: <parameter>' (by
+   * the effect's id or name) or 'instrument: <parameter>'; its key, and how to read a value for it.
+   */
+  private async laneParam(owner: ChainTarget, text: string): Promise<{ key: string; label: string; hint: string; name?: string; read: (v: string) => Promise<number | null> }> {
+    const t = text.trim();
+    const dbValue = async (v: string) => {
+      const x = v.toLowerCase().replace(/db$/, "").trim().replace("−", "-").replace(",", ".");
+      if (x === "-inf" || x === "-∞" || x === "off") return SILENCE_DB;
+      if (!/^[-+]?\d+(\.\d+)?$/.test(x)) return null;
+      return Math.max(SILENCE_DB, Math.min(0, Number(x)));
+    };
+    if (/^(vol|volume|volumen|fader)$/i.test(t)) return { key: "vol", label: "the volume", hint: "dB, e.g. -12, 0 at most, -inf for silence", read: dbValue };
+    if (/^(pan|balance|paneo)$/i.test(t)) {
+      if (owner === "master") throw new MusicError("The Master has no balance to automate");
+      return { key: "pan", label: "the balance", hint: "C, L30, R30", read: async (v) => parsePan(v) };
+    }
+    const send = /^(?:send|envío|envio)\s+(.+)$/i.exec(t);
+    if (send) {
+      if (owner === "master") throw new MusicError("The Master has no sends");
+      const bus = this.bus(send[1]!);
+      const ch = this.song.tracks[owner] ?? this.song.buses?.[owner];
+      if (!ch?.sends?.some((s) => s.bus === bus)) throw new MusicError(`${this.chainName(owner)} has no send to ${this.song.buses?.[bus]?.name ?? bus}: add it with set_mix first`);
+      return { key: `send:${bus}`, label: `the send to ${this.song.buses?.[bus]?.name}`, hint: "dB, e.g. -12, 0 at most, -inf to close it", read: dbValue };
+    }
+    const m = /^([^:]+):\s*(.+)$/.exec(t);
+    if (!m) throw new MusicError(`'${t}': write 'vol', 'pan', 'send <bus>', '<effect>: <parameter>' (e.g. 'x4: High cut freq') or 'instrument: <parameter>'`);
+    const name = m[2]!.trim();
+    if (/^(instrument|instrumento)$/i.test(m[1]!.trim())) {
+      if (owner === "master" || isBusId(owner) || this.song.tracks[owner]?.output !== "plugin") throw new MusicError("Only a track played by a plugin has instrument parameters");
+      const params = await this.options.instrumentParams?.(owner);
+      if (!params) throw new MusicError("The audio engine is not running or has not loaded this instrument yet: ask the user to play the song once, then try again");
+      const p = params.find((q) => fold(q.name) === fold(name)) ?? params.find((q) => fold(q.name).startsWith(fold(name)));
+      if (!p) throw new MusicError(`The instrument has no parameter '${name}'. Some of them: ${params.slice(0, 30).map((q) => q.name).join(", ")}`);
+      return { key: `inst:#${p.index}`, label: p.name, hint: `as the plugin writes it, e.g. '${p.text}${p.label ? ` ${p.label}` : ""}'`, name: p.name, read: (v) => this.options.paramValue?.({ trackId: owner }, p.index, v) ?? Promise.resolve(null) };
+    }
+    const found = this.effectOn(owner, m[1]!.trim());
+    const x = found.insert;
+    if (x.kind !== "plugin") {
+      const defs = paramDefs(x.kind);
+      const def = defs.find((d) => fold(d.name) === fold(name) || fold(d.id) === fold(name)) ?? defs.find((d) => fold(d.name).startsWith(fold(name)));
+      if (!def) throw new MusicError(`The ${OWN_EFFECTS[x.kind].name.en} has no '${name}'. Its parameters: ${defs.map((d) => d.name).join(", ")}`);
+      return { key: `fx:${x.id}:${def.id}`, label: `${insertName(x)}: ${def.name}`, hint: `e.g. '${paramText(def, def.default)}'`, read: async (v) => parseParamValue(def, v) };
+    }
+    const params = await this.options.effectParams?.(x.id);
+    if (!params) throw new MusicError("The audio engine is not running or has not loaded this plugin yet: ask the user to play the song once, then try again");
+    const p = params.find((q) => fold(q.name) === fold(name)) ?? params.find((q) => fold(q.name).startsWith(fold(name)));
+    if (!p) throw new MusicError(`${insertName(x)} has no parameter '${name}'. See list_effect_parameters`);
+    return { key: `fx:${x.id}:#${p.index}`, label: `${insertName(x)}: ${p.name}`, hint: `as the plugin writes it, e.g. '${p.text}${p.label ? ` ${p.label}` : ""}'`, name: p.name, read: (v) => this.options.paramValue?.({ insertId: x.id }, p.index, v) ?? Promise.resolve(null) };
+  }
+
+  /** An effect on that channel, by id or by name. */
+  private effectOn(owner: ChainTarget, text: string): { target: ChainTarget; index: number; insert: Insert } {
+    const byId = findInsert(this.song, text);
+    if (byId) {
+      if (byId.target !== owner) throw new MusicError(`${text} is on ${this.chainName(byId.target)}, not on ${this.chainName(owner)}`);
+      return byId;
+    }
+    const chain = chainOf(this.song, owner);
+    const key = fold(text);
+    const hits = chain.filter((x) => fold(insertName(x)) === key || fold(kindName(x)) === key);
+    const list = hits.length ? hits : chain.filter((x) => fold(insertName(x)).startsWith(key));
+    if (list.length === 1) return findInsert(this.song, list[0]!.id)!;
+    if (list.length > 1) throw new MusicError(`'${text}' could be several effects (${list.map((x) => `${x.id} ${insertName(x)}`).join(", ")}): use the id`);
+    throw new MusicError(`${this.chainName(owner)} has no effect '${text}'. The overview lists each channel's effects with their ids`);
   }
 
   private effect(text: string): { target: ChainTarget; index: number; insert: Insert } {
@@ -2197,4 +2373,14 @@ function stemsText(stems: ExportedStems, sum: SumCheck | undefined): string[] {
     ...(silent.length ? [`Not written (they never sounded): ${silent.map((f) => f.name).join(", ")}.`] : []),
     why,
   ];
+}
+
+/** A fader 0–1 in dB for automation (silence at SILENCE_DB). */
+function staticDb(volume: number): number {
+  const cc = Math.round(Math.max(0, Math.min(1, volume)) * 127);
+  return cc === 0 ? SILENCE_DB : 40 * Math.log10(cc / 127);
+}
+/** A send level 0–1 in dB. */
+function levelToDb(level: number): number {
+  return level <= 0 ? SILENCE_DB : Math.max(SILENCE_DB, 20 * Math.log10(level));
 }
