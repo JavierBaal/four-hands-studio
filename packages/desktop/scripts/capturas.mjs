@@ -133,6 +133,23 @@ async function invasionAutomation(page) {
   await page.waitForTimeout(400);
 }
 
+/** ESTUDIO_EFECTOS_MASTER.md, 6: a mastering effect on the Master with some values, its window open. */
+function masterEffect(kind, params) {
+  return async (page) => {
+    const id = await page.evaluate(
+      async ([kind, params]) => {
+        const r = window.fhTest.replica;
+        await r.run("x", [{ type: "addInsert", target: "master", spec: { kind, params }, index: 0 }]);
+        return r.song.masterInserts[0].id;
+      },
+      [kind, params],
+    );
+    await page.waitForTimeout(300);
+    await page.locator(`.cslot[data-fx="${id}"]`).dblclick();
+    await page.waitForTimeout(400);
+  };
+}
+
 export const SHOTS = [
   { name: "01_pantalla_completa", q: `?song=boceto&view=${sketchView(1440 - 288 - 72, 12)}` },
   { name: "04_panel_plegado", q: `?song=boceto&view=${view({ panelOpen: false, startTick: 16 * BAR, pxPerTick: (1440 - 48 - 72) / 12 / BAR, scrollY: (127 - 86) * 15 })}` },
@@ -486,6 +503,13 @@ export const SHOTS = [
   })),
   { name: "boton_mezcla_editor", q: `?song=boceto&view=${sketchView(1440 - 288 - 72, 12)}` },
   { name: "boton_mezcla_consola", q: `?song=boceto&view=${view({ bottom: "mix" })}`, act: consoleLevels },
+  // ESTUDIO_EFECTOS_MASTER.md (MA2–MA4 sketch, 09/12/2026): the windows of the mastering effects.
+  { name: "master_1_multibanda", q: `?song=invasion&view=${view({ bottom: "mix" })}`, act: masterEffect("multiband", { threshold1: -24, ratio1: 2, threshold2: -20, ratio2: 1.8, threshold3: -18, gain3: 1 }) },
+  { name: "master_2_multibanda_4", q: `?song=invasion&view=${view({ bottom: "mix" })}`, act: masterEffect("multiband", { band4: 1, cross1: 150, cross2: 1500, cross3: 8000, solo2: 1 }) },
+  { name: "master_3_imagen", q: `?song=invasion&view=${view({ bottom: "mix" })}`, act: masterEffect("width", { widthLow: 60, widthHigh: 130, monoBelow: 1 }) },
+  { name: "master_4_saturacion_cinta", q: `?song=invasion&view=${view({ bottom: "mix" })}`, act: masterEffect("saturation", { drive: 9 }) },
+  { name: "master_5_saturacion_valvula", q: `?song=invasion&view=${view({ bottom: "mix" })}`, act: masterEffect("saturation", { character: 1, drive: 12, tone: -20, mix: 70 }) },
+  { name: "master_6_limitador", q: `?song=invasion&view=${view({ bottom: "mix" })}`, act: masterEffect("limiter", { gain: 4 }) },
   // F2.4, AU3 sketch (09/12/2026): automation lanes in the arrangement, with the council's amendments.
   { name: "auto_1_carriles", h: 1300, q: `?song=invasion&view=${view({ autoOpen: ["t3"], arrHeight: 1000 })}`, act: invasionAutomation },
   { name: "auto_2_sin_abrir", h: 1300, q: `?song=invasion&view=${view({ arrHeight: 1000 })}`, act: invasionAutomation },

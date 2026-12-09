@@ -316,7 +316,7 @@ export class AudioLayer {
 
   /** Every insert effect: Four Hands' own and the plugin effects (F2.2 part C, the Sonidos tab). */
   effectCatalog(lang: Lang, ownLabel: string): EffectItem[] {
-    const names = { eq: OWN_EFFECTS.eq.name[lang], compressor: OWN_EFFECTS.compressor.name[lang], limiter: OWN_EFFECTS.limiter.name[lang], reverb: OWN_EFFECTS.reverb.name[lang], delay: OWN_EFFECTS.delay.name[lang] };
+    const names = Object.fromEntries(Object.entries(OWN_EFFECTS).map(([k, v]) => [k, v.name[lang]])) as Record<keyof typeof OWN_EFFECTS, string>;
     return buildEffectCatalog({ lang, plugins: this.pluginList?.plugins ?? [], prefs: this.soundPrefs, ownLabel, ownNames: names });
   }
 
