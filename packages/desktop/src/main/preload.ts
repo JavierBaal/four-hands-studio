@@ -74,6 +74,11 @@ const CH = {
   libraries: "fh:libraries",
   librarySave: "fh:library-save",
   librariesChanged: "fh:libraries-changed",
+  // F2.4, second part: reference tracks.
+  references: "fh:references",
+  referencesChanged: "fh:references-changed",
+  referenceAction: "fh:reference-action",
+  referenceAddFiles: "fh:reference-add-files",
   // F2.4: export to WAV and MP3.
   exportDefaults: "fh:export-defaults",
   exportPickFolder: "fh:export-pick-folder",
@@ -172,4 +177,8 @@ contextBridge.exposeInMainWorld("fh", {
   libraries: () => ipcRenderer.invoke(CH.libraries),
   saveLibrary: (card: unknown) => ipcRenderer.invoke(CH.librarySave, card),
   onLibrariesChanged: (l: (v: unknown) => void) => listen(CH.librariesChanged, l),
+  references: () => ipcRenderer.invoke(CH.references),
+  onReferencesChanged: (l: (v: unknown) => void) => listen(CH.referencesChanged, l),
+  referenceAction: (action: unknown) => ipcRenderer.invoke(CH.referenceAction, action),
+  addReferenceFiles: (files: File[]) => ipcRenderer.invoke(CH.referenceAddFiles, files.map((f) => webUtils.getPathForFile(f))),
 });

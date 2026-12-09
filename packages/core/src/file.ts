@@ -129,6 +129,7 @@ const song = z.object({
   key: z.object({ fifths: int.min(-7).max(7), mode: z.enum(["major", "minor"]) }),
   keyChanges: z.array(z.object({ tick: int.min(1), key: z.object({ fifths: int.min(-7).max(7), mode: z.enum(["major", "minor"]) }) })).optional(),
   masterVolume: z.number().min(0).max(1).optional(),
+  references: z.object({ list: z.array(z.object({ id: z.string().min(1).max(64), name: z.string().max(200) })).max(64), active: z.string().max(64).optional() }).optional(),
   masterInserts: z.array(insert).max(64).optional(),
   buses: z.record(z.string(), bus).optional(),
   busOrder: z.array(z.string()).optional(),

@@ -7,6 +7,7 @@
  */
 import { PPQ, type Song, barAt, barStart, busList, orderedSections, orderedTracks } from "@fourhands/core";
 import { ACTIVE_LUFS, BANDS, type ChannelAnalysis, type EngineAnalysis, type LoudnessTarget, bandLevels, findMasking, framesIn, playingLoudness, tonalBalance } from "../../shared/analysis.js";
+import { compareWithReference } from "../../shared/references.js";
 
 export interface AnalysisContext {
   analysis: EngineAnalysis;
@@ -166,5 +167,47 @@ export function mixReport(song: Song, ctx: AnalysisContext | null, options: MixR
     "This is a meter, not hearing: it measures loudness and energy by band, not timbre or taste. Say so when you base an opinion on it. " +
       "Before reaching for an EQ, consider the score (a part an octave up, a thinner chord, another instrument on the line); after any change, ask the user to play it again and measure.",
   );
+  return lines.join("\n");
+}
+
+/**
+ * compare_reference (F2.4, second part; ESTUDIO_MEZCLA_MASTER.md, R5): the mix against the user's
+ * reference, both measured by the same ear. Loudness, range and true peak as they are; the tonal
+ * balance with both at the same loudness (a louder reference is not "more of everything"); stereo;
+ * each one's loudest 30 seconds; and, for the bands that differ, which tracks fill that band in
+ * the mix, so the fix can start in the score.
+ */
+export function referenceReport(song: Song, ctx: AnalysisContext | null, reference: { name: string; measure: ChannelAnalysis; missing: boolean }): string {
+  const mix = ctx?.analysis.master;
+  if (!ctx || !mix || !mix.frames.length)
+    return `Nothing of the mix measured yet to compare with ${reference.name}. Call analyze_mix with render: true (or ask the user to play the song), then compare_reference again.`;
+  const c = compareWithReference(mix, reference.measure);
+  const when = new Date(ctx.at).toISOString().slice(11, 16);
+  const lines: string[] = [];
+  lines.push(`Four Hands · the mix against the reference «${reference.name}», both measured by the engine (the mix: ${ctx.source === "render" ? "a render without playing" : "the last playback"}, ${when} UTC).${reference.missing ? " The reference's file is no longer where it was: its measurements are the ones kept when it was added." : ""}`);
+  lines.push(`Loudness: mix ${n1(mix.integrated)} LUFS, reference ${n1(reference.measure.integrated)} LUFS (${signed(c.loudness)} dB). Short-term maximum: ${n1(mix.shortMax)} against ${n1(reference.measure.shortMax)}.`);
+  lines.push(`Loudness range: ${n1(mix.range)} LU against ${n1(reference.measure.range)} LU (${signed(c.range)}: ${c.range > 2 ? "the mix moves more" : c.range < -2 ? "the mix is more even, more compressed" : "alike"}). True peak: ${n1(mix.truePeak)} against ${n1(reference.measure.truePeak)} dBTP.`);
+  if (c.loudest) lines.push(`Loudest 30 seconds: mix ${n1(c.loudest.mix)} LUFS, reference ${n1(c.loudest.reference)} LUFS.`);
+  lines.push(`Tonal balance, both at the same loudness (mix minus reference; under 2 dB is close): ${c.tonal.map((d, i) => `${BANDS[i]!.name} ${signed(d)}`).join(", ")}.`);
+  if (c.stereo) {
+    const width = (s: number) => (s < 0.08 ? "almost mono" : s < 0.2 ? "narrow" : s < 0.35 ? "wide" : "very wide");
+    lines.push(`Stereo while playing: mix ${width(c.stereo.mix.side)} (side ${Math.round(c.stereo.mix.side * 100)} %), reference ${width(c.stereo.reference.side)} (${Math.round(c.stereo.reference.side * 100)} %); lowest correlation ${c.stereo.mix.correlation.toFixed(2)} against ${c.stereo.reference.correlation.toFixed(2)}.`);
+  }
+  // Who fills the bands that differ most, in the mix.
+  const fills: string[] = [];
+  const differing = c.tonal.map((d, i) => ({ d, i })).filter((x) => Math.abs(x.d) >= 3).sort((a, b) => Math.abs(b.d) - Math.abs(a.d)).slice(0, 3);
+  if (differing.length) {
+    const channels: Array<{ name: string; levels: number[] }> = [];
+    for (const t of orderedTracks(song)) {
+      const data = ctx.analysis.strips.find((s) => s.strip === ctx.strips[t.id]);
+      if (data && t.output !== "external") channels.push({ name: t.name, levels: bandLevels(data.frames) });
+    }
+    for (const x of differing) {
+      const top = channels.filter((ch) => ch.levels[x.i]! > -90).sort((a, b) => b.levels[x.i]! - a.levels[x.i]!).slice(0, 3);
+      if (top.length) fills.push(`${BANDS[x.i]!.name} (${signed(x.d)}): ${top.map((ch) => ch.name).join(", ")}`);
+    }
+  }
+  if (fills.length) lines.push(`In the mix, these tracks fill the bands that differ most: ${fills.join("; ")}.`);
+  lines.push("A reference is a direction, not a target to copy: a difference can be the style the user wants. Say what you would change and why, and measure again after.");
   return lines.join("\n");
 }

@@ -84,6 +84,7 @@ async function open(file = DILATACION): Promise<void> {
       measureCalls.push(bars);
       return measureAnswer;
     },
+    reference: (id) => (id === "r1" ? { name: "Orquestal", measure: { integrated: -11.8, shortMax: -9, range: 9.4, peak: -1, truePeak: -0.6, seconds: 5, frames: [] }, missing: false } : null),
   });
   desk.connect("c1", "claude-ai");
 }
@@ -1267,5 +1268,19 @@ describe("library cards (05/11/2026)", () => {
     expect(trackByName("Violas B").library).toEqual(trackByName("Violas A").library);
     expect(cards!.read().cards).toHaveLength(1);
     expect(fail("set_library_card", { intervention_id: id, track: orderedTracks(session.song)[0]!.name, name: "x" })).toMatch(/does not sound through a plugin/);
+  });
+
+  it("compare_reference: says when the song has none, and which ones it has (F2.4, second part)", () => {
+    const none = desk.call("c1", "compare_reference", {});
+    expect(none.ok ? "" : none.error).toMatch(/This song has no reference track/);
+    session.handle({ type: "run", label: "ref", commands: [{ type: "setReferences", list: [{ id: "r1", name: "Orquestal" }, { id: "r9", name: "Otra" }], active: "r1" }] });
+    const r = desk.call("c1", "compare_reference", {});
+    expect(r.ok && r.text).toMatch(/Nothing of the mix measured yet to compare with Orquestal/);
+    const other = desk.call("c1", "compare_reference", { reference: "otra" });
+    expect(other.ok ? "" : other.error).toMatch(/not in this computer's library/);
+    const missing = desk.call("c1", "compare_reference", { reference: "Trailer" });
+    expect(missing.ok ? "" : missing.error).toMatch(/No reference called 'Trailer'.*Orquestal, Otra/);
+    expect(desk.call("c1", "get_song_overview", {}).ok && (desk.call("c1", "get_song_overview", {}) as { text: string }).text).toMatch(/Reference track: Orquestal \(also: Otra\)/);
+    session.handle({ type: "undo" });
   });
 });

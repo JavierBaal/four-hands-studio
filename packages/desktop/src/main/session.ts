@@ -17,6 +17,7 @@ import {
   type Proposal,
   type SharedContext,
   type Song,
+  type SongReferences,
   SongDocument,
   USER,
   starterSong,
@@ -34,6 +35,8 @@ import { packStates, unpackStates } from "./plugin-watch.js";
 export const SONG_EXT = ".fourhands";
 
 export interface SessionOptions {
+  /** F2.4, second part: the references a new song starts with (the user's default ones). */
+  newSongReferences?: () => SongReferences | undefined;
   /** Where songs without a chosen place go: Documents/Four Hands. */
   songsDir: string;
   /** Where rotating backups go (app data). */
@@ -90,7 +93,10 @@ export class SongSession {
   /** A new empty song, already on disk under a provisional name. */
   static async createNew(options: SessionOptions): Promise<SongSession> {
     const file = uniquePath(options.songsDir, options.untitledName, SONG_EXT);
-    const session = new SongSession(options, new SongDocument(starterSong(options.untitledName), { now: options.now ?? Date.now }), file);
+    const song = starterSong(options.untitledName);
+    const references = options.newSongReferences?.();
+    if (references) song.references = references;
+    const session = new SongSession(options, new SongDocument(song, { now: options.now ?? Date.now }), file);
     await session.saveNow();
     return session;
   }
@@ -120,7 +126,11 @@ export class SongSession {
   async newSong(): Promise<void> {
     await this.flush();
     const file = uniquePath(this.options.songsDir, this.options.untitledName, SONG_EXT);
-    this.swap(new SongDocument(starterSong(this.options.untitledName), { now: this.now }), file);
+    // F2.4, second part: a new song starts with the user's default references (no undo step).
+    const song = starterSong(this.options.untitledName);
+    const references = this.options.newSongReferences?.();
+    if (references) song.references = references;
+    this.swap(new SongDocument(song, { now: this.now }), file);
     this.pluginStates = {};
     this.savedAt = null;
     await this.saveNow();

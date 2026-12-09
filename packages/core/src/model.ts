@@ -305,6 +305,11 @@ export interface SongConcept {
   author: Authorship;
 }
 
+export interface SongReferences {
+  list: { id: string; name: string }[];
+  active?: string;
+}
+
 export interface Song {
   title: string;
   /** What the song is for and its limits; every AI reads it first. Absent until someone writes it. */
@@ -326,6 +331,13 @@ export interface Song {
    * 1 = 0 dB. Absent: 0 dB, so songs from before sound the same.
    */
   masterVolume?: number;
+  /**
+   * Reference tracks (F2.4, second part; ESTUDIO_MEZCLA_MASTER.md, R2): which of the user's
+   * references this song compares with, by the id of their library, with the name to show when
+   * the library is not at hand (another computer), and the one being compared. The audio and its
+   * measurements stay in the user's library, never in the song. Absent: none.
+   */
+  references?: SongReferences;
   /** Insert effects on the Master, before its fader (F2.2 part C). Absent: none. */
   masterInserts?: Insert[];
   /**

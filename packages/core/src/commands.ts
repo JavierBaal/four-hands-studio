@@ -114,6 +114,26 @@ export function setSongProperties(tx: Transaction, props: SongProperties): void 
   }
 }
 
+/**
+ * The song's reference tracks (F2.4, second part): replaces the list and the active one. One undo
+ * step; an empty list removes the field. The active one must be in the list.
+ */
+export function setReferences(tx: Transaction, list: { id: string; name: string }[], active?: string): void {
+  const seen = new Set<string>();
+  for (const r of list) {
+    check(typeof r.id === "string" && r.id.length > 0 && r.id.length <= 64, "Invalid reference id");
+    check(!seen.has(r.id), `The reference ${r.name} is twice`);
+    seen.add(r.id);
+  }
+  check(list.length <= 64, "At most 64 references in a song");
+  check(active === undefined || seen.has(active), "The active reference must be one of the song's");
+  const next = list.length ? { list: list.map((r) => ({ id: r.id, name: r.name.slice(0, 200) })), ...(active ? { active } : {}) } : undefined;
+  const before = tx.song.references;
+  if (JSON.stringify(before ?? null) === JSON.stringify(next ?? null)) return;
+  if (next) tx.set(["references"], next);
+  else tx.remove(["references"]);
+}
+
 /** The tempo changes after the start (H4). Replaces the whole list; an empty list leaves one tempo. */
 export function setTempoChanges(tx: Transaction, points: TempoPoint[]): void {
   const clean: TempoPoint[] = [];

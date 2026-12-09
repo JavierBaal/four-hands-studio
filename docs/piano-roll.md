@@ -140,6 +140,7 @@ Tools and actions in the same menu serve all three audiences: in Cubase right-cl
 | F2 / F3 | Editor / mixing console | [ours] |
 | F4 / F5 / F6 | Side panel: Track / Sounds / AI (or fold it if it already shows that tab) | [ours] |
 | B | With / Without the AI's last intervention | [ours] |
+| Shift + R | Reference track: hear it instead of the mix, and back (docs/audio-engine.md, 10.3) | [ours] |
 
 ### 6.3 Why G/H and not Ctrl + "+" / "−"
 

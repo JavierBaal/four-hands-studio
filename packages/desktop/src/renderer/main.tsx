@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { langFrom, translator } from "../shared/i18n.js";
 import { App } from "./App.js";
 import { AiStore } from "./ai.js";
+import { ReferencesStore } from "./references-store.js";
 import { AudioLayer } from "./audio-layer.js";
 import { type Bridge, memoryBridge, windowBridge } from "./bridge.js";
 import { Ctx, activeTrack } from "./context.js";
@@ -139,9 +140,10 @@ async function start(): Promise<void> {
   // The harness exposes the window's state to the interface tests (scripts/interaccion.mjs).
   const t = translator(lang);
   const audio = new AudioLayer(replica, bridge, t);
+  const references = new ReferencesStore(bridge);
   const onEditor = harness ? (editor: unknown) => Object.assign(window, { fhTest: { replica, view, editor, audio, ai: bridge } }) : undefined;
   root.render(
-    <Ctx.Provider value={{ replica, view, bridge, t, lang, ai }}>
+    <Ctx.Provider value={{ replica, view, bridge, t, lang, ai, references }}>
       {onEditor ? <App audio={audio} onEditor={onEditor} /> : <App audio={audio} />}
     </Ctx.Provider>,
   );

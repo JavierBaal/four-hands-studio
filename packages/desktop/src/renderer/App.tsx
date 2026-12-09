@@ -46,7 +46,7 @@ const MAC = /Mac|iPhone|iPad/.test(navigator.platform);
 
 
 export function App({ audio, onEditor }: AppProps) {
-  const { replica, view, t, bridge, lang } = useApp();
+  const { replica, view, t, bridge, lang, references } = useApp();
   const editor = useMemo(() => new Editor(replica, view, t), []);
   const actions = useMemo(() => new SongActions(replica, editor, t, lang, audio, bridge, view), []);
   useSyncExternalStore(audio.subscribe, audio.getVersion);
@@ -150,6 +150,8 @@ export function App({ audio, onEditor }: AppProps) {
         case "record":
           audio.toggleRecord();
           return true;
+        case "referenceAb":
+          return references.toggleListening();
         case "compare":
           // B: the pending proposal first (H4, proposal mode), else the last AI intervention.
           if (!replica.undo.lastAi && !replica.undo.proposals?.some((p) => !p.stale)) return false;

@@ -4,6 +4,7 @@ import { type Note, type Song, type Track, orderedTracks } from "@fourhands/core
 import type { Lang, Translate } from "../shared/i18n.js";
 import type { AiStore } from "./ai.js";
 import type { Bridge } from "./bridge.js";
+import type { ReferencesStore } from "./references-store.js";
 import type { Replica } from "./replica.js";
 import { trackColor } from "./theme.js";
 import type { SongActions } from "./song-actions.js";
@@ -16,6 +17,8 @@ export interface AppCtx {
   t: Translate;
   lang: Lang;
   ai: AiStore;
+  /** F2.4, second part: the reference tracks. */
+  references: ReferencesStore;
 }
 
 export const Ctx = createContext<AppCtx | null>(null);

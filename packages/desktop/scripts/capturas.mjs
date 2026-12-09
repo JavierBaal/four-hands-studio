@@ -463,6 +463,10 @@ export const SHOTS = [
   { name: "boton_mezcla_editor", q: `?song=boceto&view=${sketchView(1440 - 288 - 72, 12)}` },
   { name: "boton_mezcla_consola", q: `?song=boceto&view=${view({ bottom: "mix" })}`, act: consoleLevels },
   { name: "boton_mezcla_editor_880", w: 880, h: 800, q: `?song=boceto&view=${sketchView(880 - 48 - 56, 8)}` },
+  // F2.4 (09/12/2026): the reference track, as built from the sketch approved that day.
+  { name: "referencia_1_consola", q: `?song=boceto&ref=on&view=${view({ bottom: "mix" })}`, act: consoleLevels },
+  { name: "referencia_2_escuchando", q: `?song=boceto&ref=ab&view=${view({ bottom: "mix" })}`, act: consoleLevels },
+  { name: "referencia_4_vacia", q: `?song=boceto&view=${view({ bottom: "mix" })}`, act: consoleLevels },
 ];
 
 /** Buses like a real mix (F2.2 part D): Cuerdas → Mix bus, a Delay return, sends to the reverb. */

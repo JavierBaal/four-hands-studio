@@ -15,7 +15,7 @@
 import { z } from "zod";
 
 /** Bumped whenever a tool, its parameters or its meaning changes. The app refuses other bridges. */
-export const TOOLS_VERSION = 27;
+export const TOOLS_VERSION = 28;
 
 /**
  * Track colours by name (H3.2). The app's palette (desktop/src/shared/track-colors.ts) has the same
@@ -192,6 +192,20 @@ export const TOOLS: readonly ToolDefinition[] = [
       true_peak: z.number().min(-6).max(0).optional().describe("The user's own true peak ceiling, in dBTP"),
       bars: z.string().optional().describe("Only these bars ('37-44') or this section ('Coro')"),
       render: z.boolean().optional().describe("Measure without playing: render the song or those bars offline first"),
+    },
+    annotations: readOnly,
+  },
+  {
+    name: "compare_reference",
+    title: "Compare with the reference",
+    description:
+      "The mix against the user's reference track (F2.4, second part): a finished piece they chose because it sounds the way they want theirs to, measured by the same engine. " +
+      "Loudness, loudness range and true peak; the tonal balance in seven bands with both at the same loudness (so a louder reference is not 'more of everything'); stereo width; " +
+      "each one's loudest 30 seconds; and which tracks fill the bands that differ most in the mix, so you can fix from the score first. " +
+      "It compares with the latest measurement of the mix: call analyze_mix (with render: true if the user has not just played) first. 'reference' picks another of the song's references by name. " +
+      "A reference is a direction, not a target to copy: some differences are the style the user wants. Read-only.",
+    inputSchema: {
+      reference: z.string().optional().describe("Another of the song's references, by name (default: the one the user is comparing with)"),
     },
     annotations: readOnly,
   },

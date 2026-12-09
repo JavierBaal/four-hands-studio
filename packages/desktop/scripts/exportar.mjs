@@ -227,6 +227,33 @@ if (dir) {
   check("never while the user plays", !playing.ok && /The user is playing or recording/.test(playing.text), playing.text);
   await win.keyboard.press("Space");
   await win.waitForTimeout(500);
+
+  // F2.4, second part (09/12/2026): the reference track. The demo's own export, added as a
+  // reference, measures as loud as the export said; it becomes the song's; A/B switches what is
+  // heard; Claude compares the mix with it.
+  const refFile = path.join(dir, fs.readdirSync(dir).find((f) => /^Invasion\.wav$/.test(f)) ?? "Invasion.wav");
+  const added = await win.evaluate((f) => window.fh.referenceAction({ kind: "add", path: f }), refFile);
+  check("a WAV becomes a reference, measured by the engine", added.ok === true, JSON.stringify(added));
+  const refState = await win.evaluate(() => window.fh.references());
+  const entry = refState.library.find((r) => r.path === refFile);
+  check("as loud as its export", !!entry && Math.abs(entry.lufs - exported) <= 0.2, `${entry?.lufs} against ${exported}`);
+  check("and the song's active reference", refState.active === entry?.id && refState.inSong.some((r) => r.id === entry?.id), JSON.stringify(refState.inSong));
+  await win.waitForTimeout(1500);
+  // The strip lives in the console (F3).
+  if (!(await win.evaluate(() => !!document.querySelector(".cmasterzone")))) await win.keyboard.press("F3");
+  await win.waitForTimeout(800);
+  const strip = await win.evaluate(() => document.querySelector(".refstrip")?.textContent ?? "");
+  check("the console's Reference strip shows it", /Invasion/.test(strip) && /LUFS/.test(strip), strip);
+  await win.keyboard.press("Shift+R");
+  await win.waitForTimeout(400);
+  const listening = (await win.evaluate(() => window.fh.references())).listening;
+  await win.keyboard.press("Shift+R");
+  await win.waitForTimeout(400);
+  const back = (await win.evaluate(() => window.fh.references())).listening;
+  check("Shift+R switches to the reference and back", listening === true && back === false, `${listening} ${back}`);
+  const compared = await call("compare_reference");
+  check("Claude compares the mix with it", compared.ok && /the mix against the reference «Invasion»/.test(compared.text) && /Tonal balance, both at the same loudness/.test(compared.text), compared.text.slice(0, 500));
+  console.log("     " + compared.text.split("\n").slice(1, 5).join("\n     "));
   await client.close();
 }
 

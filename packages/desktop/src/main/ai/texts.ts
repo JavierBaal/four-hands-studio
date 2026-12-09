@@ -155,6 +155,9 @@ export function overviewText(song: Song, extras: OverviewExtras = { open: [] }):
   } else lines.push("Buses: none yet. Reverb or delay shared by tracks: add_bus (reverb: true) and sends with set_mix; for one track, add_effect 'reverb' on it");
   // F2.2 part B: the master fader, 0-100 like the tracks' volume (100 = 0 dB).
   lines.push(`Master: vol ${Math.round((song.masterVolume ?? 1) * 100)}${(song.masterVolume ?? 1) === 1 ? " (0 dB)" : ""}${song.masterInserts?.length ? ` · effects: ${chainText(song.masterInserts)}` : ""}`);
+  // F2.4, second part: the reference the user compares the mix with.
+  const ref = song.references?.list.find((r) => r.id === song.references?.active);
+  if (ref) lines.push(`Reference track: ${ref.name}${song.references!.list.length > 1 ? ` (also: ${song.references!.list.filter((r) => r !== ref).map((r) => r.name).join(", ")})` : ""}; compare_reference compares the mix with it`);
   if (Object.keys(song.harmony).length === 0) lines.push("Harmony: no chords written yet");
   else {
     lines.push("Harmony (chord of each bar; 'F, 3 G' = F, then G on beat 3):");

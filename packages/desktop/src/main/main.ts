@@ -32,6 +32,8 @@ import { Worker } from "node:worker_threads";
 import { EXPORT_TAIL_SECONDS, type ExportDefaults, type ExportProgress, type ExportRequest, type ExportResult, type StemRequest, type WavQuality, WAV_QUALITIES } from "../shared/export.js";
 import type { StemKey } from "../shared/stems.js";
 import { type ExportDeps, ExportJob } from "./export/job.js";
+import { ReferenceLibraryFile } from "./reference-library.js";
+import { ReferencesController } from "./references.js";
 import { measureRender } from "./export/measure.js";
 import { defaultExportFolder } from "./export/files.js";
 import type { Mp3Message } from "./export/mp3-worker.js";
@@ -80,6 +82,8 @@ const settingsFile = () => path.join(dataDir(), "ajustes.json");
 
 interface Settings {
   lastFile?: string;
+  /** F2.4, second part: the reference plays at the mix's loudness (on unless the user turns it off). */
+  referenceMatched?: boolean;
   firstRunDone?: boolean;
   /** Skills the user turned off in Skills de la IA. */
   disabledSkills?: string[];
@@ -187,6 +191,8 @@ function engineHost(): EngineHost {
           resolve({ ok: false, error: "The engine stopped" });
         }
       win?.webContents.send(CH.engineStatusChanged, status);
+      // F2.4, second part: an engine that started again has no reference loaded.
+      if (status.state === "ready") refs?.engineRestarted();
     },
     onScanning: (file, progress) => win?.webContents.send(CH.engineScanning, { file, progress }),
     onEvent: (event) => {
@@ -208,6 +214,35 @@ function engineHost(): EngineHost {
 let lastLevels: { levels: EngineLevels; at: number; strips: Record<string, number>; buses?: Record<string, number> } | null = null;
 /** F2.3: what the engine heard in the last playback, for the AI's analyze_mix. */
 let lastAnalysis: AnalysisContext | null = null;
+
+/** F2.4, second part: the reference tracks (main/references.ts), and the user's library of them. */
+let referenceLibrary: ReferenceLibraryFile | null = null;
+const refLibrary = () => (referenceLibrary ??= new ReferenceLibraryFile(path.join(dataDir(), "references.json")));
+let refs: ReferencesController | null = null;
+let lastReferences = "null";
+function references(): ReferencesController {
+  refs ??= new ReferencesController({
+    engine: () => engineHost(),
+    library: refLibrary(),
+    song: () => songs?.snapshot().song ?? null,
+    run: (label, commands) => {
+      songs?.handle({ type: "run", label, commands });
+    },
+    mixLufs: () => {
+      const l = lastAnalysis?.analysis.master?.integrated;
+      return typeof l === "number" && l > -70 ? l : null;
+    },
+    matched: () => readSettings().referenceMatched !== false,
+    setMatched: (on) => writeSettings({ referenceMatched: on }),
+    onState: (state) => win?.webContents.send(CH.referencesChanged, state),
+    exists: (f) => fs.existsSync(f),
+    newId: () => `ref-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+    log: appendLog,
+    labels: { add: t("refUndoAdd"), choose: t("refUndoChoose"), remove: t("refUndoRemove") },
+  });
+  return refs;
+}
+const AUDIO_FILES = ["wav", "aif", "aiff", "flac", "mp3", "ogg"];
 /** F2.2 part B: the engine's last load reading (the window asks every second), for get_levels. */
 let lastLoad: EngineLoad | null = null;
 /**
@@ -366,7 +401,19 @@ function sessionOptions(): SessionOptions {
     songsDir: songsDir(),
     backupsDir: path.join(dataDir(), "copias"),
     untitledName: t("untitled"),
-    onPatch: (m) => win?.webContents.send(CH.patch, m),
+    onPatch: (m) => {
+      win?.webContents.send(CH.patch, m);
+      // F2.4, second part: the song's reference changed (by the user, the AI or undo).
+      const now = JSON.stringify(songs?.snapshot().song.references ?? null);
+      if (now !== lastReferences) {
+        lastReferences = now;
+        void refs?.sync();
+      }
+    },
+    newSongReferences: () => {
+      const start = references().defaultsForNewSong()[0];
+      return start && start.type === "setReferences" ? { list: start.list, ...(start.active ? { active: start.active } : {}) } : undefined;
+    },
     onFile: (f) => {
       win?.webContents.send(CH.file, f);
       updateTitle();
@@ -377,6 +424,8 @@ function sessionOptions(): SessionOptions {
       updateTitle();
       if (songs) writeSettings({ lastFile: songs.path });
       desk?.songChanged();
+      lastReferences = JSON.stringify(songs?.snapshot().song.references ?? null);
+      void refs?.sync();
     },
   };
 }
@@ -603,6 +652,10 @@ async function startAi(): Promise<void> {
     tone: aiTone,
     exportAudio: exportForAi,
     measureMix: measureForAi,
+    reference: (id) => {
+      const r = refLibrary().get(id);
+      return r ? { name: r.name, measure: r.measure, missing: !fs.existsSync(r.path) } : null;
+    },
     apply: aiApply,
     log: appendLog,
   });
@@ -886,6 +939,7 @@ async function measureForAi(bars?: { from: number; to: number }): Promise<{ ok: 
     const analysis = parseAnalysis(result.analysis);
     if (!analysis?.master?.frames.length) return { ok: false, error: "The engine measured nothing (is anything sounding there?)" };
     lastAnalysis = { analysis, at: Date.now(), strips: { ...trackStrips }, buses: { ...busIndexes }, source: "render", renderMs: ms };
+    refs?.mixMeasured();
     appendLog({ type: "measure", ok: true, ms, seconds: result.seconds, bars: bars ? `${bars.from}-${bars.to}` : "song", lufs: analysis.master.integrated, truePeak: analysis.master.truePeak });
     return { ok: true, seconds: result.seconds, ms };
   } finally {
@@ -1113,6 +1167,7 @@ function registerIpc(): void {
             const analysis = parseAnalysis(a);
             if (!analysis?.master?.frames.length) return;
             lastAnalysis = { analysis, at: Date.now(), strips: { ...trackStrips }, buses: { ...busIndexes } };
+            refs?.mixMeasured();
             appendLog({ type: "engine_analysis", seconds: analysis.master.seconds, lufs: analysis.master.integrated, truePeak: analysis.master.truePeak, strips: analysis.strips.length, buses: analysis.buses.length, gaps: analysis.gaps });
           })
           .catch(() => {});
@@ -1193,6 +1248,50 @@ function registerIpc(): void {
   ipcMain.handle(CH.libraries, () => catalog().read());
   ipcMain.handle(CH.librarySave, (_e, card: unknown) => catalog().save(card));
   catalog().onChange((c) => win?.webContents.send(CH.librariesChanged, c));
+  // F2.4, second part: reference tracks.
+  ipcMain.handle(CH.references, () => references().state());
+  ipcMain.handle(CH.referenceAction, async (_e, a: { kind?: string; id?: string; on?: boolean; path?: string }) => {
+    const c = references();
+    switch (a?.kind) {
+      case "add": {
+        let file = typeof a.path === "string" ? a.path : "";
+        if (!file) {
+          const pick = await dialog.showOpenDialog(win!, { filters: [{ name: t("refFileFilter"), extensions: AUDIO_FILES }], properties: ["openFile"] });
+          if (pick.canceled || !pick.filePaths[0]) return { ok: false, cancelled: true };
+          file = pick.filePaths[0];
+        }
+        return c.add(file);
+      }
+      case "choose":
+        if (a.id) c.choose(a.id);
+        break;
+      case "removeFromSong":
+        if (a.id) c.removeFromSong(a.id);
+        break;
+      case "inSong":
+        if (a.id) c.setInSong(a.id, !!a.on);
+        break;
+      case "default":
+        if (a.id) c.setDefault(a.id, !!a.on);
+        break;
+      case "listen":
+        c.listen(!!a.on);
+        break;
+      case "matched":
+        c.setMatched(!!a.on);
+        break;
+    }
+    return { ok: true };
+  });
+  ipcMain.handle(CH.referenceAddFiles, async (_e, files: unknown) => {
+    const list = (Array.isArray(files) ? files : []).filter((f): f is string => typeof f === "string" && AUDIO_FILES.includes(path.extname(f).slice(1).toLowerCase()));
+    const added: string[] = [];
+    for (const f of list) {
+      const r = await references().add(f);
+      if (r.ok) added.push(path.basename(f));
+    }
+    return added;
+  });
   ipcMain.handle(CH.pluginFoldersAdd, async () => {
     if (!win) return pluginFolders();
     const pick = await dialog.showOpenDialog(win, { properties: ["openDirectory"] });

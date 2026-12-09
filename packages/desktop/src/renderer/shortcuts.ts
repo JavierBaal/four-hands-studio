@@ -42,6 +42,7 @@ export type Action =
   | "toolPencil"
   | "toolEraser"
   | "record"
+  | "referenceAb"
   | "compare"
   | "pianoMode";
 
@@ -97,6 +98,8 @@ export const DEFAULT_SHORTCUTS: Record<Action, Combo[]> = {
   toolEraser: [{ code: "Digit3" }, { code: "Numpad3" }],
   toolZoom: [{ code: "Digit4" }, { code: "Numpad4" }],
   record: [{ key: "r" }],
+  // F2.4, second part: A/B with the reference track.
+  referenceAb: [{ key: "r", shift: true }],
   // H4: hear the song with or without the last AI intervention (Con / Sin).
   compare: [{ code: "KeyB" }],
   pianoMode: [{ code: "KeyK", mod: true }],
@@ -108,6 +111,7 @@ export const PIANO_MODE_ALLOWED: ReadonlySet<Action> = new Set<Action>([
   "compare",
   "toStart",
   "record",
+  "referenceAb",
   "quantize",
   "transposeUp",
   "transposeDown",

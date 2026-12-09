@@ -18,7 +18,8 @@
  */
 import type { EngineLevels, EngineLoad } from "../../shared/mix.js";
 import { levelsText } from "./texts.js";
-import { type AnalysisContext, mixReport } from "./listen.js";
+import { type AnalysisContext, mixReport, referenceReport } from "./listen.js";
+import type { ChannelAnalysis } from "../../shared/analysis.js";
 import { type LoudnessTarget, TARGETS } from "../../shared/analysis.js";
 import { type ChainTarget, type Insert, type InsertKind, type InsertSpec, OWN_EFFECTS, addInsert, chainOf, findInsert, insertName, moveInsert, paramDefs, paramText, removeInsert, updateInsert, parseParamValue, NOTE_VALUES } from "@fourhands/core";
 import { TRACK_PALETTE, trackColorByName, trackColorId } from "../../shared/track-colors.js";
@@ -138,6 +139,8 @@ export interface AiDeskOptions {
   levels?: () => { levels: EngineLevels; at: number; strips?: Record<string, number>; buses?: Record<string, number> } | null;
   /** F2.3: what the engine heard in the last playback (analyze_mix). */
   analysis?: () => AnalysisContext | null;
+  /** F2.4, second part: a reference of the user's library, by id (compare_reference). */
+  reference?: (id: string) => { name: string; measure: ChannelAnalysis; missing: boolean } | null;
   /** The user's library cards (05/11/2026). */
   libraries?: () => LibraryStore;
   /** F2.2 part B: the engine's last load reading (for get_levels), null without engine. */
@@ -865,6 +868,18 @@ export class AiDesk {
 
     // F2.3, the AI's ear (04/11/2026); with `render`, asynchronous (asyncHandlers).
     analyze_mix: (_conn, args) => this.mixReportFor(args),
+    // F2.4, second part: the mix against the user's reference.
+    compare_reference: (_conn, args) => {
+      const song = this.options.session().snapshot().song;
+      const refs = song.references;
+      if (!refs?.list.length) throw new MusicError("This song has no reference track. The user adds one in the console's Reference strip (beside the Master) or by dropping a WAV, MP3 or FLAC on the window");
+      const asked = this.str(args, "reference", false);
+      const entry = asked ? refs.list.find((r) => fold(r.name) === fold(asked)) : refs.list.find((r) => r.id === refs.active);
+      if (!entry) throw new MusicError(`No reference called '${asked}' in this song. Its references: ${refs.list.map((r) => r.name).join(", ")}`);
+      const reference = this.options.reference?.(entry.id);
+      if (!reference) throw new MusicError(`The reference «${entry.name}» is not in this computer's library of references: ask the user to add its file again`);
+      return referenceReport(song, this.options.analysis?.() ?? null, reference);
+    },
 
     list_skills: () => skillsListText(this.skillList()),
 

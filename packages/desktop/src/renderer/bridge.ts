@@ -8,6 +8,9 @@ import { NO_SOUND_PREFS, type SoundPrefs } from "../shared/sound-catalog.js";
 import { type LibraryCard, type LibraryCatalog, cleanCard } from "../shared/library-cards.js";
 import { SongDocument, USER, runCommands, type Song } from "@fourhands/core";
 import { checkSum, stemChoices, stemFileName, stemsFolderName, type StemKey } from "../shared/stems.js";
+import type { ReferencesWindowState } from "../shared/references.js";
+import { harnessReferenceSeed } from "./harness-references.js";
+import type { ReferenceAction } from "./references-store.js";
 import type { ExportDefaults, ExportPlan, ExportProgress, ExportRangeKind, ExportRequest, ExportResult, ExportedStem } from "../shared/export.js";
 import { type AiApply, type AiState, type AiTone, DEFAULT_AI_APPLY, DEFAULT_AI_TONE, type FileState, type FolderKind, type Folders, type MenuAction, type ToolKind, NO_AI, type PatchMessage, type Reply, type Request, type SkillCardInfo, type SkillImportResult, type Snapshot, type SoundBankInfo, type ViewInfo, undoStateOf } from "../shared/protocol.js";
 
@@ -133,6 +136,11 @@ export interface Bridge {
   /** Adds or replaces a card; gives it as saved (null if it was not valid). */
   saveLibrary(card: LibraryCard): Promise<LibraryCard | null>;
   onLibrariesChanged(listener: (catalog: LibraryCatalog) => void): () => void;
+  /** F2.4, second part: reference tracks (main/references.ts). */
+  references(): Promise<ReferencesWindowState>;
+  onReferencesChanged(listener: (state: ReferencesWindowState) => void): () => void;
+  referenceAction(action: ReferenceAction): Promise<{ ok: boolean; error?: string; cancelled?: boolean }>;
+  addReferenceFiles(files: File[]): Promise<string[]>;
   /** F2.4: export to WAV and MP3. The window's last choices and the default folder. */
   exportDefaults(): Promise<ExportDefaults>;
   /** The system's folder dialog; null if cancelled. */
@@ -199,7 +207,21 @@ export function memoryBridge(
   let pluginDirs: string[] = [];
   let soundPrefs: SoundPrefs = structuredClone(NO_SOUND_PREFS);
   let catalog: LibraryCatalog = { cards: structuredClone(options.libraries ?? []) };
-  const libraryListeners = new Set<(c: LibraryCatalog) => void>();
+  // F2.4, second part: the harness's references, seeded by `?ref=` (the sketch's data).
+const refSeed = harnessReferenceSeed();
+const refs = { library: refSeed.library, inSong: refSeed.inSong, active: refSeed.active, listening: refSeed.listening, matched: true };
+const refListeners = new Set<(s: ReferencesWindowState) => void>();
+const refState = (): ReferencesWindowState => ({
+  library: refs.library,
+  inSong: refs.inSong.map((id) => ({ id, name: refs.library.find((r) => r.id === id)?.name ?? id, known: true })),
+  active: refs.active,
+  listening: refs.listening,
+  matched: refs.matched,
+  mixLufs: -14,
+  busy: false,
+});
+
+const libraryListeners = new Set<(c: LibraryCatalog) => void>();
   const exportProgress = new Set<(p: ExportProgress) => void>();
   const exportFolder = "C:\\Users\\fran\\Documents\\Four Hands\\Exportaciones";
   const exportState = {
@@ -357,6 +379,26 @@ export function memoryBridge(
       return structuredClone(card);
     },
     onLibrariesChanged: (l) => on(libraryListeners, l),
+    // F2.4, second part: the harness keeps references in memory (`?ref=on|ab|empty|lista` seeds them).
+    references: async () => refState(),
+    onReferencesChanged: (l) => on(refListeners, l),
+    referenceAction: async (a) => {
+      if (a.kind === "listen") refs.listening = a.on && !!refs.active;
+      else if (a.kind === "matched") refs.matched = a.on;
+      else if (a.kind === "choose") {
+        if (!refs.inSong.includes(a.id)) refs.inSong.push(a.id);
+        refs.active = a.id;
+      } else if (a.kind === "removeFromSong" || (a.kind === "inSong" && !a.on)) {
+        refs.inSong = refs.inSong.filter((id) => id !== a.id);
+        if (refs.active === a.id) refs.active = refs.inSong[0] ?? null;
+      } else if (a.kind === "inSong") {
+        if (!refs.inSong.includes(a.id)) refs.inSong.push(a.id);
+        refs.active ??= a.id;
+      } else if (a.kind === "default") refs.library = refs.library.map((r) => (r.id === a.id ? { ...r, byDefault: a.on } : r));
+      for (const l of refListeners) l(refState());
+      return { ok: true };
+    },
+    addReferenceFiles: async (files) => files.map((f) => f.name).filter((n) => /\.(wav|aiff?|flac|mp3|ogg)$/i.test(n)),
     // F2.4: the harness exports in a few steps, as the engine would (scripts/capturas.mjs).
     exportDefaults: async () => ({ ...exportState.defaults }),
     exportPickFolder: async () => "D:\\Mezclas",

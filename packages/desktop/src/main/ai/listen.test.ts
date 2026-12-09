@@ -1,7 +1,7 @@
 import { SongDocument, USER, addSection, addTrack, emptySong } from "@fourhands/core";
 import { describe, expect, it } from "vitest";
 import { BANDS, REFERENCE_BANDS, TARGETS, parseAnalysis, tonalBalance, type AnalysisFrame, type EngineAnalysis } from "../../shared/analysis.js";
-import { mixReport } from "./listen.js";
+import { mixReport, referenceReport } from "./listen.js";
 
 /** A song at 120 BPM in 4/4: a bar every 2 seconds, so a frame (1 s) is half a bar (2 quarter notes). */
 function song() {
@@ -86,5 +86,19 @@ describe("the AI's ear (F2.3, 04/11/2026)", () => {
     const text = mixReport(song(), { ...ctx(), source: "render" as const, renderMs: 4200 }, { target: TARGETS.none! });
     expect(text).toMatch(/the AI's ear · a render without playing \(18:30 UTC, took 4\.2 s\)/);
     expect(mixReport(song(), null, { target: TARGETS.none! })).toMatch(/Call analyze_mix with render: true to measure without playing/);
+  });
+
+  it("compares the mix with the user's reference and says who fills the bands that differ (F2.4, second part)", () => {
+    const c = ctx();
+    const master = c.analysis.master!;
+    // The same mix 4 dB louder, with 6 dB more bass and a more even loudness.
+    const reference = { ...master, integrated: master.integrated + 4, range: master.range - 4, frames: master.frames.map((f) => ({ ...f, lufs: f.lufs + 4, bands: f.bands.map((b, i) => b + 4 + (i === 1 ? 6 : 0)) })) };
+    const text = referenceReport(song(), c, { name: "Orquestal", measure: reference, missing: false });
+    expect(text).toMatch(/the mix against the reference «Orquestal»/);
+    expect(text).toMatch(/\(−4\.0 dB\)/);
+    expect(text).toMatch(/the mix moves more/);
+    expect(text).toMatch(/bass −3\.7, low-mids \+2\.3/);
+    expect(text).toMatch(/these tracks fill the bands that differ most: bass/);
+    expect(referenceReport(song(), null, { name: "Orquestal", measure: reference, missing: true })).toMatch(/Nothing of the mix measured yet to compare with Orquestal/);
   });
 });

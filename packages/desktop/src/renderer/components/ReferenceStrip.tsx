@@ -1,78 +1,47 @@
 /**
  * The reference track (F2.4, second part; ESTUDIO_MEZCLA_MASTER.md, 5): a strip beside the Master
  * with the active reference, its measurements and the A/B, the "Ref" button of the top bar, and
- * the user's library of references ("Tus referencias"), shared by all their songs.
- *
- * SKETCH (09/12/2026), pending Fran's approval: the data come from `harnessReferences()` (`?ref=`).
- * Nothing here is wired to the song or the engine yet.
+ * the user's library of references ("Tus referencias"), shared by all their songs. Sketch approved
+ * by Fran on 09/12/2026 (bocetos/propuestas/referencia_*.png); the state comes from the main
+ * process (main/references.ts).
  */
 import { useState } from "react";
+import type { ReferencesWindowState } from "../../shared/references.js";
+import { matchedGain } from "../../shared/references.js";
 import { useApp } from "../context.js";
 import type { MenuItem } from "../editor.js";
+import { useReferences } from "../references-store.js";
 import { CloseIcon } from "./Icons.js";
 import { ContextMenu } from "./Menus.js";
-
-export interface ReferenceView {
-  id: string;
-  name: string;
-  /** Where the file is on the user's disk. */
-  path: string;
-  lufs: number;
-  range: number;
-  truePeak: number;
-  /** New songs start with it. */
-  byDefault: boolean;
-  /** The file is no longer where it was: Claude still compares with its measurements. */
-  missing?: boolean;
-}
-
-export interface ReferenceState {
-  library: ReferenceView[];
-  /** The references of this song, and the one being compared. */
-  inSong: string[];
-  active: string | null;
-  /** What you hear: the mix (false) or the reference (true). */
-  listening: boolean;
-  /** Played at the mix's loudness (on by default: the louder one always seems better). */
-  matched: boolean;
-  /** The mix's loudness, to say how much the reference is turned down or up. */
-  mixLufs: number | null;
-}
-
-/** `?ref=on | empty | ab | lista`: the sketch's data. */
-export function harnessReferences(): ReferenceState | null {
-  const mode = new URLSearchParams(location.search).get("ref");
-  if (!mode) return null;
-  const library: ReferenceView[] = [
-    { id: "r1", name: "Referencia orquestal", path: "D:\\Música\\Referencias\\Referencia orquestal.wav", lufs: -11.8, range: 9.4, truePeak: -0.6, byDefault: true },
-    { id: "r2", name: "Tráiler épico", path: "D:\\Música\\Referencias\\Trailer epico.mp3", lufs: -8.9, range: 5.1, truePeak: -0.2, byDefault: false },
-    { id: "r3", name: "Piano íntimo", path: "D:\\Música\\Referencias\\Piano intimo.flac", lufs: -17.3, range: 11.2, truePeak: -1.9, byDefault: false },
-    { id: "r4", name: "Cuerdas lentas", path: "E:\\Antiguo\\Cuerdas lentas.wav", lufs: -15.6, range: 12.8, truePeak: -1.2, byDefault: false, missing: true },
-  ];
-  if (mode === "empty") return { library, inSong: [], active: null, listening: false, matched: true, mixLufs: -14.0 };
-  return { library, inSong: ["r1", "r2"], active: "r1", listening: mode === "ab", matched: true, mixLufs: -14.0 };
-}
 
 function num(v: number, lang: string): string {
   return v.toLocaleString(lang, { minimumFractionDigits: 1, maximumFractionDigits: 1 }).replace("-", "−");
 }
 
 /** The strip beside the Master: what is compared, how it measures, and A/B. */
-export function ReferenceStrip({ state }: { state: ReferenceState }) {
-  const { t, lang } = useApp();
+export function ReferenceStrip() {
+  const { t, lang, references } = useApp();
+  const state = useReferences(references);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const [cardOpen, setCardOpen] = useState(new URLSearchParams(location.search).get("ref") === "lista");
+  if (!state) return null;
   const ref = state.library.find((r) => r.id === state.active) ?? null;
-  const gain = ref && state.mixLufs !== null && state.matched ? state.mixLufs - ref.lufs : 0;
+  const gainDb = ref && state.matched && state.mixLufs !== null ? 20 * Math.log10(matchedGain(state.mixLufs, ref.lufs)) : null;
   const items: MenuItem[] = [
-    { label: t("refInSong"), header: true },
-    ...state.inSong.map((id) => state.library.find((r) => r.id === id)!).map((r) => ({ label: r.name, active: r.id === state.active, shortcut: `${num(r.lufs, lang)} LUFS` })),
-    { separator: true },
-    { label: t("refAdd") },
-    { label: t("refFromLibrary") },
-    { label: t("refManage") },
-    { separator: true },
-    { label: t("refRemoveFromSong"), disabled: !ref },
+    ...(state.inSong.length
+      ? [
+          { label: t("refInSong"), header: true },
+          ...state.inSong.map((r) => {
+            const known = state.library.find((e) => e.id === r.id);
+            return { label: r.name, active: r.id === state.active, disabled: !r.known, ...(known ? { shortcut: `${num(known.lufs, lang)} LUFS` } : {}), run: () => void references.act({ kind: "choose", id: r.id }) };
+          }),
+          { separator: true },
+        ]
+      : []),
+    { label: t("refAdd"), run: () => void references.act({ kind: "add" }) },
+    { label: t("refFromLibrary"), disabled: !state.library.length, run: () => setCardOpen(true) },
+    { label: t("refManage"), run: () => setCardOpen(true) },
+    ...(ref ? [{ separator: true }, { label: t("refRemoveFromSong"), run: () => void references.act({ kind: "removeFromSong", id: ref.id }) }] : []),
   ];
   return (
     <>
@@ -99,31 +68,30 @@ export function ReferenceStrip({ state }: { state: ReferenceState }) {
               </div>
             </div>
             <div className="cout">{t("refOutside")}</div>
-            <button className={state.listening ? "refab on" : "refab"} aria-pressed={state.listening} title={t("refAbTip")}>
+            <button
+              className={state.listening ? "refab on" : "refab"}
+              aria-pressed={state.listening}
+              disabled={ref.missing}
+              title={t("refAbTip")}
+              onClick={() => void references.act({ kind: "listen", on: !state.listening })}
+            >
               {state.listening ? t("refHearingRef") : t("refHearingMix")}
             </button>
-            <div className="cfaderzone refmeterzone">
-              <div className="refmeter" aria-hidden="true">
-                <div className="cbar">
-                  <div className="crms" style={{ height: state.listening ? "62%" : "0%" }} />
-                </div>
-                <div className="cbar">
-                  <div className="crms" style={{ height: state.listening ? "58%" : "0%" }} />
-                </div>
-              </div>
-            </div>
-            <button className={state.matched ? "refmatch on" : "refmatch"} role="checkbox" aria-checked={state.matched} title={t("refMatchTip")}>
+            <div className="cfaderzone refmeterzone" />
+            <button className={state.matched ? "refmatch on" : "refmatch"} role="checkbox" aria-checked={state.matched} title={t("refMatchTip")} onClick={() => void references.act({ kind: "matched", on: !state.matched })}>
               <span className="expcheck">{state.matched && <Tick />}</span>
               <span>{t("refMatch")}</span>
             </button>
-            <div className="cdb mono">{state.matched ? `${num(gain, lang)} dB` : "0,0 dB"}</div>
+            <div className="cdb mono" title={state.matched && state.mixLufs === null ? t("refNoMix") : undefined}>
+              {!state.matched ? "0,0 dB" : gainDb === null ? "—" : `${num(gainDb, lang)} dB`}
+            </div>
           </>
         ) : (
           <div className="refempty">
             <button className="cslot add" onClick={(e) => setMenu({ x: e.clientX, y: e.clientY })}>
               + {t("refAddShort")}
             </button>
-            <p>{t("refEmptyHint")}</p>
+            <p>{state.busy ? t("refMeasuring") : t("refEmptyHint")}</p>
           </div>
         )}
         <div className="cname">
@@ -138,21 +106,23 @@ export function ReferenceStrip({ state }: { state: ReferenceState }) {
 }
 
 /** "Ref" in the top bar: the same A/B as the strip, wherever you are. */
-export function RefButton({ state }: { state: ReferenceState }) {
-  const { t } = useApp();
-  if (!state.active) return null;
+export function RefButton() {
+  const { t, references } = useApp();
+  const state = useReferences(references);
+  if (!state?.active) return null;
   return (
-    <button className={state.listening ? "ibtn refbtn on" : "ibtn refbtn"} aria-pressed={state.listening} title={`${t("refAbTip")} (Mayús+R)`}>
+    <button className={state.listening ? "ibtn refbtn on" : "ibtn refbtn"} aria-pressed={state.listening} title={t("refAbTip")} onClick={() => references.toggleListening()}>
       Ref
     </button>
   );
 }
 
 /** "Tus referencias": the library, shared by every song, with the default ones for new songs. */
-export function ReferencesCard({ state, onClose }: { state: ReferenceState; onClose(): void }) {
-  const { t, lang } = useApp();
+export function ReferencesCard({ state, onClose }: { state: ReferencesWindowState; onClose(): void }) {
+  const { t, lang, references } = useApp();
+  const inSong = new Set(state.inSong.map((r) => r.id));
   return (
-    <div className="setveil" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div className="setveil" onPointerDown={(e) => e.target === e.currentTarget && onClose()} onKeyDown={(e) => e.key === "Escape" && onClose()}>
       <div className="expdlg refdlg" role="dialog" aria-label={t("refLibrary")}>
         <div className="exphead">
           <h2>{t("refLibrary")}</h2>
@@ -162,29 +132,39 @@ export function ReferencesCard({ state, onClose }: { state: ReferenceState; onCl
         </div>
         <div className="expbody">
           <p className="exphint">{t("refLibraryHint")}</p>
-          <ul className="reflist">
-            {state.library.map((r) => (
-              <li key={r.id} className={r.missing ? "missing" : ""}>
-                <span className={state.inSong.includes(r.id) ? "expcheck on" : "expcheck"} title={t("refInThisSong")}>
-                  {state.inSong.includes(r.id) && <Tick />}
-                </span>
-                <span className="refli">
-                  <span className="reflname">{r.name}</span>
-                  <span className="reflpath" title={r.path}>
-                    {r.missing ? t("refMissingLong") : r.path}
+          {state.library.length > 0 && (
+            <ul className="reflist">
+              {state.library.map((r) => (
+                <li key={r.id} className={r.missing ? "missing" : ""}>
+                  <button
+                    className={inSong.has(r.id) ? "expcheck on" : "expcheck"}
+                    role="checkbox"
+                    aria-checked={inSong.has(r.id)}
+                    title={t("refInThisSong")}
+                    onClick={() => void references.act({ kind: "inSong", id: r.id, on: !inSong.has(r.id) })}
+                  >
+                    {inSong.has(r.id) && <Tick />}
+                  </button>
+                  <span className="refli">
+                    <span className="reflname">{r.name}</span>
+                    <span className="reflpath" title={r.path}>
+                      {r.missing ? t("refMissingLong") : r.path}
+                    </span>
                   </span>
-                </span>
-                <span className="refv mono">{num(r.lufs, lang)} LUFS</span>
-                <button className={r.byDefault ? "refdef on" : "refdef"} aria-pressed={r.byDefault} title={t("refDefaultTip")}>
-                  {r.byDefault ? t("refDefaultOn") : t("refDefault")}
-                </button>
-              </li>
-            ))}
-          </ul>
+                  <span className="refv mono">{num(r.lufs, lang)} LUFS</span>
+                  <button className={r.byDefault ? "refdef on" : "refdef"} aria-pressed={r.byDefault} title={t("refDefaultTip")} onClick={() => void references.act({ kind: "default", id: r.id, on: !r.byDefault })}>
+                    {r.byDefault ? t("refDefaultOn") : t("refDefault")}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
           <p className="exphint">{t("refPrivacy")}</p>
         </div>
         <div className="expfoot">
-          <button className="btn">{t("refAdd")}</button>
+          <button className="btn" onClick={() => void references.act({ kind: "add" })}>
+            {t("refAdd")}
+          </button>
           <button className="btn pri" onClick={onClose}>
             {t("refDone")}
           </button>

@@ -270,8 +270,15 @@ export class SongActions {
   /** Files dropped onto the window: ZIPs are skills, the rest go to the sound banks. */
   async dropFiles(files: File[]): Promise<void> {
     const zips = files.filter((f) => /\.zip$/i.test(f.name));
-    const rest = files.filter((f) => !/\.zip$/i.test(f.name));
+    // F2.4, second part: audio files are references (sound banks are .sf2/.sf3).
+    const audio = files.filter((f) => /\.(wav|aiff?|flac|mp3|ogg)$/i.test(f.name));
+    const rest = files.filter((f) => !zips.includes(f) && !audio.includes(f));
     if (zips.length) await this.importSkills(() => this.bridge!.importSkills(zips));
+    if (audio.length && this.bridge) {
+      this.say(this.t("refMeasuring"));
+      const added = await this.bridge.addReferenceFiles(audio);
+      this.say(added.length ? this.t("refAdded", { names: added.join(", ") }) : this.t("refNotAdded", { error: audio.map((f) => f.name).join(", ") }));
+    }
     if (rest.length) await this.dropSounds(rest);
   }
 

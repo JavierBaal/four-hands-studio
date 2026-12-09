@@ -16,6 +16,10 @@ You cannot hear. Four Hands gives you an ear on the audio instead: `analyze_mix`
 5. **Measure again** (`render: true`, the same bars) and compare with the previous reading. Undo what did not help. Ask the user to listen: they hear what you cannot.
 6. **Deliver with `export_audio`** when the user asks for the file ("pásamelo en MP3", "expórtalo"): WAV and MP3 by default, `quality: "cd"` for a CD or a distributor. It renders offline with every plugin and reports the file's LUFS and true peak: tell the user whether that meets the destination. It never normalises; reaching the target is the mix's job. **Stems**, when the user wants to go on in another program or send the mix to mastering ("sácame los stems"): `stems: "groups"` for group stems (the usual ones), `"tracks"` to rebuild the mix elsewhere, or the names they ask for. Tell them whether the stems add up to the mix: group stems before a mix bus with a compressor do not exactly, and that is normal.
 
+## With a reference track
+
+When the song has one (the overview says "Reference track: …"), the user has said what they want it to sound like. Measure the mix (step 2), then `compare_reference`: it puts both side by side and compares the tonal balance with both at the same loudness, so a difference there is colour, not volume. Read it with the same order of fixes below, and with taste: a reference in another style, key or arrangement will never match band by band, and a reference mastered for streaming is louder and more compressed than a mix should be before its Master. Use it to find the biggest difference (too much low-mids, less air, narrower), not to copy every number. The user hears it in A/B with the Ref button or Shift+R: suggest they do after each change.
+
 ## What to fix, in this order
 
 1. **Balance first, with faders** (`set_mix`). Melody on top, accompaniment under it. A part 10 dB under the master while it plays is background; within 3 dB, it competes.

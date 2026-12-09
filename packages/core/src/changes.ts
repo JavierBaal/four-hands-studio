@@ -159,6 +159,10 @@ export function changesText(before: Song, after: Song, options: ChangesOptions):
   if (masterFx) songLines.push(`  master effects: ${masterFx}`);
   if ((before.masterVolume ?? 1) !== (after.masterVolume ?? 1))
     songLines.push(`  master vol ${Math.round((before.masterVolume ?? 1) * 100)} → ${Math.round((after.masterVolume ?? 1) * 100)}`);
+  // F2.4, second part: what the song compares with.
+  const refName = (s: typeof before) => s.references?.list.find((r) => r.id === s.references?.active)?.name ?? "none";
+  if (JSON.stringify(before.references ?? null) !== JSON.stringify(after.references ?? null))
+    songLines.push(`  references ${(after.references?.list ?? []).map((r) => r.name).join(", ") || "none"}; comparing with ${refName(after)}`);
   if ((before.concept?.text ?? "") !== (after.concept?.text ?? ""))
     songLines.push(after.concept ? `  concept (${who(after.concept.author, aiName)}): ${after.concept.text}` : "  concept removed");
   if (songLines.length) lines.push("", "Song:", ...songLines);

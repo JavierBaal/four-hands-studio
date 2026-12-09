@@ -25,6 +25,7 @@ import {
   setCurve,
   setKeyChanges,
   setSongProperties,
+  setReferences,
   setTempoChanges,
   updateAnnotation,
   updateNotes,
@@ -55,6 +56,7 @@ export type CommandData =
   | { type: "updateAnnotation"; id: string; changes: Partial<Pick<Annotation, "start" | "end" | "text" | "trackIds">> }
   | { type: "removeAnnotation"; id: string }
   | { type: "setSongProperties"; props: SongProperties }
+  | { type: "setReferences"; list: { id: string; name: string }[]; active?: string }
   | { type: "addInsert"; target: ChainTarget; spec: InsertSpec; index?: number }
   | { type: "removeInsert"; id: string }
   | { type: "moveInsert"; id: string; index: number; target?: ChainTarget }
@@ -131,6 +133,9 @@ export function runCommand(tx: Transaction, c: CommandData): CommandResult {
       return null;
     case "setSongProperties":
       setSongProperties(tx, c.props);
+      return null;
+    case "setReferences":
+      setReferences(tx, c.list, c.active);
       return null;
     case "addInsert":
       return addInsert(tx, c.target, c.spec, c.index);
