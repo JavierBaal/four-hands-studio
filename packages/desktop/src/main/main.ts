@@ -1250,8 +1250,16 @@ function registerIpc(): void {
   catalog().onChange((c) => win?.webContents.send(CH.librariesChanged, c));
   // F2.4, second part: reference tracks.
   ipcMain.handle(CH.references, () => references().state());
+  // The test log (registro-app.jsonl) says what each reference measured, or why it failed.
+  const addReference = async (file: string) => {
+    const r = await references().add(file);
+    const entry = r.ok ? references().state().library.find((e) => e.id === r.id) : undefined;
+    appendLog(r.ok ? { type: "reference_added", file: path.basename(file), lufs: entry?.lufs, range: entry?.range, truePeak: entry?.truePeak } : { type: "reference_failed", file: path.basename(file), error: r.error });
+    return r;
+  };
   ipcMain.handle(CH.referenceAction, async (_e, a: { kind?: string; id?: string; on?: boolean; path?: string }) => {
     const c = references();
+    if (a?.kind === "listen" || a?.kind === "matched") appendLog({ type: `reference_${a.kind}`, on: !!a.on });
     switch (a?.kind) {
       case "add": {
         let file = typeof a.path === "string" ? a.path : "";
@@ -1260,7 +1268,7 @@ function registerIpc(): void {
           if (pick.canceled || !pick.filePaths[0]) return { ok: false, cancelled: true };
           file = pick.filePaths[0];
         }
-        return c.add(file);
+        return addReference(file);
       }
       case "choose":
         if (a.id) c.choose(a.id);
@@ -1287,7 +1295,7 @@ function registerIpc(): void {
     const list = (Array.isArray(files) ? files : []).filter((f): f is string => typeof f === "string" && AUDIO_FILES.includes(path.extname(f).slice(1).toLowerCase()));
     const added: string[] = [];
     for (const f of list) {
-      const r = await references().add(f);
+      const r = await addReference(f);
       if (r.ok) added.push(path.basename(f));
     }
     return added;
