@@ -1,4 +1,5 @@
 #include "Analyzer.h"
+#include "TruePeak.h"
 
 #include <algorithm>
 #include <cmath>
@@ -22,32 +23,6 @@ void setBiquad (double& b0, double& b1, double& b2, double& a1, double& a2, doub
 /** Loudness of a mean square (K-weighted, both channels summed), in LUFS. */
 double lufs (double ms) { return ms > 1e-12 ? -0.691 + 10.0 * std::log10 (ms) : -100.0; }
 
-/**
- * 4x oversampling for the true peak: the value at 5 + phase / 4 samples into a window of 12
- * (windowed sinc, each phase normalised to unity at DC).
- */
-const std::array<std::array<float, 12>, 4>& truePeakTaps()
-{
-    static const auto taps = [] {
-        std::array<std::array<float, 12>, 4> t {};
-        for (int phase = 0; phase < 4; ++phase)
-        {
-            double sum = 0;
-            for (int k = 0; k < 12; ++k)
-            {
-                const double x = 5.0 + phase / 4.0 - k;
-                const double sinc = std::abs (x) < 1e-9 ? 1.0 : std::sin (kPi * x) / (kPi * x);
-                const double w = 0.5 + 0.5 * std::cos (kPi * (k - 5.5) / 6.5);
-                t[(size_t) phase][(size_t) k] = (float) (sinc * w);
-                sum += sinc * w;
-            }
-            for (auto& v : t[(size_t) phase])
-                v = (float) (v / sum);
-        }
-        return t;
-    }();
-    return taps;
-}
 } // namespace
 
 Analyzer::Tap::Tap()

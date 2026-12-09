@@ -30,6 +30,8 @@ export interface ParamDef {
   default: number;
   /** Frequencies, Q and times move on a log scale (for faders and for the AI's reading). */
   log?: boolean;
+  /** A level measured as true peak (the limiter's ceiling, MA1): read and written as "dBTP". */
+  truePeak?: boolean;
 }
 
 const hz = (id: string, name: string, min: number, max: number, d: number): ParamDef => ({ id, name, unit: "Hz", min, max, default: d, log: true });
@@ -94,8 +96,9 @@ export const OWN_EFFECTS: Record<Exclude<InsertKind, "plugin">, { name: { es: st
   },
   limiter: {
     name: { es: "Limitador", en: "Limiter" },
-    // A short look-ahead (5 ms, fixed): the engine compensates it on the other tracks.
-    params: [db("gain", "Input gain", 0, 24, 0), db("ceiling", "Ceiling", -12, 0, -1), ms("release", "Release", 1, 500, 50)],
+    // A short look-ahead (5 ms, fixed): the engine compensates it on the other tracks. The ceiling is
+    // a true peak since MA1 (ESTUDIO_EFECTOS_MASTER.md, 4.1): detection oversampled 4x, like the meter.
+    params: [db("gain", "Input gain", 0, 24, 0), { ...db("ceiling", "Ceiling", -12, 0, -1), truePeak: true }, ms("release", "Release", 1, 500, 50)],
   },
   reverb: {
     name: { es: "Reverb", en: "Reverb" },
@@ -150,7 +153,7 @@ export function paramText(def: ParamDef, value: number, lang: "es" | "en" = "en"
       return value >= 1000 ? `${dec(value / 1000, value >= 10000 ? 1 : 2).replace(/[.,]?0+$/, "")} kHz` : `${Math.round(value)} Hz`;
     case "dB": {
       const t = dec(Math.abs(value), 1);
-      return `${value < -0.05 ? "−" : value > 0.05 ? "+" : ""}${t} dB`;
+      return `${value < -0.05 ? "−" : value > 0.05 ? "+" : ""}${t} ${def.truePeak ? "dBTP" : "dB"}`;
     }
     case "ms":
       return `${value < 10 ? dec(value, 1) : Math.round(value)} ms`;
@@ -368,7 +371,7 @@ export function parseParamValue(def: ParamDef, text: string): number | null {
     if (["off", "no", "0", "false"].includes(t)) return 0;
     return null;
   }
-  const m = /^([-+]?\d+(?:\.\d+)?)\s*(khz|hz|db|ms|s|:1|q|%)?$/.exec(t);
+  const m = /^([-+]?\d+(?:\.\d+)?)\s*(khz|hz|dbtp|db|ms|s|:1|q|%)?$/.exec(t);
   if (!m) return null;
   let v = Number(m[1]);
   if (m[2] === "khz" || (def.unit === "Hz" && !m[2] && v > 0 && v < 20 && def.min >= 20)) v *= 1000;

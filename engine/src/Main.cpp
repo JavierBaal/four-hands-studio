@@ -17,6 +17,8 @@
 #include "Engine.h"
 #include "Link.h"
 #include "SoundFontSynth.h"
+#include "Effects.h"
+#include "TruePeak.h"
 
 #include <cmath>
 #include <iostream>
@@ -28,6 +30,23 @@ juce::String argAfter (const juce::StringArray& args, const juce::String& name)
 {
     const auto i = args.indexOf (name);
     return i >= 0 && i + 1 < args.size() ? args[i + 1].unquoted() : juce::String();
+}
+
+/** The true peak of a channel (TruePeak.h), as the master's meter reads it. */
+float truePeakOf (const juce::AudioBuffer<float>& b, int channel, int start, int length)
+{
+    const auto& tp = fh::truePeakTaps();
+    const float* x = b.getReadPointer (channel);
+    float most = 0;
+    for (int i = start + 11; i < start + length; ++i)
+        for (int phase = 0; phase < 4; ++phase)
+        {
+            float acc = 0;
+            for (int k = 0; k < 12; ++k)
+                acc += x[i - 11 + k] * tp[(size_t) phase][(size_t) k];
+            most = juce::jmax (most, std::abs (acc));
+        }
+    return most;
 }
 
 /** The S2 self test without a device: scan, load, play C4 for half a second, measure. */
@@ -314,7 +333,7 @@ int selfTest (const juce::String& folder)
         const auto squeezed = rmsWith ({ comp });
         engine.setChain (0, { Spec { "x3", "limiter", "", false, { { "gain", 12 }, { "ceiling", -12 } } } });
         const auto lim = play (1.0, 0.0);
-        const auto peak = lim.getMagnitude (0, 0, lim.getNumSamples());
+        const auto peak = juce::jmax (lim.getMagnitude (0, 0, lim.getNumSamples()), truePeakOf (lim, 0, 0, lim.getNumSamples()));
         std::cout << "effects: plain " << plain << ", high cut " << cut << ", eq off " << eqOff << ", compressed " << squeezed
                   << ", limiter peak " << peak << " (ceiling 0.251), latency " << engine.chainLatency (0) << ", compensation " << engine.compensation() << std::endl;
         if (cut > plain * 0.6f || std::abs (eqOff / plain - 1.0f) > 0.02f)
@@ -327,12 +346,38 @@ int selfTest (const juce::String& folder)
             std::cout << "FAIL the compressor" << std::endl;
             return 13;
         }
-        if (peak > 0.2512f + 1e-4f || engine.chainLatency (0) != 240 || engine.compensation() != 240)
+        if (peak > 0.2512f + 1e-4f || engine.chainLatency (0) != 245 || engine.compensation() != 245)
         {
             std::cout << "FAIL the limiter" << std::endl;
             return 14;
         }
-        // Compensation: strip 1 has no effects, so it waits the limiter's 240 samples. A note on
+        // MA1 (ESTUDIO_EFECTOS_MASTER.md, 4.1): a ceiling in true peak. A sine at a quarter of the
+        // rate, 45 degrees off, has its samples at 0.85 and its peaks between them at 1.2: a limiter
+        // by samples lets it through untouched; this one brings the true peak to the ceiling.
+        {
+            auto limiter = fh::makeOwnEffect ("limiter");
+            limiter->prepare (48000.0, 512);
+            limiter->setParam ("ceiling", -1.0);
+            juce::AudioBuffer<float> sine (2, 48000);
+            for (int i = 0; i < sine.getNumSamples(); ++i)
+                for (int c = 0; c < 2; ++c)
+                    sine.setSample (c, i, 1.2f * (float) std::sin (juce::MathConstants<double>::halfPi * i + juce::MathConstants<double>::pi / 4));
+            const float samplesIn = sine.getMagnitude (0, 0, 48000), trueIn = truePeakOf (sine, 0, 0, 48000);
+            for (int at = 0; at < sine.getNumSamples(); at += 512)
+            {
+                const int n = juce::jmin (512, sine.getNumSamples() - at);
+                limiter->process (sine.getWritePointer (0, at), sine.getWritePointer (1, at), n, false);
+            }
+            const float trueOut = truePeakOf (sine, 0, 4800, 43200);
+            const float ceiling = std::pow (10.0f, -1.0f / 20);
+            std::cout << "true-peak limiter: in samples " << samplesIn << ", true peak " << trueIn << "; out true peak " << trueOut << " (ceiling " << ceiling << ")" << std::endl;
+            if (trueOut > ceiling * 1.003f || trueOut < ceiling * 0.97f || trueIn < 1.15f)
+            {
+                std::cout << "FAIL the true-peak limiter" << std::endl;
+                return 62;
+            }
+        }
+        // Compensation: strip 1 has no effects, so it waits the limiter's 245 samples (5 ms and the six of its true-peak detection, less one). A note on
         // each strip at the same time starts at the same sample on both.
         engine.load (1, chosen);
         auto onset = [&] (int strip) {
@@ -493,7 +538,7 @@ int selfTest (const juce::String& folder)
             std::cout << "FAIL the sends" << std::endl;
             return 32;
         }
-        // Compensation through a bus: bus 0 has the limiter (240 samples); strip 0 goes through it,
+        // Compensation through a bus: bus 0 has the limiter (245 samples); strip 0 goes through it,
         // strip 1 straight to the master. Both start at the same sample.
         engine.load (1, chosen);
         engine.setChain (fh::Engine::kBusChain, { Spec { "x9", "limiter", "", false, { { "gain", 0 }, { "ceiling", 0 } } } });
@@ -825,7 +870,7 @@ int selfTest (const juce::String& folder)
         }
     }
     // F2.4, second part (04/12/2026): stems in the same pass as the mix. Strip 300 goes to bus 0,
-    // whose limiter adds 240 samples of latency; strip 1 goes to the master with a send to bus 1
+    // whose limiter adds 245 samples of latency; strip 1 goes to the master with a send to bus 1
     // (a reverb); strip 2 is muted. The stems that reach the master must add up to the mix, read
     // back from the files; a stem that never sounds leaves no file.
     {

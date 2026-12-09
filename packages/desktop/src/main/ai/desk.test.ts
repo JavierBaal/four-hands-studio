@@ -1044,12 +1044,12 @@ describe("insert effects for the AI (F2.2 part C)", () => {
     ok("add_effect", { intervention_id: id, track: "master", effect: "limiter" });
     ok("add_effect", { intervention_id: id, track: "master", effect: "compresor", position: 1 });
     expect(session.song.masterInserts!.map((x) => x.kind)).toEqual(["compressor", "limiter"]);
-    expect(await aok("set_effect", { intervention_id: id, effect: "x1", settings: "Ceiling: -1.5 dB\nBypass: off" })).toMatch(/Limiter \(ceiling −1.5 dB\)/);
+    expect(await aok("set_effect", { intervention_id: id, effect: "x1", settings: "Ceiling: -1.5 dB\nBypass: off" })).toMatch(/Limiter \(ceiling −1.5 dBTP\)/);
     expect(await aok("set_effect", { intervention_id: id, effect: "x2", settings: "ratio 4:1\nattack 5 ms" })).toMatch(/ratio 4:1, attack 5.0 ms/);
     ok("move_effect", { intervention_id: id, effect: "x2", position: 2 });
     expect(session.song.masterInserts!.map((x) => x.id)).toEqual(["x1", "x2"]);
     expect(ok("get_song_overview")).toMatch(/Master: vol 100 \(0 dB\) · effects: x1 Limiter/);
-    expect(await afail("set_effect", { intervention_id: id, effect: "x1", settings: "Ceiling: -30 dB" })).toMatch(/Ceiling goes from −12.0 dB to 0.0 dB/);
+    expect(await afail("set_effect", { intervention_id: id, effect: "x1", settings: "Ceiling: -30 dB" })).toMatch(/Ceiling goes from −12.0 dBTP to 0.0 dBTP/);
     expect(await afail("set_effect", { intervention_id: id, effect: "x1", settings: "Drive: 3" })).toMatch(/has no 'Drive'/);
     expect(fail("add_effect", { intervention_id: id, track: "t1", effect: "Valhalla" })).toMatch(/There is no effect 'Valhalla'/);
     expect(fail("remove_effect", { intervention_id: id, effect: "x9" })).toMatch(/There is no effect x9/);

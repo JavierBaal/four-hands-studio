@@ -1,5 +1,6 @@
 #include "Effects.h"
 #include "GsEffects.h"
+#include "TruePeak.h"
 
 #include <cmath>
 
@@ -201,24 +202,73 @@ private:
     Params<6> p { { "threshold", "ratio", "attack", "release", "knee", "makeup" }, { -18, 3, 10, 120, 6, 0 } };
 };
 
-// --- Limiter: 5 ms look-ahead, then a safety clip at the ceiling ----------------------------------
+// --- Limiter: true-peak ceiling (MA1, ESTUDIO_EFECTOS_MASTER.md, 4.1) ---------------------------
+//
+// What it must keep under the ceiling is what the master's meter reads: the true peak, the samples
+// between samples at 4x (TruePeak.h). Each sample's need (ceiling / its true peak, both channels) is
+// known six samples late; the lowest need over the next 5 ms is held (with the release letting it
+// rise), and that is averaged over 5 ms. Every gain that reaches a peak then comes from windows that
+// all contain it, so the peak is never over: no clip is needed (a clip would make new peaks between
+// samples). The sound is delayed by the look-ahead plus those six samples; the engine compensates it.
+
+/** Sliding minimum over the last `size` values (a monotonic queue in a ring). */
+class SlidingMin
+{
+public:
+    void reset (int n)
+    {
+        size = n;
+        values.assign ((size_t) n + 1, 1.0);
+        index.assign ((size_t) n + 1, 0);
+        head = tail = 0;
+        count = 0;
+    }
+    double push (double v)
+    {
+        const int cap = (int) values.size();
+        while (tail != head && values[(size_t) ((tail - 1 + cap) % cap)] >= v)
+            tail = (tail - 1 + cap) % cap;
+        values[(size_t) tail] = v;
+        index[(size_t) tail] = count;
+        tail = (tail + 1) % cap;
+        while (index[(size_t) head] <= count - size)
+            head = (head + 1) % cap;
+        ++count;
+        return values[(size_t) head];
+    }
+
+private:
+    std::vector<double> values;
+    std::vector<long long> index;
+    int size = 1, head = 0, tail = 0;
+    long long count = 0;
+};
 
 class Limiter final : public OwnEffect
 {
 public:
+    static constexpr int kDetect = 6; // the true peak of a sample is known six samples later
+
     void prepare (double r, int) override
     {
         rate = r;
-        look = juce::jmax (1, (int) std::lround (0.005 * rate));
+        look = juce::jmax (8, (int) std::lround (0.005 * rate));
+        delayLength = look + kDetect - 1;
         for (auto& d : delay)
-            d.assign ((size_t) look, 0.0f);
+            d.assign ((size_t) delayLength, 0.0f);
+        for (auto& h : history)
+            h.fill (0.0f);
+        historyPos = 0;
         pos = 0;
-        hold = 1;
-        holdLeft = 0;
-        env = 1;
+        lastSegment = 0;
+        minimum.reset (look);
+        box.assign ((size_t) look, 1.0);
+        boxPos = 0;
+        boxSum = look;
+        released = 1;
         p.dirty.store (true);
     }
-    int latency() const override { return look; }
+    int latency() const override { return delayLength; }
     float reduction() const override { return lastReduction.load(); }
     bool setParam (const juce::String& id, double v) override { return p.set (id, v); }
     void process (float* l, float* r, int n, bool bypass) override
@@ -228,47 +278,67 @@ public:
             gain = std::pow (10.0, p[0] / 20);
             ceiling = std::pow (10.0, p[1] / 20);
             releaseCoeff = std::exp (-1.0 / (juce::jmax (1.0, p[2]) * 0.001 * rate));
-            attackCoeff = std::exp (-1.0 / (0.001 * rate)); // 1 ms down, within the look-ahead
         }
+        const auto& tp = truePeakTaps();
         double least = 1;
-        const auto c = (float) ceiling;
         for (int i = 0; i < n; ++i)
         {
             const double g = bypass ? 1.0 : gain;
-            const double xl = l[i] * g, xr = r[i] * g;
-            const double peak = juce::jmax (std::abs (xl), std::abs (xr));
-            const double target = peak > ceiling ? ceiling / peak : 1.0;
-            // The lowest gain seen in the look-ahead window is held while that peak travels through it.
-            if (target <= hold || holdLeft <= 0)
-            {
-                hold = target;
-                holdLeft = look;
-            }
-            else
-                --holdLeft;
-            env = hold < env ? hold + (env - hold) * attackCoeff : hold + (env - hold) * releaseCoeff;
+            const float xl = (float) (l[i] * g), xr = (float) (r[i] * g);
+            // The true peak of the segment that starts six samples back (phase 0 is that sample).
+            history[0][(size_t) historyPos] = xl;
+            history[1][(size_t) historyPos] = xr;
+            historyPos = (historyPos + 1) % 12;
+            double segment = 0;
+            for (int c = 0; c < 2; ++c)
+                for (int phase = 0; phase < 4; ++phase)
+                {
+                    double acc = 0;
+                    for (int k = 0; k < 12; ++k)
+                        acc += history[(size_t) c][(size_t) ((historyPos + k) % 12)] * tp[(size_t) phase][(size_t) k];
+                    segment = juce::jmax (segment, std::abs (acc));
+                }
+            // A sample is touched by the segments on both sides of it.
+            const double peak = juce::jmax (segment, lastSegment);
+            lastSegment = segment;
+            const double need = peak > ceiling ? ceiling / peak : 1.0;
+            // Hold the lowest need of the window; let it rise by the release, never above that.
+            const double held = minimum.push (need);
+            released = held < released ? held : held + (released - held) * releaseCoeff;
+            boxSum += released - box[(size_t) boxPos];
+            box[(size_t) boxPos] = released;
+            boxPos = (boxPos + 1) % look;
+            const double env = juce::jmin (1.0, boxSum / look);
             least = juce::jmin (least, env);
+
             const float dl = delay[0][(size_t) pos], dr = delay[1][(size_t) pos];
-            delay[0][(size_t) pos] = (float) xl;
-            delay[1][(size_t) pos] = (float) xr;
-            pos = (pos + 1) % look;
+            delay[0][(size_t) pos] = xl;
+            delay[1][(size_t) pos] = xr;
+            pos = (pos + 1) % delayLength;
             if (bypass)
             {
-                // Off: only the look-ahead delay, so the track stays in time.
+                // Off: only the delay, so the track stays in time.
                 l[i] = dl;
                 r[i] = dr;
                 continue;
             }
-            l[i] = juce::jlimit (-c, c, (float) (dl * env));
-            r[i] = juce::jlimit (-c, c, (float) (dr * env));
+            l[i] = (float) (dl * env);
+            r[i] = (float) (dr * env);
         }
+        // The running sum drifts by rounding over hours: recompute it once per block.
+        boxSum = 0;
+        for (auto v : box)
+            boxSum += v;
         lastReduction.store ((float) (-20 * std::log10 (juce::jmax (least, 1e-6))));
     }
 
 private:
-    double rate = 48000, gain = 1, ceiling = 0.891, releaseCoeff = 0, attackCoeff = 0, hold = 1, env = 1;
-    int look = 240, pos = 0, holdLeft = 0;
+    double rate = 48000, gain = 1, ceiling = 0.891, releaseCoeff = 0, lastSegment = 0, released = 1, boxSum = 0;
+    int look = 240, delayLength = 245, pos = 0, historyPos = 0, boxPos = 0;
     std::array<std::vector<float>, 2> delay;
+    std::array<std::array<float, 12>, 2> history {};
+    SlidingMin minimum;
+    std::vector<double> box;
     std::atomic<float> lastReduction { 0 };
     Params<3> p { { "gain", "ceiling", "release" }, { 0, -1, 50 } };
 };

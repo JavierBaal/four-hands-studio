@@ -33,6 +33,15 @@ describe("insert effects (F2.2 part C)", () => {
     expect("inserts" in d.song.tracks.t1!).toBe(false);
   });
 
+  it("reads and writes the limiter's ceiling as a true peak (MA1, ESTUDIO_EFECTOS_MASTER.md, 4.1)", () => {
+    const ceiling = OWN_EFFECTS.limiter.params.find((p) => p.id === "ceiling")!;
+    expect(paramText(ceiling, -1)).toBe("−1.0 dBTP");
+    expect(parseParamValue(ceiling, "-1,5 dBTP")).toBe(-1.5);
+    expect(parseParamValue(ceiling, "-2 dB")).toBe(-2);
+    const threshold = OWN_EFFECTS.compressor.params.find((p) => p.id === "threshold")!;
+    expect(paramText(threshold, -18)).toBe("−18.0 dB");
+  });
+
   it("never reuses an id, even after undo", () => {
     const d = doc();
     d.transact({ actor: USER, label: "a" }, (tx) => addInsert(tx, "t1", { kind: "eq" }));

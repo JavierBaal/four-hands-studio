@@ -2302,7 +2302,7 @@ function onOff(value: string, n: number): boolean {
 /** "-24 dB", "2,5 kHz", "4:1", "5 ms", "90" → a number in the parameter's unit (Hz, dB, ms…). */
 function readValue(text: string, unit: string): number | null {
   const t = text.trim().toLowerCase().replace("−", "-").replace(",", ".");
-  const m = /^([-+]?\d+(?:\.\d+)?)\s*(khz|hz|db|ms|s|:1)?$/.exec(t);
+  const m = /^([-+]?\d+(?:\.\d+)?)\s*(khz|hz|dbtp|db|ms|s|:1)?$/.exec(t);
   if (!m) return null;
   let v = Number(m[1]);
   if (m[2] === "khz") v *= 1000;
