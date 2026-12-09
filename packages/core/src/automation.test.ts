@@ -121,7 +121,7 @@ describe("mix automation (F2.4, ESTUDIO_AUTOMATIZACION.md)", () => {
     expect(Object.keys(lanesOf(d.song, "t1"))).toEqual(["vol"]);
   });
 
-  it("moving the fader shifts the whole curve (A6); silence stays silence", () => {
+  it("moving the fader shifts the whole curve (A6), stops at 0 dB; silence stays silence", () => {
     const d = doc();
     d.transact({ actor: USER, label: "x" }, (tx) =>
       setAutomation(tx, "t1", "vol", [
@@ -132,9 +132,11 @@ describe("mix automation (F2.4, ESTUDIO_AUTOMATIZACION.md)", () => {
     );
     d.transact({ actor: USER, label: "x" }, (tx) => shiftAutomation(tx, "t1", "vol", -3));
     expect(d.song.tracks.t1!.automation!.vol!.points.map((p) => p.value)).toEqual([-100, -13, -4]);
-    // The top is 0 dB, like the fader.
-    d.transact({ actor: USER, label: "x" }, (tx) => shiftAutomation(tx, "t1", "vol", 10));
-    expect(d.song.tracks.t1!.automation!.vol!.points.map((p) => p.value)).toEqual([-100, -3, 0]);
+    // It stops when the highest point reaches 0 dB: the shape is kept, never squashed.
+    let applied = 0;
+    d.transact({ actor: USER, label: "x" }, (tx) => (applied = shiftAutomation(tx, "t1", "vol", 10)));
+    expect(applied).toBe(4);
+    expect(d.song.tracks.t1!.automation!.vol!.points.map((p) => p.value)).toEqual([-100, -9, 0]);
   });
 
   it("goes through the commands as data and saves and opens in the .fourhands", () => {

@@ -1559,14 +1559,16 @@ export class AiDesk {
           const lanes = lanesOf(tx.song, c.id);
           const ch = tx.song.tracks[c.id] ?? tx.song.buses![c.id]!;
           if (c.changes.volume !== undefined && lanes.vol) {
-            shiftAutomation(tx, c.id, "vol", staticDb(c.changes.volume) - staticDb(ch.volume));
-            shifted.push(`${ch.name} vol`);
+            const asked = staticDb(c.changes.volume) - staticDb(ch.volume);
+            const done = shiftAutomation(tx, c.id, "vol", asked);
+            shifted.push(`${ch.name} vol${done < asked - 0.05 ? ` (${done.toFixed(1)} dB of ${asked.toFixed(1)}: its highest point is at 0 dB)` : ""}`);
           }
           for (const x of c.changes.sends) {
             const send = ch.sends?.find((s) => s.bus === x.bus);
             if (send && x.level !== undefined && lanes[`send:${x.bus}`]) {
-              shiftAutomation(tx, c.id, `send:${x.bus}`, levelToDb(x.level) - levelToDb(send.level));
-              shifted.push(`${ch.name} send ${this.song.buses?.[x.bus]?.name ?? x.bus}`);
+              const asked = levelToDb(x.level) - levelToDb(send.level);
+              const done = shiftAutomation(tx, c.id, `send:${x.bus}`, asked);
+              shifted.push(`${ch.name} send ${this.song.buses?.[x.bus]?.name ?? x.bus}${done < asked - 0.05 ? ` (${done.toFixed(1)} dB of ${asked.toFixed(1)}: its highest point is at 0 dB)` : ""}`);
             }
           }
         }

@@ -255,20 +255,26 @@ export function moveEffectLanes(tx: Transaction, insert: string, from: Automatio
 
 /**
  * Moves a whole lane up or down (ESTUDIO_AUTOMATIZACION.md, A6): moving the fader of an automated
- * volume or send shifts its curve, in one undo step. Values stay inside the parameter's range.
+ * volume or send shifts its curve, in one undo step. It stops when the curve's highest point
+ * reaches the top of the range, so the shape is never squashed (the council's amendment,
+ * 09/12/2026). Silence stays silence. Returns the shift applied, which may be less than asked.
  */
-export function shiftAutomation(tx: Transaction, owner: AutomationOwner, key: string, delta: number): void {
+export function shiftAutomation(tx: Transaction, owner: AutomationOwner, key: string, delta: number): number {
   check(Number.isFinite(delta), `Invalid shift: ${delta}`);
   const lane = lanesOf(tx.song, owner)[key];
   check(!!lane, `No automation of ${key} there`);
-  const { db } = keyRange(tx.song, key);
-  // Silence stays silence: a fade out to nothing still ends in nothing.
+  const { db, max } = keyRange(tx.song, key);
+  const sounding = lane.points.filter((p) => !(db && p.value <= SILENCE_DB));
+  const top = sounding.length ? Math.max(...sounding.map((p) => p.value)) : max;
+  const applied = Math.min(delta, max - top);
+  if (applied === 0) return 0;
   setAutomation(
     tx,
     owner,
     key,
-    lane.points.map((p) => ({ tick: p.tick, value: db && p.value <= SILENCE_DB ? p.value : p.value + delta })),
+    lane.points.map((p) => ({ tick: p.tick, value: db && p.value <= SILENCE_DB ? p.value : p.value + applied })),
   );
+  return applied;
 }
 
 // ---------------------------------------------------------------------------
