@@ -8,7 +8,9 @@
  */
 import { PPQ, type Song, barAt, barStart, barTicks, beatTicks, bpmAt, secondsBetween, songEnd, tickAfter } from "@fourhands/core";
 import type { SynthEvent } from "../shared/messages.js";
-import type { SoundOut, TransportAt } from "./router.js";
+import type { AutomationAt, SoundOut, TransportAt } from "./router.js";
+import { type AutomationResolvers, automationLanes, pointsBetween, targetKey } from "../shared/automation.js";
+import type { EngineAutomationTarget } from "../shared/engine.js";
 import { type LoopRange, METRONOME_CHANNEL, type SoundResolver, type StripResolver, clickEvents, curveResetEvents, curveStateEvents, noteEvents, setupEvents, windowPieces } from "./schedule.js";
 
 const LOOKAHEAD = 0.2;
@@ -86,6 +88,14 @@ export class Player {
   /** A2: each track's strip in the engine, and the metronome's (set by the audio layer). */
   stripOf: StripResolver = (t) => t.channel;
   metronomeStrip = (): number => METRONOME_CHANNEL;
+  /**
+   * F2.4: where each lane goes in the engine (set by the audio layer; null: no engine, no
+   * automation). The lanes the engine has, by target, so a lane that is gone is cleared.
+   */
+  automationResolvers: (() => AutomationResolvers | null) | null = null;
+  private lanesSent = new Map<string, EngineAutomationTarget>();
+  /** The next points start the lanes afresh (playback starting, the loop going back). */
+  private automationJump = true;
 
   constructor(
     private readonly song: () => Song,
@@ -125,6 +135,7 @@ export class Player {
       const song = this.song();
       const tick = Math.max(0, song.context.cursor);
       this.engine.transport?.([{ ...this.transportAt(song, tick, this.now()), playing: false }]);
+      this.automationAt(tick);
     }
     this.setupDone = true;
   }
@@ -153,6 +164,7 @@ export class Player {
     this.onStart?.();
     this.needCurveState = true;
     this.transportJump = true;
+    this.automationJump = true;
     this.schedule();
     this.timer = setInterval(() => this.schedule(), TICK_MS);
     this.changed();
@@ -167,9 +179,44 @@ export class Player {
     this.engine?.transport?.([{ ...this.transportAt(this.song(), tick, this.now()), playing: false }]);
     this.engine?.panic();
     if (this.engine) for (const ev of curveResetEvents(this.song(), this.stripOf)) this.engine.now(ev);
+    // The engine froze its lanes where they were; they stay there, as the song is there.
+    this.automationAt(tick);
     this.held.clear();
     this.changed();
     this.onStop?.();
+  }
+
+  /**
+   * Stopped (F2.4): every lane at its value where the song is, and lanes that are gone cleared, so
+   * the engine never keeps automation the song no longer has. Called with the setup and on stop.
+   */
+  private automationAt(tick: number): void {
+    const resolvers = this.automationResolvers?.() ?? null;
+    if (!resolvers || !this.engine) return;
+    const lanes = automationLanes(this.song(), resolvers);
+    const now = this.now();
+    this.sendAutomation(
+      lanes.map((l) => ({ target: l.target, db: l.db, reset: true, points: [{ time: now, value: pointsBetween(l, tick, tick)[0]!.value }] })),
+      lanes.map((l) => l.target),
+    );
+  }
+
+  private sendAutomation(lanes: AutomationAt[], current: EngineAutomationTarget[]): void {
+    const keep = new Set(current.map(targetKey));
+    const out = [...lanes];
+    for (const [key, target] of this.lanesSent) if (!keep.has(key)) out.push({ target, clear: true });
+    this.lanesSent = new Map(current.map((t) => [targetKey(t), t]));
+    if (out.length) this.engine?.automation?.(out);
+  }
+
+  /** Stopped: the engine's lanes follow the song as it is now, at the cursor. Playing, the next window does it. */
+  syncAutomation(): void {
+    if (!this.playing) this.automationAt(Math.max(0, this.song().context.cursor));
+  }
+
+  /** The engine restarted, or the routing changed: it has no lanes now. */
+  forgetAutomation(): void {
+    this.lanesSent.clear();
   }
 
   private stopTimer(): void {
@@ -274,6 +321,9 @@ export class Player {
     if (horizon <= this.done) return;
     const events: { time: number; ev: SynthEvent }[] = [];
     const transport: TransportAt[] = [];
+    const automation: AutomationAt[] = [];
+    const resolvers = this.automationResolvers?.() ?? null;
+    const lanes = resolvers ? automationLanes(song, resolvers) : [];
     const at = (linear: number) => this.timeAt(linear);
 
     // Count-in: clicks only, before the song starts (linear ticks from -countIn to 0).
@@ -300,6 +350,16 @@ export class Player {
           this.needCurveState = false;
         }
         for (const e of noteEvents(song, piece.from, piece.to, this.loop?.end, this.stripOf)) events.push({ time: at(base + e.tick), ev: e.ev });
+        // F2.4: each lane's points in the piece, with its value at both ends (shared/automation.ts).
+        if (piece.to > piece.from)
+          for (const lane of lanes)
+            automation.push({
+              target: lane.target,
+              db: lane.db,
+              ...(this.automationJump ? { reset: true } : {}),
+              points: pointsBetween(lane, piece.from, piece.to).map((p) => ({ time: at(base + p.tick), value: p.value })),
+            });
+        if (piece.to > piece.from) this.automationJump = false;
         // The plugins' transport (F2.2, 04/11/2026): where the piece starts (playback start, loop
         // back) and every quarter note in it, so a plugin knows it plays, at which tempo and where.
         let firstBeat = Math.ceil(piece.from / PPQ) * PPQ;
@@ -314,12 +374,14 @@ export class Player {
         if (this.loop && piece.to >= this.loop.end) {
           this.needCurveState = true;
           this.transportJump = true;
+          this.automationJump = true;
         }
       }
       this.done = horizon;
     }
     this.engine?.sched(events);
     if (transport.length) this.engine?.transport?.(transport);
+    if (resolvers) this.sendAutomation(automation, lanes.map((l) => l.target));
     // Move the anchor up to the scheduled point: what comes next is measured from there.
     if (this.done > this.anchorLinear) {
       const time = this.timeAt(this.done);

@@ -8,6 +8,7 @@
  */
 import { CommandError, type Transaction } from "./document.js";
 import type { Insert, InsertKind, Song, TrackPlugin } from "./model.js";
+import { dropLanes, moveEffectLanes } from "./automation.js";
 
 /** A wrong effect command: the AI and the window get the message, nothing is written. */
 export class EffectError extends CommandError {}
@@ -228,6 +229,8 @@ export function addInsert(tx: Transaction, target: ChainTarget, spec: InsertSpec
 export function removeInsert(tx: Transaction, id: string): void {
   const found = findInsert(tx.song, id);
   check(!!found, `Unknown effect: ${id}`);
+  // Its automation goes with it (ESTUDIO_AUTOMATIZACION.md, A11); undoing brings both back.
+  dropLanes(tx, found.target, (k) => k.startsWith(`fx:${id}:`));
   writeChain(tx, found.target, chainOf(tx.song, found.target).filter((x) => x.id !== id));
 }
 
@@ -244,6 +247,7 @@ export function moveInsert(tx: Transaction, id: string, index: number, target?: 
   }
   const dest = [...chainOf(tx.song, to)];
   check(dest.length < MAX_INSERTS, `A chain holds at most ${MAX_INSERTS} effects`);
+  moveEffectLanes(tx, id, found.target, to);
   writeChain(tx, found.target, chainOf(tx.song, found.target).filter((x) => x.id !== id));
   dest.splice(Math.max(0, Math.min(dest.length, Math.round(index))), 0, found.insert);
   writeChain(tx, to, dest);

@@ -148,7 +148,9 @@ export function setupEvents(song: Song, soundFor: SoundResolver = () => null, st
     if (custom) out.push({ kind: "prog", ch: t.channel, prog: custom.prog, bank: custom.bank, strip });
     else if (t.program !== null && t.channel !== 9) out.push({ kind: "prog", ch: t.channel, prog: t.program, bank: 0, strip });
     out.push({ kind: "cc", ch: t.channel, cc: 7, value: Math.round(t.volume * 127), strip });
-    out.push({ kind: "cc", ch: t.channel, cc: 10, value: Math.round(64 + t.pan * 63), strip });
+    // F2.4: an automated balance is the engine strip's (shared/automation.ts); the synth stays centred.
+    const pan = t.automation?.pan ? 0 : t.pan;
+    out.push({ kind: "cc", ch: t.channel, cc: 10, value: Math.round(64 + pan * 63), strip });
     // Always sent, 0 included: a track whose reverb goes back to 0 must sound dry again.
     out.push({ kind: "cc", ch: t.channel, cc: 91, value: Math.round(reverbLevel(song, t) * 127), strip });
   }

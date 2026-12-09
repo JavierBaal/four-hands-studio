@@ -1145,6 +1145,10 @@ function registerIpc(): void {
   ipcMain.on(CH.engineTransport, (_e, points: unknown) => {
     if (!exportJob && !measuring && Array.isArray(points) && points.length) engine?.send({ type: "transport", points });
   });
+  // F2.4: the mix automation goes like the transport, and waits too while exporting or measuring.
+  ipcMain.on(CH.engineAutomation, (_e, lanes: unknown) => {
+    if (!exportJob && !measuring && Array.isArray(lanes) && lanes.length) engine?.send({ type: "automation", lanes });
+  });
   ipcMain.on(CH.engineMidi, (_e, events: EngineMidiEvent[]) => {
     if (!exportJob && !measuring && Array.isArray(events) && events.length) engine?.send({ type: "midi", events });
   });

@@ -3,7 +3,7 @@
  * stand-in that runs the core directly, for the browser harness and the interface tests.
  */
 import type { EngineBusMix, EngineInsert, EngineLevels, EngineLoad, EngineRouting, EngineStrip } from "../shared/mix.js";
-import { ENGINE_OFF, type EngineLoadResult, type EngineMidiEvent, type EnginePlugin, type EngineTransportPoint, type EnginePluginList, type EngineScanProgress, type EngineSoundsResult, type EngineStatus, type PluginFolders } from "../shared/engine.js";
+import { ENGINE_OFF, type EngineLoadResult, type EngineMidiEvent, type EnginePlugin, type EngineTransportPoint, type EngineAutomationLane, type EnginePluginList, type EngineScanProgress, type EngineSoundsResult, type EngineStatus, type PluginFolders } from "../shared/engine.js";
 import { NO_SOUND_PREFS, type SoundPrefs } from "../shared/sound-catalog.js";
 import { type LibraryCard, type LibraryCatalog, cleanCard } from "../shared/library-cards.js";
 import { SongDocument, USER, runCommands, type Song } from "@fourhands/core";
@@ -112,6 +112,8 @@ export interface Bridge {
   engineSetParam(id: string, index: number, value: number): void;
   /** F2.2 (04/11/2026): the plugins' transport, with the notes. */
   engineTransport(points: EngineTransportPoint[]): void;
+  /** F2.4: the mix automation's points (docs/audio-engine.md, 10.4). */
+  engineAutomation(lanes: EngineAutomationLane[]): void;
   /** F2.2 part C2: how many dB each of these compressors and limiters is reducing now. */
   engineReductions(ids: string[]): Promise<Record<string, number> | null>;
   /** F2.2: `reset` starts counting again; otherwise the strips' levels since then (null without engine). */
@@ -179,7 +181,7 @@ export function memoryBridge(
     /** The user's library cards at start. */
     libraries?: LibraryCard[];
   } = {},
-): Bridge & { doc: SongDocument; setAi(state: AiState): void; closed: string[]; exportState: { defaults: ExportDefaults; requests: ExportRequest[]; cancelled: boolean; stepMs: number }; engine: { loaded: Map<number, string>; midi: EngineMidiEvent[]; shown: number[]; mix: EngineStrip[]; buses: EngineBusMix[]; routing?: EngineRouting; master?: number; meters?: EngineLevels; load?: EngineLoad; inserts: Map<number, EngineInsert[]>; shownInserts: string[]; failPlugin?: string; params: Array<[string, number, number]>; reduction?: number; transport: EngineTransportPoint[] } } {
+): Bridge & { doc: SongDocument; setAi(state: AiState): void; closed: string[]; exportState: { defaults: ExportDefaults; requests: ExportRequest[]; cancelled: boolean; stepMs: number }; engine: { loaded: Map<number, string>; midi: EngineMidiEvent[]; shown: number[]; mix: EngineStrip[]; buses: EngineBusMix[]; routing?: EngineRouting; master?: number; meters?: EngineLevels; load?: EngineLoad; inserts: Map<number, EngineInsert[]>; shownInserts: string[]; failPlugin?: string; params: Array<[string, number, number]>; reduction?: number; transport: EngineTransportPoint[]; automation: EngineAutomationLane[] } } {
   const now = options.now ?? Date.now;
   const doc = new SongDocument(song, { now });
   const patchListeners = new Set<(m: PatchMessage) => void>();
@@ -203,7 +205,7 @@ export function memoryBridge(
   let outPort: string | null = null;
   const fakePlugins = options.enginePlugins;
   const engineState: EngineStatus = fakePlugins ? { state: "ready", device: "Prueba · 48000 Hz", latency: 0.02, generation: 1 } : { ...ENGINE_OFF, state: "missing" };
-  const engine: { loaded: Map<number, string>; midi: EngineMidiEvent[]; shown: number[]; mix: EngineStrip[]; buses: EngineBusMix[]; routing?: EngineRouting; master?: number; meters?: EngineLevels; load?: EngineLoad; inserts: Map<number, EngineInsert[]>; shownInserts: string[]; failPlugin?: string; params: Array<[string, number, number]>; reduction?: number; transport: EngineTransportPoint[] } = { loaded: new Map<number, string>(), midi: [], shown: [], mix: [], buses: [], inserts: new Map(), shownInserts: [], params: [], transport: [] };
+  const engine: { loaded: Map<number, string>; midi: EngineMidiEvent[]; shown: number[]; mix: EngineStrip[]; buses: EngineBusMix[]; routing?: EngineRouting; master?: number; meters?: EngineLevels; load?: EngineLoad; inserts: Map<number, EngineInsert[]>; shownInserts: string[]; failPlugin?: string; params: Array<[string, number, number]>; reduction?: number; transport: EngineTransportPoint[]; automation: EngineAutomationLane[] } = { loaded: new Map<number, string>(), midi: [], shown: [], mix: [], buses: [], inserts: new Map(), shownInserts: [], params: [], transport: [], automation: [] };
   let pluginDirs: string[] = [];
   let soundPrefs: SoundPrefs = structuredClone(NO_SOUND_PREFS);
   let catalog: LibraryCatalog = { cards: structuredClone(options.libraries ?? []) };
@@ -358,6 +360,7 @@ const libraryListeners = new Set<(c: LibraryCatalog) => void>();
     },
     engineSetParam: (id, index, value) => void engine.params.push([id, index, value]),
     engineTransport: (points) => void engine.transport.push(...structuredClone(points)),
+    engineAutomation: (lanes) => void engine.automation.push(...structuredClone(lanes)),
     engineReductions: async (ids) => (engine.reduction === undefined ? null : Object.fromEntries(ids.map((id) => [id, engine.reduction!]))),
     engineShowInsert: async (id) => {
       engine.shownInserts.push(id);

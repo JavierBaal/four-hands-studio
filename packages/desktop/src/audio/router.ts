@@ -5,12 +5,15 @@
  * and splits by track (A2: by the track's strip, `ev.strip`, or its channel without one). Program changes never go out (they would change the preset loaded in the
  * other program); notes, pedal, expression, modulation, volume, pan and reverb send do.
  */
-import { type EngineMidiEvent, type EngineTransportPoint, SOUNDS_SLOT } from "../shared/engine.js";
+import { type EngineAutomationLane, type EngineMidiEvent, type EngineTransportPoint, SOUNDS_SLOT } from "../shared/engine.js";
 import type { SynthEvent } from "../shared/messages.js";
 
 /** What the player plays through: the synth itself, or this router around it. */
 /** A transport point at an audio time (the player's clock), before the router turns it into a delay. */
 export type TransportAt = Omit<EngineTransportPoint, "delay"> & { time: number };
+
+/** An automation lane's points at audio times (F2.4), before the router turns them into delays. */
+export type AutomationAt = Omit<EngineAutomationLane, "points"> & { points?: Array<{ time: number; value: number }> };
 
 export interface SoundOut {
   readonly ctx: { readonly currentTime: number };
@@ -19,6 +22,8 @@ export interface SoundOut {
   panic(): void;
   /** Where the song is, for the engine's plugins (F2.2, 04/11/2026). Optional: only the engine needs it. */
   transport?(points: TransportAt[]): void;
+  /** The mix automation (F2.4); only the engine needs it. */
+  automation?(lanes: AutomationAt[]): void;
 }
 
 /** A MIDI output port (Web MIDI's MIDIOutput has this shape). */
@@ -69,6 +74,8 @@ export interface EnginePort {
   midi(events: EngineMidiEvent[]): void;
   /** The transport for the plugins; an engine without it ignores it. */
   transport?(points: EngineTransportPoint[]): void;
+  /** F2.4: the mix automation's points (docs/audio-engine.md, 10.4). */
+  automation?(lanes: EngineAutomationLane[]): void;
   panic(): void;
   /** Seconds from the engine receiving a note to its speakers. */
   latency(): number;
@@ -211,6 +218,17 @@ export class SoundRouter implements SoundOut {
     const nowSec = this.ctx.currentTime;
     const shift = (this.options.delayMs?.() ?? 0) / 1000 - engine.latency();
     engine.transport(points.map(({ time, ...p }) => ({ ...p, delay: Math.max(0, time - nowSec + shift) })));
+  }
+
+  /** The automation goes like the transport: with the notes' shift, so a fade starts with its bar. */
+  automation(lanes: AutomationAt[]): void {
+    const engine = this.options.engine?.() ?? this.options.builtin?.() ?? null;
+    if (!engine?.automation || lanes.length === 0) return;
+    const nowSec = this.ctx.currentTime;
+    const shift = (this.options.delayMs?.() ?? 0) / 1000 - engine.latency();
+    engine.automation(
+      lanes.map(({ points, ...lane }) => (points ? { ...lane, points: points.map(({ time, value }) => ({ delay: Math.max(0, time - nowSec + shift), value })) } : lane)),
+    );
   }
 
   panic(): void {

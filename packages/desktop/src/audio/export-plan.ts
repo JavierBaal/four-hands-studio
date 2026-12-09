@@ -6,7 +6,8 @@
  */
 import { type Song, PPQ, barAt, barStart, bpmAt, secondsBetween, songEnd } from "@fourhands/core";
 import type { SynthEvent } from "../shared/messages.js";
-import { type EngineMidiEvent, type EngineTransportPoint, SOUNDS_SLOT } from "../shared/engine.js";
+import { type EngineAutomationLane, type EngineMidiEvent, type EngineTransportPoint, SOUNDS_SLOT } from "../shared/engine.js";
+import { type AutomationResolvers, automationLanes, pointsBetween } from "../shared/automation.js";
 import type { ExportPlan, ExportRangeKind } from "../shared/export.js";
 import { engineBytes, soundsBytes } from "./router.js";
 import { type SoundResolver, type StripResolver, curveStateEvents, noteEvents, setupEvents } from "./schedule.js";
@@ -38,6 +39,8 @@ export interface ExportRouting {
   external: ReadonlySet<number>;
   /** The metronome's strip (its program goes in the setup, as in playback; it never plays). */
   metronomeStrip?: number;
+  /** F2.4: where each automation lane goes in the engine. Absent: no automation in the file. */
+  automation?: AutomationResolvers;
 }
 
 /** The range's events and transport, and its length in seconds (with the tempo map). */
@@ -77,7 +80,16 @@ export function exportMessages(song: Song, range: ExportRange, routing: ExportRo
   // Where the song is for the plugins: the start, then every quarter note.
   const transport: EngineTransportPoint[] = [transportAt(song, range.from, 0)];
   for (let tick = Math.floor(range.from / PPQ) * PPQ + PPQ; tick < range.to; tick += PPQ) transport.push(transportAt(song, tick, at(tick)));
-  return { midi, transport, seconds: secondsBetween(song, range.from, range.to) };
+  // F2.4: every lane's points in the range, the same lines as in playback (shared/automation.ts).
+  const automation: EngineAutomationLane[] = routing.automation
+    ? automationLanes(song, routing.automation).map((lane) => ({
+        target: lane.target,
+        db: lane.db,
+        reset: true,
+        points: pointsBetween(lane, range.from, range.to).map((p) => ({ delay: at(p.tick), value: p.value })),
+      }))
+    : [];
+  return { midi, transport, ...(automation.length ? { automation } : {}), seconds: secondsBetween(song, range.from, range.to) };
 }
 
 /** Engine messages are framed one by one: a long song goes in pieces. */

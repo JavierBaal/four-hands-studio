@@ -233,6 +233,7 @@ export const CH = {
   engineSetParam: "fh:engine-set-param",
   engineReductions: "fh:engine-reductions",
   engineTransport: "fh:engine-transport",
+  engineAutomation: "fh:engine-automation",
   builtinSounds: "fh:builtin-sounds",
   folders: "fh:folders",
   openFolder: "fh:open-folder",

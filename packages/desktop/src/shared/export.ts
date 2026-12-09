@@ -2,7 +2,7 @@
  * Export to WAV and MP3 (F2.4, docs/audio-engine.md, 10): what the window asks for and what it
  * gets back. The engine renders the song offline; the main process writes the files.
  */
-import type { EngineMidiEvent, EngineTransportPoint } from "./engine.js";
+import type { EngineAutomationLane, EngineMidiEvent, EngineTransportPoint } from "./engine.js";
 import type { EngineStem, StemKey } from "./stems.js";
 
 export type ExportRangeKind = "song" | "loop";
@@ -26,6 +26,8 @@ export const EXPORT_TAIL_SECONDS = 10;
 export interface ExportPlan {
   midi: EngineMidiEvent[];
   transport: EngineTransportPoint[];
+  /** F2.4: the mix automation, every point of the range (docs/audio-engine.md, 10.4). Absent: none. */
+  automation?: EngineAutomationLane[] | undefined;
   /** The range's length; the tail comes after. */
   seconds: number;
   /** The stems, for the engine (stemPlan), and whether they add up to the mix (checkSum). */

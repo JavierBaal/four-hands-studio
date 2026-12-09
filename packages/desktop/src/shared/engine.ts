@@ -76,6 +76,31 @@ export interface EngineTransportPoint {
   bar: number;
 }
 
+/**
+ * F2.4 (docs/audio-engine.md, 10.4): what an automation lane moves, as the engine names it. `strip`
+ * for a track's fader, balance or send; `bus` for a bus's; `to` the bus a send goes to; for a
+ * parameter, the insert's `id` (an own effect's parameter by `name`, a plugin's by `index`) or, for
+ * an instrument plugin, its `slot` and `index`.
+ */
+export type EngineAutomationTarget =
+  | { kind: "gain" | "pan"; strip: number }
+  | { kind: "send"; strip: number; to: number }
+  | { kind: "busGain" | "busPan"; bus: number }
+  | { kind: "busSend"; bus: number; to: number }
+  | { kind: "master" }
+  | { kind: "param"; id: string; name: string }
+  | { kind: "param"; id: string; index: number }
+  | { kind: "param"; slot: number; index: number };
+
+/** Points of a lane, `delay` seconds ahead like the notes; `reset` drops the ones still queued, `clear` ends the lane. */
+export interface EngineAutomationLane {
+  target: EngineAutomationTarget;
+  db?: boolean;
+  reset?: boolean;
+  clear?: boolean;
+  points?: Array<{ delay: number; value: number }>;
+}
+
 /** What a load gives back: the plugin's name, or why it could not load. */
 export type EngineLoadResult = { ok: true; name: string } | { ok: false; error: string };
 

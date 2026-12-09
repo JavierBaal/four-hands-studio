@@ -150,6 +150,8 @@ export class ExportJob {
     // The whole song, timed from its start (the engine waits for "export" to play it).
     for (const events of chunks(r.plan.midi)) engine.send({ type: "midi", events });
     for (const points of chunks(r.plan.transport)) engine.send({ type: "transport", points });
+    // F2.4: the mix automation, every point of the range (docs/audio-engine.md, 10.4).
+    for (const lanes of chunks(r.plan.automation ?? [])) engine.send({ type: "automation", lanes });
 
     const total = r.plan.seconds;
     let stop = () => {};

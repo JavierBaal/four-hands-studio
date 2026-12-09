@@ -28,6 +28,7 @@ import {
   sameAuthorship,
   TRACK_COLOR_COUNT,
 } from "./model.js";
+import { dropLanes } from "./automation.js";
 
 // ---------------------------------------------------------------------------
 // Validation
@@ -268,6 +269,7 @@ export function updateTrack(tx: Transaction, id: string, changes: TrackChanges):
   if (changes.name !== undefined) check(changes.name.trim().length > 0, "A track needs a name");
   if (changes.color !== undefined) checkColor(changes.color);
   const { sound, output, plugin, library, ...rest } = changes;
+  const pluginBefore = track.plugin?.id;
   if (library) {
     check(library.id.trim().length > 0 && library.name.trim().length > 0, "A library card needs its id and name");
     if (JSON.stringify(track.library) !== JSON.stringify(library)) tx.set(["tracks", id, "library"], { id: library.id, name: library.name });
@@ -294,6 +296,9 @@ export function updateTrack(tx: Transaction, id: string, changes: TrackChanges):
   for (const [field, value] of Object.entries(rest)) {
     if (value !== undefined && track[field as keyof Track] !== value) tx.set(["tracks", id, field], value);
   }
+  // Another instrument, or none: the old one's parameter lanes mean nothing to it (A11).
+  const after = tx.song.tracks[id]!;
+  if (after.output !== "plugin" || after.plugin?.id !== pluginBefore) dropLanes(tx, id, (k) => k.startsWith("inst:"));
 }
 
 /** Removes a track and all its notes. */

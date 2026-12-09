@@ -24,6 +24,7 @@ import { activeTrack } from "./context.js";
 import { barRange } from "./music.js";
 import type { Replica } from "./replica.js";
 import { checkSum, stemPlan, type StemKey } from "../shared/stems.js";
+import { type AutomationResolvers, automationSignature } from "../shared/automation.js";
 
 export type SoundStatus = "loading" | "ready" | "none" | "error";
 
@@ -126,6 +127,7 @@ export class AudioLayer {
   /** F2.2 part D: each bus's place in the engine, and the routing last sent (with its engine run). */
   private buses = new BusMap();
   private routingSent = "";
+  private automationSig = "";
   private stripReset: number[] = [];
   private engineLoading = new Set<string>();
   private engineRefused = new Set<string>();
@@ -157,6 +159,8 @@ export class AudioLayer {
   ) {
     this.player = new Player(() => this.heard());
     this.player.stripOf = (t) => this.stripOf(t);
+    // F2.4: where each automation lane goes in the engine; without the engine, no automation.
+    this.player.automationResolvers = () => (this.engineStatus.state === "ready" ? this.automationResolvers() : null);
     // Hidden window: send the notes further ahead, in case its timers slow down anyway.
     if (typeof document !== "undefined") {
       const follow = () => (this.player.lookahead = document.hidden ? HIDDEN_LOOKAHEAD : 0.2);
@@ -205,7 +209,7 @@ export class AudioLayer {
       this.syncStrips();
       const sig = this.replica.song.trackOrder.map((id) => {
         const tr = this.replica.song.tracks[id];
-        return tr ? `${this.stripOf(tr)}:${tr.output ?? ""}:${tr.channel}:${tr.program}:${tr.volume}:${tr.pan}:${reverbLevel(this.replica.song, tr)}:${tr.sound ? `${tr.sound.bank}/${tr.sound.bankMSB}/${tr.sound.program}` : ""}` : "";
+        return tr ? `${this.stripOf(tr)}:${tr.output ?? ""}:${tr.channel}:${tr.program}:${tr.volume}:${tr.pan}${tr.automation?.pan ? "A" : ""}:${reverbLevel(this.replica.song, tr)}:${tr.sound ? `${tr.sound.bank}/${tr.sound.bankMSB}/${tr.sound.program}` : ""}` : "";
       }).join("|");
       // F2.2 part B: mute, solo and the master fader go to the engine (they do not re-set the player);
       // part D: so do the buses and where every track goes.
@@ -224,6 +228,12 @@ export class AudioLayer {
       this.mixSignature = mixSig;
       // F2.2 part C: the chains that changed go to the engine.
       this.syncInserts();
+      // F2.4: stopped, the engine gets every lane at the cursor (and loses the ones that went).
+      const autoSig = automationSignature(song);
+      if (autoSig !== this.automationSig) {
+        this.automationSig = autoSig;
+        this.player.syncAutomation();
+      }
       if (sig !== this.trackSignature) {
         this.trackSignature = sig;
         this.sendMix();
@@ -347,11 +357,13 @@ export class AudioLayer {
     }
     if (status.state === "ready") {
       // A new engine starts with neutral strips: it gets the song's mix and effects again.
+      if (status.generation !== this.insertsGeneration) this.player.forgetAutomation();
       this.sendMix();
       this.syncInserts(status.generation !== this.insertsGeneration);
       this.insertsGeneration = status.generation;
       this.ensurePlugins();
       this.ensureEngineSounds();
+      this.player.syncAutomation();
     }
     // It stopped by itself (a plugin crashed it): start it again with the plugins of the song.
     if (status.state === "failed" && was === "ready") {
@@ -434,6 +446,7 @@ export class AudioLayer {
       plugin: this.pluginStrips(),
       external: this.externalStrips(),
       metronomeStrip: this.strips.of(METRONOME_KEY, 15),
+      automation: this.automationResolvers(),
     });
     // Stems (F2.4, second part): which strip or bus each one is, in the engine.
     if (stems && stems.keys.length) {
@@ -490,6 +503,18 @@ export class AudioLayer {
     this.buses.sync([...ids]);
   }
 
+  /** F2.4: where each lane of the song heard goes in the engine (shared/automation.ts). */
+  private automationResolvers(): AutomationResolvers {
+    const song = this.heard();
+    return {
+      stripOf: (id) => {
+        const t = song.tracks[id];
+        return t && t.output !== "external" ? this.stripOf(t) : null;
+      },
+      busIndex: (id) => this.busIndexOf(id),
+    };
+  }
+
   /** A bus's place in the engine (-1: none). */
   busIndexOf(id: string): number {
     if (this.buses.of(id) < 0) this.syncBuses();
@@ -517,8 +542,11 @@ export class AudioLayer {
     }
     // Strips whose track went (or now sounds outside): their chain goes.
     for (const strip of this.chainsSent.keys()) if (!want.has(strip)) want.set(strip, []);
+    // F2.4: an own effect's parameter whose lane went needs its value again (the engine kept the
+    // lane's last one): the automated parameters are part of what was sent.
+    const automated = automationSignature(song);
     for (const [strip, chain] of want) {
-      const sig = JSON.stringify(chain);
+      const sig = JSON.stringify(chain) + (chain.some((x) => automated.includes(`fx:${x.id}:`)) ? automated : "");
       const was = this.chainsSent.get(strip);
       if (was === sig || (was === undefined && chain.length === 0)) continue;
       if (chain.length === 0) this.chainsSent.delete(strip);
@@ -673,6 +701,7 @@ export class AudioLayer {
     return {
       midi: (events) => this.bridge.engineMidi(events),
       transport: (points) => this.bridge.engineTransport(points),
+      automation: (lanes) => this.bridge.engineAutomation(lanes),
       panic: () => this.bridge.enginePanic(),
       latency: () => this.engineStatus.latency ?? 0,
     };
