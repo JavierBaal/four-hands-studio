@@ -168,6 +168,8 @@ public:
         std::vector<std::pair<juce::String, double>> params;
         /** DI3: the strip whose notes its detector listens to (-1: its own input). */
         int keyStrip = -1;
+        /** What of them makes the key (kKeyVelocity | kKeyExpression by default). */
+        int keyFlags = 3;
     };
     /** Strip -1 (or kStrips) is the master; kBusChain + n, bus n (F2.2 part D). */
     static constexpr int kMasterChain = kStrips;
@@ -404,8 +406,13 @@ private:
     struct KeySource
     {
         std::array<juce::uint8, 128> held {};
+        /** The strip's expression (CC11) and modulation (CC1), 0–127, as they reach the key. */
+        int expression = 127, modulation = 127;
+        /** kKeyVelocity, kKeyExpression, kKeyModulation: what makes the level (the consejo, 10/12/2026). */
+        int flags = 3;
         float level = 0;
         std::vector<float> buffer;
+        void update();
     };
     static constexpr double kKeyAheadSeconds = 0.010;
     void fillKeys (juce::int64 start, int numSamples);

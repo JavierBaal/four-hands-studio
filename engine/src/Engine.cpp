@@ -1865,28 +1865,60 @@ void Engine::endExport()
 // -----------------------------------------------------------------------------
 // Insert effects (F2.2 part C)
 
+void Engine::KeySource::update()
+{
+    // The consejo (10/12/2026): what the listener hears of the notes is their velocity and, as the
+    // score writes dynamics in orchestral libraries, their expression (CC11) and, where the
+    // library's card says CC1 makes the dynamics, their modulation. A crescendo on one long note
+    // moves the key.
+    int loudest = 0;
+    for (auto v : held)
+        loudest = juce::jmax (loudest, (int) v);
+    if (loudest == 0)
+    {
+        level = 0;
+        return;
+    }
+    float l = (flags & kKeyVelocity) != 0 ? (float) loudest / 127.0f : 1.0f;
+    if ((flags & kKeyExpression) != 0)
+        l *= (float) expression / 127.0f;
+    if ((flags & kKeyModulation) != 0)
+        l *= (float) modulation / 127.0f;
+    level = l;
+}
+
 void Engine::fillKeys (juce::int64 start, int numSamples)
 {
     const auto ahead = (juce::int64) std::llround (kKeyAheadSeconds * sampleRate);
-    // The notes of the key strips that reach the key in this block (their time less the advance),
-    // in time order: each changes the key from its sample on.
+    // The notes and expression of the key strips that reach the key in this block (their time less
+    // the advance), in time order: each changes the key from its sample on.
     struct Change
     {
         int offset;
         int strip;
-        int note;
-        int velocity;
+        int kind; // 0 note, 11 expression, 1 modulation
+        int number;
+        int value;
     };
     std::vector<Change> changes;
     for (auto& e : pending)
     {
-        if (e.keyed || ! (e.message.isNoteOn() || e.message.isNoteOff()))
+        if (e.keyed)
+            continue;
+        const auto& m = e.message;
+        const bool note = m.isNoteOn() || m.isNoteOff();
+        const bool cc = m.isController() && (m.getControllerNumber() == 11 || m.getControllerNumber() == 1);
+        if (! note && ! cc)
             continue;
         const int strip = e.slot == kSoundsSlot ? e.strip : e.slot;
         if (keys.find (strip) == keys.end() || e.at - ahead >= start + numSamples)
             continue;
         e.keyed = true;
-        changes.push_back ({ (int) juce::jlimit<juce::int64> (0, numSamples - 1, e.at - ahead - start), strip, e.message.getNoteNumber(), e.message.isNoteOn() ? e.message.getVelocity() : 0 });
+        const int offset = (int) juce::jlimit<juce::int64> (0, numSamples - 1, e.at - ahead - start);
+        if (note)
+            changes.push_back ({ offset, strip, 0, m.getNoteNumber(), m.isNoteOn() ? m.getVelocity() : 0 });
+        else
+            changes.push_back ({ offset, strip, m.getControllerNumber(), 0, m.getControllerValue() });
     }
     std::stable_sort (changes.begin(), changes.end(), [] (const Change& a, const Change& b) { return a.offset < b.offset; });
     for (auto& [strip, k] : keys)
@@ -1900,11 +1932,13 @@ void Engine::fillKeys (juce::int64 start, int numSamples)
                 continue;
             std::fill (k.buffer.begin() + at, k.buffer.begin() + c.offset, k.level);
             at = c.offset;
-            k.held[(size_t) (c.note & 127)] = (juce::uint8) c.velocity;
-            int loudest = 0;
-            for (auto v : k.held)
-                loudest = juce::jmax (loudest, (int) v);
-            k.level = (float) loudest / 127.0f;
+            if (c.kind == 0)
+                k.held[(size_t) (c.number & 127)] = (juce::uint8) c.value;
+            else if (c.kind == 11)
+                k.expression = c.value;
+            else
+                k.modulation = c.value;
+            k.update();
         }
         std::fill (k.buffer.begin() + at, k.buffer.begin() + numSamples, k.level);
     }
@@ -2042,6 +2076,7 @@ std::vector<std::pair<juce::String, juce::String>> Engine::setChain (int strip, 
         }
         x->bypass.store (spec.bypass);
         x->keyStrip.store (juce::isPositiveAndBelow (spec.keyStrip, kStrips) ? spec.keyStrip : -1);
+        x->keyFlags.store (spec.keyFlags & 7);
         if (x->own != nullptr)
             for (const auto& [name, value] : spec.params)
                 x->own->setParam (name, value);
@@ -2085,8 +2120,11 @@ std::vector<std::pair<juce::String, juce::String>> Engine::setChain (int strip, 
                     if (const int k = x->keyStrip.load(); k >= 0)
                     {
                         auto found = keys.find (k);
-                        nextKeys[k] = found != keys.end() ? std::move (found->second) : KeySource {};
+                        if (nextKeys.find (k) == nextKeys.end())
+                            nextKeys[k] = found != keys.end() ? std::move (found->second) : KeySource {};
                         nextKeys[k].buffer.resize ((size_t) juce::jmax (blockSize, 8192));
+                        nextKeys[k].flags = x->keyFlags.load();
+                        nextKeys[k].update();
                     }
         std::swap (keys, nextKeys);
     }

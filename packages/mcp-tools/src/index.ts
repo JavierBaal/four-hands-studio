@@ -15,7 +15,7 @@
 import { z } from "zod";
 
 /** Bumped whenever a tool, its parameters or its meaning changes. The app refuses other bridges. */
-export const TOOLS_VERSION = 31;
+export const TOOLS_VERSION = 32;
 
 /**
  * Track colours by name (H3.2). The app's palette (desktop/src/shared/track-colors.ts) has the same
@@ -727,7 +727,7 @@ export const TOOLS: readonly ToolDefinition[] = [
       "'delay' (repeats synced to the song's tempo: 'Note: 1/8 dotted', '1/4 triplet'…, or 'Sync: off' and 'Time: 300 ms'; feedback, mix, low and high cut on the repeats, ping-pong). " +
       "For mastering (or a bus): 'multiband' (three bands, four with '4 bands: on'; crossovers, and per band threshold, ratio, attack, release, gain, solo and bypass, e.g. 'Low threshold: -24 dB', 'Low ratio: 2'; it starts gentle, 1.5:1 at -12 dB), " +
       "'width' (stereo width per band, 0 % mono to 200 %, and 'Mono below: on' with its frequency, for the lows in the centre), " +
-      "A compressor or an EQ with dynamic bands can listen to another track's notes instead of its own sound: 'Listen to: Melody' (or 'Listen to: own'); it acts a little before each note, as the score is known. The way to make the accompaniment step aside when the melody plays: a compressor with 'Range: 3 dB'. " +
+      "A compressor or an EQ with dynamic bands can listen to another track's notes instead of its own sound: 'Listen to: Melody' (or 'Listen to: own'); it acts a little before each note, as the score is known, and follows the notes' velocity and expression (CC11), and CC1 where the library card says it makes the dynamics, so a crescendo written with CC11 moves it too. The way to make the accompaniment step aside when the melody plays: a compressor with 'Range: 3 dB'. " +
       "'saturation' ('Character: Tape' or 'Tube', drive, tone -100 dark to +100 bright, mix, output, 'Auto gain' on by default so With / Without is not louder). " +
       "Or a plugin effect by its name, as list_instruments lists the user's plugins (e.g. 'Pro-Q 3', 'Valhalla VintageVerb'). " +
       "It starts neutral (an EQ flat, a compressor at -18 dB 3:1): shape it with set_effect. Prefer fixing the arrangement when that is the cause; " +

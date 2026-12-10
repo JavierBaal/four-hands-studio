@@ -1,6 +1,6 @@
 {
   "name": "@fourhands/bridge",
-  "version": "0.18.0",
+  "version": "0.19.0",
   "license": "MIT",
   "private": true,
   "description": "Four Hands bridge: stdio MCP server packaged as a Claude Desktop extension (.mcpb) that talks to the open app over a local WebSocket.",
