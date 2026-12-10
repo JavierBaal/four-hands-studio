@@ -7,7 +7,7 @@
  * kept with the song by the app, like an instrument's (F2.1). The engine only makes the sound.
  */
 import { CommandError, type Transaction } from "./document.js";
-import type { Insert, InsertKind, Song, TrackPlugin } from "./model.js";
+import type { Insert, InsertKind, Sidechain, Song, TrackPlugin } from "./model.js";
 import { dropLanes, moveEffectLanes } from "./automation.js";
 
 /** A wrong effect command: the AI and the window get the message, nothing is written. */
@@ -63,6 +63,14 @@ export const NOTE_VALUES: ReadonlyArray<{ id: string; beats: number; es: string;
 const pct = (id: string, name: string, d: number): ParamDef => ({ id, name, unit: "%", min: 0, max: 100, default: d });
 const q = (id: string, name: string, d: number): ParamDef => ({ id, name, unit: "Q", min: 0.3, max: 10, default: d, log: true });
 
+/** The EQ's gain bands that can be dynamic, with the names their parameters read with. */
+export const DYNAMIC_BANDS: ReadonlyArray<readonly [string, string]> = [
+  ["low", "Low shelf"],
+  ["lowMid", "Low-mid"],
+  ["highMid", "High-mid"],
+  ["high", "High shelf"],
+];
+
 /** The own effects (docs/audio-engine.md, decisión 10): simple, and enough without paid plugins. */
 export const OWN_EFFECTS: Record<Exclude<InsertKind, "plugin">, { name: { es: string; en: string }; params: ParamDef[] }> = {
   eq: {
@@ -83,6 +91,19 @@ export const OWN_EFFECTS: Record<Exclude<InsertKind, "plugin">, { name: { es: st
       db("highGain", "High shelf gain", -18, 18, 0),
       on("highCut", "High cut", 0),
       hz("highCutFreq", "High cut freq", 2000, 20000, 16000),
+      // ESTUDIO_DINAMICAS.md, 4.1: each gain band can be dynamic. Static by default, so songs from
+      // before sound the same; automatic threshold, attack and release until the user opens them.
+      ...DYNAMIC_BANDS.flatMap(([b, name]) => [
+        on(`${b}Dyn`, `${name} dynamic`, 0),
+        db(`${b}Range`, `${name} range`, -18, 18, -6),
+        on(`${b}Auto`, `${name} auto`, 1),
+        db(`${b}Threshold`, `${name} threshold`, -60, 0, -24),
+        ms(`${b}Attack`, `${name} attack`, 0.5, 200, 10),
+        ms(`${b}Release`, `${name} release`, 10, 2000, 150),
+        on(`${b}Free`, `${name} free trigger`, 0),
+        hz(`${b}TrigLow`, `${name} trigger low cut`, 20, 20000, 100),
+        hz(`${b}TrigHigh`, `${name} trigger high cut`, 20, 20000, 8000),
+      ]),
     ],
   },
   compressor: {
@@ -94,6 +115,23 @@ export const OWN_EFFECTS: Record<Exclude<InsertKind, "plugin">, { name: { es: st
       ms("release", "Release", 10, 1000, 120),
       db("knee", "Knee", 0, 12, 6),
       db("makeup", "Makeup gain", 0, 24, 0),
+      // ESTUDIO_DINAMICAS.md, 4.3: parallel mix, a cap on the reduction, hold and an RMS detector.
+      // Their defaults sound as before (100 %, 48 dB is no cap, no hold, peak).
+      pct("mix", "Mix", 100),
+      db("range", "Range", 0, 48, 48),
+      { id: "hold", name: "Hold", unit: "ms", min: 0, max: 500, default: 0 },
+      {
+        id: "detector",
+        name: "Detector",
+        unit: "choice",
+        min: 0,
+        max: 1,
+        default: 0,
+        choices: [
+          { id: "peak", es: "Pico", en: "Peak" },
+          { id: "rms", es: "RMS", en: "RMS" },
+        ],
+      },
     ],
   },
   limiter: {
@@ -352,7 +390,12 @@ export interface InsertChanges {
    * before (kept only the first time, so undoing it all goes back to the plugin as it was).
    */
   pluginParams?: Record<string, { value: number; base: number }>;
+  /** ESTUDIO_DINAMICAS.md, 4.2: where the detector listens; null back to its own input. */
+  sidechain?: Sidechain | null;
 }
+
+/** The effects whose detector can listen to another track (ESTUDIO_DINAMICAS.md, 4.2). */
+export const SIDECHAIN_KINDS: ReadonlyArray<InsertKind> = ["compressor", "eq"];
 
 export function updateInsert(tx: Transaction, id: string, changes: InsertChanges): void {
   const found = findInsert(tx.song, id);
@@ -384,6 +427,18 @@ export function updateInsert(tx: Transaction, id: string, changes: InsertChanges
     }
     next.pluginParams = values;
     next.pluginBase = base;
+  }
+  if (changes.sidechain !== undefined) {
+    if (changes.sidechain === null) delete next.sidechain;
+    else {
+      const sc = changes.sidechain;
+      check(SIDECHAIN_KINDS.includes(next.kind), "Only a compressor or an EQ can listen to another track");
+      // DI3: the notes first; listening to another track's sound (DI3b) comes later.
+      check(sc.by === "notes", sc.by === "audio" ? "Listening to another track's sound is not built yet: listen to its notes" : `Invalid sidechain: ${sc.by}`);
+      check(!!tx.song.tracks[sc.from], tx.song.buses?.[sc.from] ? "Only a track has notes to listen to" : `Unknown track: ${sc.from}`);
+      check(found.target !== sc.from, "An effect cannot listen to its own track");
+      next.sidechain = { from: sc.from, by: sc.by };
+    }
   }
   if (JSON.stringify(next) === JSON.stringify(found.insert)) return;
   const chain = [...chainOf(tx.song, found.target)];

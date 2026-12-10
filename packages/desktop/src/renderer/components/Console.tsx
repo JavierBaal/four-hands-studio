@@ -229,6 +229,7 @@ const FX_DRAG = "application/x-fourhands-effect";
 function FxChain({ audio, target, inserts, narrow }: { audio: AudioLayer; target: string; inserts: readonly Insert[]; narrow: boolean }) {
   const { t, lang } = useApp();
   const actions = useActions();
+  const song = useSong();
   useSyncExternalStore(actions.subscribe, actions.getVersion);
   const [over, setOver] = useState<number | null>(null);
   if (narrow) {
@@ -312,6 +313,12 @@ function FxChain({ audio, target, inserts, narrow }: { audio: AudioLayer; target
             onDrop={drop(i)}
           >
             <span className="cslotname">{name}</span>
+            {/* ESTUDIO_DINAMICAS.md, 6: whose notes it listens to, at a glance. */}
+            {x.sidechain && (
+              <span className="cslotkey" title={`${t("fxDetectorNotes")} ${song.tracks[x.sidechain.from]?.name ?? x.sidechain.from}`}>
+                ←
+              </span>
+            )}
           </div>
         );
       })}

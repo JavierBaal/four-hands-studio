@@ -591,6 +591,8 @@ juce::var Link::handle (const juce::var& m, Connection& from)
                 spec.kind = c["kind"].toString();
                 spec.pluginId = c["plugin"].toString();
                 spec.bypass = (bool) c["bypass"];
+                // DI3: { keyStrip: n } listens to that strip's notes.
+                spec.keyStrip = c.hasProperty ("keyStrip") ? (int) c["keyStrip"] : -1;
                 if (auto* params = c["params"].getDynamicObject())
                     for (const auto& p : params->getProperties())
                         spec.params.push_back ({ p.name.toString(), (double) p.value });

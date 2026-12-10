@@ -34,6 +34,13 @@ public:
     /** The multiband's reduction in one band (0-based), in dB; 0 for the others. */
     virtual float bandReduction (int /*band*/) const { return 0.0f; }
     /**
+     * DI3 (ESTUDIO_DINAMICAS.md, 4.2): the key its detector listens to in the next `process`, one
+     * level (0–1) per sample (the notes of another track); null: its own input. Audio thread.
+     */
+    virtual void setKey (const float* /*key*/) {}
+    /** A dynamic EQ band's gain now ("lowMid"…), in dB, signed (ESTUDIO_DINAMICAS.md, 4.1). */
+    virtual float dynamicGain (const juce::String& /*band*/) const { return 0.0f; }
+    /**
      * The multiband's reduction per band since the last call, while there was sound: mean and most,
      * in dB (for analyze_mix, MA5). Empty for the others. Message thread; it starts counting again.
      */
@@ -54,6 +61,8 @@ struct Insert
     std::unique_ptr<juce::AudioPluginInstance> plugin;
     juce::String pluginId;
     std::atomic<bool> bypass { false };
+    /** DI3 (ESTUDIO_DINAMICAS.md, 4.2): the strip whose notes its detector listens to; -1: its own input. */
+    std::atomic<int> keyStrip { -1 };
     std::unique_ptr<juce::DocumentWindow> window;
 
     int latency() const;

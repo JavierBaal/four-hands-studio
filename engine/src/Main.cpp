@@ -351,6 +351,33 @@ int selfTest (const juce::String& folder)
             std::cout << "FAIL the limiter" << std::endl;
             return 14;
         }
+        // DI3 (ESTUDIO_DINAMICAS.md, 4.2): a compressor on strip 0 listening to the notes of strip 5.
+        // It lowers strip 0 (up to its range, 6 dB) only while strip 5 has a note, and starts a
+        // little before it (10 ms ahead): the score is known.
+        {
+            Spec ducker { "x9", "compressor", "", false, { { "threshold", -30 }, { "ratio", 10 }, { "attack", 1 }, { "release", 20 }, { "range", 6 } } };
+            ducker.keyStrip = 5;
+            engine.setChain (0, { ducker });
+            engine.setMix (0, 1.0, 0.0);
+            engine.schedule (0, 0.0, juce::MidiMessage::noteOn (1, 60, (juce::uint8) 100));
+            engine.schedule (0, 1.0, juce::MidiMessage::noteOff (1, 60));
+            engine.schedule (5, 0.5, juce::MidiMessage::noteOn (1, 72, (juce::uint8) 100));
+            engine.schedule (5, 0.8, juce::MidiMessage::noteOff (1, 72));
+            juce::AudioBuffer<float> b (2, 48000);
+            b.clear();
+            engine.renderOffline (b);
+            const float before = b.getRMSLevel (0, 14400, 4800), during = b.getRMSLevel (0, 28800, 4800), after = b.getRMSLevel (0, 43200, 2400);
+            const float justBefore = b.getRMSLevel (0, 23800, 160); // 4 to 1 ms before the note
+            const auto db = [] (float x, float y) { return 20 * std::log10 (x / y); };
+            std::cout << "notes key: before " << db (before, before) << " dB, while the key note plays " << db (during, before) << " dB, after it " << db (after, before)
+                      << " dB, just before it " << db (justBefore, before) << " dB" << std::endl;
+            engine.setChain (0, { Spec { "x3", "limiter", "", false, { { "gain", 12 }, { "ceiling", -12 } } } });
+            if (std::abs (db (during, before) + 6) > 1 || db (after, before) < -1.5 || db (justBefore, before) > -1.5)
+            {
+                std::cout << "FAIL the notes key" << std::endl;
+                return 68;
+            }
+        }
         // MA1 (ESTUDIO_EFECTOS_MASTER.md, 4.1): a ceiling in true peak. A sine at a quarter of the
         // rate, 45 degrees off, has its samples at 0.85 and its peaks between them at 1.2: a limiter
         // by samples lets it through untouched; this one brings the true peak to the ceiling.
@@ -525,6 +552,86 @@ int selfTest (const juce::String& folder)
             {
                 std::cout << "FAIL the saturation" << std::endl;
                 return 65;
+            }
+            // DI1 (ESTUDIO_DINAMICAS.md, 4.1): a dynamic band acts only when its frequency is over the
+            // threshold, up to its range, and leaves the rest of the spectrum alone.
+            auto dynEq = [&] (double low400, std::initializer_list<std::pair<const char*, double>> set) {
+                auto eq = fh::makeOwnEffect ("eq");
+                eq->prepare (48000.0, 512);
+                eq->setParam ("lowMidFreq", 400);
+                eq->setParam ("lowMidDyn", 1);
+                for (auto [k, v] : set)
+                    eq->setParam (k, v);
+                auto b = sines ({ { 400, low400 }, { 5000, 0.05 } }, 48000);
+                run (*eq, b);
+                return std::make_tuple (20 * std::log10 (level (b, 0, 400, 24000, 24000) / low400), 20 * std::log10 (level (b, 0, 5000, 24000, 24000) / 0.05),
+                                        eq->dynamicGain ("lowMid"), eq->takeBandStats());
+            };
+            const auto [quietCut, quietHigh, quietGain, quietStats] = dynEq (0.01, { { "lowMidAuto", 0 }, { "lowMidThreshold", -30 }, { "lowMidRange", -6 } });
+            const auto [loudCut, loudHigh, loudGain, loudStats] = dynEq (0.5, { { "lowMidAuto", 0 }, { "lowMidThreshold", -30 }, { "lowMidRange", -6 } });
+            const auto [boost, boostHigh, boostGain, boostStats] = dynEq (0.5, { { "lowMidAuto", 0 }, { "lowMidThreshold", -30 }, { "lowMidRange", 4 } });
+            // «Auto»: a steady tone is its own usual level, so it is left alone…
+            const auto [steady, steadyHigh, steadyGain, steadyStats] = dynEq (0.25, {});
+            // …but a jump of 12 dB after three seconds is cut.
+            auto autoEq = fh::makeOwnEffect ("eq");
+            autoEq->prepare (48000.0, 512);
+            autoEq->setParam ("lowMidFreq", 400);
+            autoEq->setParam ("lowMidDyn", 1);
+            auto jump = sines ({ { 400, 0.1 } }, 48000 * 4);
+            for (int i = 48000 * 3; i < 48000 * 4; ++i)
+                for (int c = 0; c < 2; ++c)
+                    jump.setSample (c, i, jump.getSample (c, i) * 4.0f);
+            run (*autoEq, jump);
+            const float jumpGain = autoEq->dynamicGain ("lowMid");
+            std::cout << "dynamic EQ: under the threshold 400 Hz " << quietCut << " dB (gain " << quietGain << "); over it " << loudCut << " dB (gain " << loudGain << ", 5 kHz " << loudHigh
+                      << " dB); with +4 range " << boost << " dB; auto, steady " << steady << " dB, after a 12 dB jump " << jumpGain << " dB; mean " << (loudStats.size() > 1 ? loudStats[1].first : 99.0f)
+                      << ", most " << (loudStats.size() > 1 ? loudStats[1].second : 99.0f) << std::endl;
+            if (std::abs (quietCut) > 0.1 || std::abs (loudCut + 6) > 0.3 || std::abs (loudHigh) > 0.1 || std::abs (boost - 4) > 0.3 || std::abs (steady) > 0.5 || jumpGain > -2
+                || loudStats.size() != 4 || loudStats[1].second > -5.5f)
+            {
+                std::cout << "FAIL the dynamic EQ" << std::endl;
+                return 66;
+            }
+            // DI2 (4.3): the compressor's mix, range, hold and RMS detector.
+            auto comp = [&] (std::initializer_list<std::pair<const char*, double>> set, double amp) {
+                auto c = fh::makeOwnEffect ("compressor");
+                c->prepare (48000.0, 512);
+                c->setParam ("threshold", -30);
+                c->setParam ("ratio", 10);
+                for (auto [k, v] : set)
+                    c->setParam (k, v);
+                auto b = sines ({ { 1000, amp } }, 48000);
+                run (*c, b);
+                return std::make_pair (20 * std::log10 (level (b, 0, 1000, 24000, 24000) / amp), c->reduction());
+            };
+            const auto [full, fullGr] = comp ({}, 0.5);
+            const auto [dry, dryGr] = comp ({ { "mix", 0 } }, 0.5);
+            const auto [half, halfGr] = comp ({ { "mix", 50 } }, 0.5);
+            const auto [capped, cappedGr] = comp ({ { "range", 3 } }, 0.5);
+            const auto [rmsCut, rmsGr] = comp ({ { "detector", 1 } }, 0.5);
+            // Hold: after a burst stops, the reduction stays for the hold before it is released.
+            auto holdTest = [&] (double holdMs) {
+                auto c = fh::makeOwnEffect ("compressor");
+                c->prepare (48000.0, 512);
+                c->setParam ("threshold", -30);
+                c->setParam ("ratio", 10);
+                c->setParam ("release", 20);
+                c->setParam ("hold", holdMs);
+                auto b = sines ({ { 1000, 0.5 } }, 24000);
+                for (int i = 12000; i < 24000; ++i)
+                    for (int ch = 0; ch < 2; ++ch)
+                        b.setSample (ch, i, b.getSample (ch, i) * 0.01f);
+                for (int at = 0; at < 12000 + 4800; at += 480)
+                    c->process (b.getWritePointer (0, at), b.getWritePointer (1, at), 480, false);
+                return c->reduction(); // the last block: 90 to 100 ms after the burst
+            };
+            const float heldGr = holdTest (300), letGoGr = holdTest (0);
+            std::cout << "compressor: 10:1 at -30 dB on -6 dB: " << full << " dB; mix 0 % " << dry << " dB, 50 % " << half << " dB; range 3 dB " << capped << " dB; RMS " << rmsCut
+                      << " dB; 100 ms after a burst, with 300 ms of hold " << heldGr << " dB reduced, without " << letGoGr << " dB" << std::endl;
+            if (full > -15 || std::abs (dry) > 0.01 || half < -6.1 || half > -5 || std::abs (capped + 3) > 0.2 || rmsCut > -15 || heldGr < 15 || letGoGr > 1)
+            {
+                std::cout << "FAIL the compressor" << std::endl;
+                return 67;
             }
         }
         // Compensation: strip 1 has no effects, so it waits the limiter's 245 samples (5 ms and the six of its true-peak detection, less one). A note on

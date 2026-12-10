@@ -3,7 +3,7 @@
  * sections, chords and annotations. Every action is one command list (one undo step) with its
  * sentence in the history. Also holds which field is being typed into (one at a time).
  */
-import { BUS_NAME_MAX, EFFECT_NAME_MAX, type InsertSpec, OWN_EFFECTS, OWN_KINDS, busList, findInsert, insertName, kindName, paramDefs, parseParamValue, reaches } from "@fourhands/core";
+import { BUS_NAME_MAX, EFFECT_NAME_MAX, type InsertSpec, type Sidechain, OWN_EFFECTS, OWN_KINDS, busList, findInsert, insertName, kindName, paramDefs, parseParamValue, reaches } from "@fourhands/core";
 import {
   type CommandData,
   type KeySignature,
@@ -1019,6 +1019,17 @@ export class SongActions {
     if (!found) return;
     const key = bypass ? "hEffectBypass" : "hEffectOn";
     void this.run(this.h(key, { effect: insertName(found.insert, this.lang), where: this.chainLabel(found.target) }), [{ type: "updateInsert", id, changes: { bypass } }]);
+  }
+
+  /** ESTUDIO_DINAMICAS.md, 4.2: where an effect's detector listens (null: its own input). */
+  setEffectSidechain(id: string, sidechain: Sidechain | null): void {
+    const found = findInsert(this.song, id);
+    if (!found) return;
+    const from = sidechain ? (this.song.tracks[sidechain.from]?.name ?? this.song.buses?.[sidechain.from]?.name ?? sidechain.from) : "";
+    const label = sidechain
+      ? this.h(sidechain.by === "notes" ? "hSidechainNotes" : "hSidechainAudio", { effect: insertName(found.insert, this.lang), from })
+      : this.h("hSidechainOff", { effect: insertName(found.insert, this.lang) });
+    void this.run(label, [{ type: "updateInsert", id, changes: { sidechain } }]);
   }
 
   /** F2.2 part B: the master fader while it moves; the song changes with `setMasterVolume`. */

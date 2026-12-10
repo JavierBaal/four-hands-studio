@@ -3,7 +3,7 @@
  * as compact text in English. Pure functions of the song, so they are tested without the app.
  * Notes themselves are formatted by the core (compact.ts).
  */
-import { type Insert, automationSummary, busList, laneLabel, insertName, kindName, paramDefs, paramText } from "@fourhands/core";
+import { DYNAMIC_BANDS, type Insert, automationSummary, busList, laneLabel, insertName, kindName, paramDefs, paramText } from "@fourhands/core";
 import { type EngineLevels, type EngineLoad, levelsReport } from "../../shared/mix.js";
 import { trackColorId } from "../../shared/track-colors.js";
 import {
@@ -377,11 +377,14 @@ export function levelsText(
 
 /** "EQ (low cut 80 Hz, high-mid gain −3,0 dB)": an effect with what is not at its default. */
 export function effectText(x: Insert): string {
+  // A dynamic EQ band always says its range (ESTUDIO_DINAMICAS.md, 4.1), even at the default.
+  const dynamic = new Set(DYNAMIC_BANDS.filter(([b]) => x.kind === "eq" && (x.params?.[`${b}Dyn`] ?? 0) >= 0.5).map(([b]) => `${b}Range`));
   const changed = paramDefs(x.kind)
-    .filter((d) => (x.params?.[d.id] ?? d.default) !== d.default)
+    .filter((d) => (x.params?.[d.id] ?? d.default) !== d.default || dynamic.has(d.id))
     .map((d) => `${d.name.toLowerCase()} ${paramText(d, x.params?.[d.id] ?? d.default)}`);
   const ai = x.kind === "plugin" && x.pluginParams ? Object.keys(x.pluginParams).length : 0;
-  const extras = [...changed, ...(ai ? [`${ai} parameter(s) set by an AI`] : []), ...(x.bypass ? ["bypassed"] : [])];
+  const listens = x.sidechain ? [`listens to the notes of ${x.sidechain.from}`] : [];
+  const extras = [...changed, ...listens, ...(ai ? [`${ai} parameter(s) set by an AI`] : []), ...(x.bypass ? ["bypassed"] : [])];
   // A name of the user's goes first, with what it is ("EQ graves" is an EQ).
   if (x.name) return `"${x.name}" (${[kindName(x), ...(extras.length ? extras : x.kind === "plugin" ? [] : ["neutral"])].join(", ")})`;
   return `${insertName(x)}${extras.length ? ` (${extras.join(", ")})` : x.kind === "plugin" ? "" : " (neutral)"}`;

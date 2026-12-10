@@ -10,7 +10,7 @@
  * - Limiter: its three parameters and how much it is reducing now.
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { type Insert, type ParamDef, findInsert, insertName, kindName, paramDefs, paramText, paramToUnit, parseParamValue, unitToParam } from "@fourhands/core";
+import { DYNAMIC_BANDS, type Insert, type ParamDef, SIDECHAIN_KINDS, busList, findInsert, insertName, kindName, paramDefs, paramText, paramToUnit, parseParamValue, unitToParam } from "@fourhands/core";
 import { compressorOut, eqResponse, logFreqs } from "../../shared/effect-curves.js";
 import type { AudioLayer } from "../audio-layer.js";
 import { useActions, useApp, useSong } from "../context.js";
@@ -108,7 +108,8 @@ function Window({ audio, insert, target }: { audio: AudioLayer; insert: Insert; 
         </button>
       </div>
       <div className="fxbody">
-        {insert.kind === "eq" && <EqView params={params} onPreview={preview} onCommit={commit} />}
+        {SIDECHAIN_KINDS.includes(insert.kind) && (insert.kind !== "eq" || DYNAMIC_BANDS.some(([b]) => (params[`${b}Dyn`] ?? 0) >= 0.5) || insert.sidechain) && <DetectorBar insert={insert} />}
+        {insert.kind === "eq" && <EqView audio={audio} id={insert.id} params={params} onPreview={preview} onCommit={commit} />}
         {insert.kind === "compressor" && <CompView audio={audio} id={insert.id} params={params} onPreview={preview} onCommit={commit} />}
         {insert.kind === "limiter" && <LimView audio={audio} id={insert.id} params={params} onPreview={preview} onCommit={commit} />}
         {insert.kind === "reverb" && <ReverbView params={params} onPreview={preview} onCommit={commit} />}
@@ -213,6 +214,9 @@ const ES_LABELS: Record<string, string> = {
   autoGain: "Volumen igualado",
   monoBelow: "Mono por debajo",
   monoFreq: "Hasta",
+  range: "Rango",
+  hold: "Retención",
+  detector: "Medida",
   band4: "4 bandas",
 };
 function paramLabel(def: ParamDef, lang: "es" | "en"): string {
@@ -271,20 +275,28 @@ interface Band {
   gain?: string;
   q?: string;
   on?: string;
+  /** The prefix of its dynamic parameters (ESTUDIO_DINAMICAS.md, 4.1): gain bands only. */
+  dyn?: string;
 }
 const BANDS: Band[] = [
   { key: "lc", label: { es: "Corte grave", en: "Low cut" }, freq: "lowCutFreq", on: "lowCut" },
-  { key: "ls", label: { es: "Graves", en: "Low shelf" }, freq: "lowFreq", gain: "lowGain" },
-  { key: "lm", label: { es: "Medios graves", en: "Low-mid" }, freq: "lowMidFreq", gain: "lowMidGain", q: "lowMidQ" },
-  { key: "hm", label: { es: "Medios agudos", en: "High-mid" }, freq: "highMidFreq", gain: "highMidGain", q: "highMidQ" },
-  { key: "hs", label: { es: "Agudos", en: "High shelf" }, freq: "highFreq", gain: "highGain" },
+  { key: "ls", label: { es: "Graves", en: "Low shelf" }, freq: "lowFreq", gain: "lowGain", dyn: "low" },
+  { key: "lm", label: { es: "Medios graves", en: "Low-mid" }, freq: "lowMidFreq", gain: "lowMidGain", q: "lowMidQ", dyn: "lowMid" },
+  { key: "hm", label: { es: "Medios agudos", en: "High-mid" }, freq: "highMidFreq", gain: "highMidGain", q: "highMidQ", dyn: "highMid" },
+  { key: "hs", label: { es: "Agudos", en: "High shelf" }, freq: "highFreq", gain: "highGain", dyn: "high" },
   { key: "hc", label: { es: "Corte agudo", en: "High cut" }, freq: "highCutFreq", on: "highCut" },
 ];
 
-function EqView({ params, onPreview, onCommit }: ViewProps) {
+function EqView({ audio, id, params, onPreview, onCommit }: ViewProps & { audio: AudioLayer; id: string }) {
   const { t, lang } = useApp();
   const canvas = useRef<HTMLCanvasElement>(null);
-  const [drag, setDrag] = useState<{ band: Band; changes: Params } | null>(null);
+  const [drag, setDrag] = useState<{ band: Band; changes: Params; range?: boolean } | null>(null);
+  const isDyn = (b: Band) => !!b.dyn && (params[`${b.dyn}Dyn`] ?? 0) >= 0.5;
+  const dynBands = BANDS.filter(isDyn);
+  // How far each dynamic band has moved now (dB, signed), polled from the engine while it plays.
+  const moving = useBandGains(audio, id, dynBands.map((b) => b.dyn!));
+  // Where a dynamic band's range takes it: its gain plus its range (the second point, dragged up and down).
+  const rangePoint = (b: Band) => ({ x: xOf(value(b.freq)), y: yOf(value(b.gain!) + value(`${b.dyn}Range`)) });
   const [hover, setHover] = useState<string | null>(null);
   const freqs = useMemo(() => logFreqs(240), []);
   const value = (id: string) => params[id] ?? defOf("eq", id).default;
@@ -335,21 +347,77 @@ function EqView({ params, onPreview, onCommit }: ViewProps) {
     g.closePath();
     g.fillStyle = "rgba(127,161,150,0.16)";
     g.fill();
+    // ESTUDIO_DINAMICAS.md, 6: with dynamic bands, where their range can take the curve (dashed,
+    // the band between shaded) and where it is now (while it plays).
+    if (dynBands.length) {
+      const atRange = { ...params };
+      const now = { ...params };
+      for (const b of dynBands) {
+        atRange[b.gain!] = value(b.gain!) + value(`${b.dyn}Range`);
+        now[b.gain!] = value(b.gain!) + (moving[b.dyn!] ?? 0);
+      }
+      const far = eqResponse(atRange, freqs);
+      g.beginPath();
+      freqs.forEach((f, i) => {
+        const y = Math.max(-2, Math.min(EQ_H + 2, yOf(far[i]!)));
+        if (i === 0) g.moveTo(xOf(f), y);
+        else g.lineTo(xOf(f), y);
+      });
+      for (let i = freqs.length - 1; i >= 0; i--) g.lineTo(xOf(freqs[i]!), Math.max(-2, Math.min(EQ_H + 2, yOf(resp[i]!))));
+      g.closePath();
+      g.fillStyle = "rgba(127,161,150,0.30)";
+      g.fill();
+      g.beginPath();
+      freqs.forEach((f, i) => {
+        const y = Math.max(-2, Math.min(EQ_H + 2, yOf(far[i]!)));
+        if (i === 0) g.moveTo(xOf(f), y);
+        else g.lineTo(xOf(f), y);
+      });
+      g.setLineDash([4, 3]);
+      g.strokeStyle = T.text2;
+      g.lineWidth = 1.25;
+      g.stroke();
+      g.setLineDash([]);
+      if (dynBands.some((b) => Math.abs(moving[b.dyn!] ?? 0) > 0.05)) {
+        const live = eqResponse(now, freqs);
+        g.beginPath();
+        freqs.forEach((f, i) => {
+          const y = Math.max(-2, Math.min(EQ_H + 2, yOf(live[i]!)));
+          if (i === 0) g.moveTo(xOf(f), y);
+          else g.lineTo(xOf(f), y);
+        });
+        g.strokeStyle = T.rec;
+        g.lineWidth = 1.5;
+        g.stroke();
+      }
+    }
   });
 
   const local = (e: React.PointerEvent | React.WheelEvent | React.MouseEvent) => {
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
     return { x: ((e.clientX - r.left) / r.width) * EQ_W, y: ((e.clientY - r.top) / r.height) * EQ_H };
   };
-  const nearest = (x: number, y: number) => {
-    let best: Band | null = null;
+  const nearest = (x: number, y: number) => nearestHit(x, y)?.band ?? null;
+  /** The point under the mouse: a band's own, or a dynamic band's range point. */
+  const nearestHit = (x: number, y: number): { band: Band; range: boolean } | null => {
+    let best: { band: Band; range: boolean } | null = null;
     let dist = 18;
     for (const b of BANDS) {
       const p = point(b);
       const d = Math.hypot(p.x - x, p.y - y);
-      if (d < dist) (best = b), (dist = d);
+      if (d < dist) (best = { band: b, range: false }), (dist = d);
+      if (isDyn(b)) {
+        const r = rangePoint(b);
+        const dr = Math.hypot(r.x - x, r.y - y);
+        if (dr < dist) (best = { band: b, range: true }), (dist = dr);
+      }
     }
     return best;
+  };
+  /** Dragging the range point: only the range moves, up and down. */
+  const rangeAt = (b: Band, y: number): Params => {
+    const rd = defOf("eq", `${b.dyn}Range`);
+    return { [`${b.dyn}Range`]: Math.round(Math.max(rd.min, Math.min(rd.max, dbOf(y) - value(b.gain!))) * 10) / 10 };
   };
   const changesAt = (b: Band, x: number, y: number): Params => {
     const fd = defOf("eq", b.freq);
@@ -371,18 +439,18 @@ function EqView({ params, onPreview, onCommit }: ViewProps) {
           style={{ width: EQ_W, height: EQ_H }}
           onPointerDown={(e) => {
             const { x, y } = local(e);
-            const b = nearest(x, y);
-            if (!b) return;
+            const hit = nearestHit(x, y);
+            if (!hit) return;
             e.currentTarget.setPointerCapture(e.pointerId);
-            const changes = changesAt(b, x, y);
-            setDrag({ band: b, changes });
+            const changes = hit.range ? rangeAt(hit.band, y) : changesAt(hit.band, x, y);
+            setDrag({ band: hit.band, changes, range: hit.range });
             onPreview(changes);
           }}
           onPointerMove={(e) => {
             const { x, y } = local(e);
             if (!drag) return setHover(nearest(x, y)?.key ?? null);
-            const changes = changesAt(drag.band, x, y);
-            setDrag({ band: drag.band, changes });
+            const changes = drag.range ? rangeAt(drag.band, y) : changesAt(drag.band, x, y);
+            setDrag({ band: drag.band, changes, range: drag.range === true });
             onPreview(changes);
           }}
           onPointerUp={() => {
@@ -419,6 +487,10 @@ function EqView({ params, onPreview, onCommit }: ViewProps) {
             </span>
           );
         })}
+        {dynBands.map((b) => {
+          const r = rangePoint(b);
+          return <span key={`r${b.key}`} className="fxrangept" style={{ left: `${(r.x / EQ_W) * 100}%`, top: `${(Math.max(0, Math.min(EQ_H, r.y)) / EQ_H) * 100}%` }} aria-hidden="true" />;
+        })}
       </div>
       <div className="fxbands">
         {BANDS.map((b, i) => (
@@ -431,13 +503,140 @@ function EqView({ params, onPreview, onCommit }: ViewProps) {
                   {value(b.on) >= 0.5 ? "on" : "off"}
                 </button>
               )}
+              {b.dyn && (
+                <button className={isDyn(b) ? "fxon dyn on" : "fxon dyn"} aria-pressed={isDyn(b)} title={t("fxDyn")} onClick={() => onCommit({ [`${b.dyn}Dyn`]: isDyn(b) ? 0 : 1 })}>
+                  D
+                </button>
+              )}
             </div>
             <TypedValue def={defOf("eq", b.freq)} value={value(b.freq)} onCommit={(v) => onCommit({ [b.freq]: v })} />
             {b.gain ? <TypedValue def={defOf("eq", b.gain)} value={value(b.gain)} onCommit={(v) => onCommit({ [b.gain!]: v })} /> : <span className="fxval dim">12 dB/oct</span>}
             {b.q ? <TypedValue def={defOf("eq", b.q)} value={value(b.q)} onCommit={(v) => onCommit({ [b.q!]: v })} /> : <span className="fxval dim" />}
+            {isDyn(b) && <DynamicBand band={b} value={value} moved={moving[b.dyn!] ?? 0} onCommit={onCommit} />}
           </div>
         ))}
       </div>
+    </div>
+  );
+}
+
+/**
+ * A dynamic band's own controls (ESTUDIO_DINAMICAS.md, 4.1 and 6): its range and how much it moves
+ * now; «Auto» (threshold, attack and release follow the band) or the three by hand; the trigger on
+ * the band or free, with its own cuts.
+ */
+function DynamicBand({ band, value, moved, onCommit }: { band: Band; value(id: string): number; moved: number; onCommit(p: Params): void }) {
+  const { t } = useApp();
+  const k = band.dyn!;
+  const auto = value(`${k}Auto`) >= 0.5;
+  const free = value(`${k}Free`) >= 0.5;
+  const range = value(`${k}Range`);
+  const def = (id: string) => defOf("eq", `${k}${id}`);
+  return (
+    <div className="fxdynband">
+      <div className="fxmbrow">
+        <span className="fxlabel">{t("fxDynRange")}</span>
+        <TypedValue def={def("Range")} value={range} onCommit={(v) => onCommit({ [`${k}Range`]: v })} />
+      </div>
+      <div className="fxdynmeter" title={`${moved.toFixed(1)} dB`}>
+        <div className="range" style={rangeBar(range, range)} />
+        <div className="now" style={rangeBar(moved, range)} />
+      </div>
+      <button className={auto ? "tgl on" : "tgl"} aria-pressed={auto} title={t("fxDynAutoHint")} onClick={() => onCommit({ [`${k}Auto`]: auto ? 0 : 1 })}>
+        {t("fxDynAuto")}
+      </button>
+      {!auto &&
+        (["Threshold", "Attack", "Release"] as const).map((p) => (
+          <div key={p} className="fxmbrow">
+            <span className="fxlabel">{t(p === "Threshold" ? "fxDynThreshold" : p === "Attack" ? "fxDynAttack" : "fxDynRelease")}</span>
+            <TypedValue def={def(p)} value={value(`${k}${p}`)} onCommit={(v) => onCommit({ [`${k}${p}`]: v })} />
+          </div>
+        ))}
+      <span className="fxseg small" title={t("fxDynTrigger")}>
+        <button className={free ? "tgl" : "tgl on"} aria-pressed={!free} onClick={() => onCommit({ [`${k}Free`]: 0 })}>
+          {t("fxDynBand")}
+        </button>
+        <button className={free ? "tgl on" : "tgl"} aria-pressed={free} onClick={() => onCommit({ [`${k}Free`]: 1 })}>
+          {t("fxDynFree")}
+        </button>
+      </span>
+      {free && (
+        <>
+          <div className="fxmbrow">
+            <span className="fxlabel">{t("fxDynFrom")}</span>
+            <TypedValue def={def("TrigLow")} value={value(`${k}TrigLow`)} onCommit={(v) => onCommit({ [`${k}TrigLow`]: v })} />
+          </div>
+          <div className="fxmbrow">
+            <span className="fxlabel">{t("fxDynTo")}</span>
+            <TypedValue def={def("TrigHigh")} value={value(`${k}TrigHigh`)} onCommit={(v) => onCommit({ [`${k}TrigHigh`]: v })} />
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+/** A bar from the middle (0 dB) towards a signed value, on a ±18 dB scale. */
+function rangeBar(db: number, range: number): React.CSSProperties {
+  const span = Math.max(1, Math.abs(range)) <= 18 ? 18 : Math.abs(range);
+  const w = (Math.min(Math.abs(db), span) / span) * 50;
+  return db < 0 ? { left: `${50 - w}%`, width: `${w}%` } : { left: "50%", width: `${w}%` };
+}
+
+/** How much each dynamic band of an EQ moves now (keys "x7/lowMid"…), in dB. */
+function useBandGains(audio: AudioLayer, id: string, bands: string[]): Record<string, number> {
+  const [gains, setGains] = useState<Record<string, number>>({});
+  const key = bands.join(",");
+  useEffect(() => {
+    if (!key) return;
+    let busy = false;
+    const keys = key.split(",").map((b) => `${id}/${b}`);
+    const timer = setInterval(() => {
+      if (busy) return;
+      busy = true;
+      void audio
+        .reductions(keys)
+        .then((r) => setGains(Object.fromEntries(key.split(",").map((b) => [b, r?.[`${id}/${b}`] ?? 0]))))
+        .finally(() => (busy = false));
+    }, 66);
+    return () => clearInterval(timer);
+  }, [audio, id, key]);
+  return gains;
+}
+
+/**
+ * Where an effect's detector listens (ESTUDIO_DINAMICAS.md, 4.2 and 6): its own input, the notes
+ * of another track (anticipating them) or the sound of another track or bus.
+ */
+function DetectorBar({ insert }: { insert: Insert }) {
+  const { t } = useApp();
+  const song = useSong();
+  const actions = useActions();
+  const found = findInsert(song, insert.id);
+  const own = found?.target;
+  const tracks = song.trackOrder.map((id) => song.tracks[id]!).filter((x) => x.id !== own);
+  const value = insert.sidechain ? `${insert.sidechain.by}:${insert.sidechain.from}` : "";
+  return (
+    <div className="fxdetector" title={t("fxDetectorHint")}>
+      <span className="fxlabel">{t("fxDetector")}</span>
+      <select
+        value={value}
+        onChange={(e) => {
+          const [by, from] = e.target.value.split(":");
+          actions.setEffectSidechain(insert.id, by && from ? { by: by as "notes" | "audio", from } : null);
+        }}
+      >
+        <option value="">{t("fxDetectorOwn")}</option>
+        <optgroup label={t("fxDetectorNotes")}>
+          {tracks.map((x) => (
+            <option key={`n${x.id}`} value={`notes:${x.id}`}>
+              {`${t("fxDetectorNotes")} ${x.name}`}
+            </option>
+          ))}
+        </optgroup>
+        {/* DI3b (listening to another track's sound) comes later: only notes for now. */}
+      </select>
+      {insert.sidechain?.by === "notes" && <span className="fxdetnote">{t("fxDetectorAhead")}</span>}
     </div>
   );
 }
@@ -508,9 +707,13 @@ function CompView({ audio, id, params, onPreview, onCommit }: ViewProps & { audi
       </div>
       <ReductionMeter db={reduction} />
       <div className="fxrows">
-        {paramDefs("compressor").map((d) => (
-          <ParamRow key={d.id} def={d} value={value(d.id)} onPreview={(v) => onPreview({ [d.id]: v })} onCommit={(v) => onCommit({ [d.id]: v })} />
-        ))}
+        {paramDefs("compressor").map((d) =>
+          d.unit === "choice" ? (
+            <ChoiceRow key={d.id} def={d} value={value(d.id)} onCommit={(v) => onCommit({ [d.id]: v })} />
+          ) : (
+            <ParamRow key={d.id} def={d} value={value(d.id)} onPreview={(v) => onPreview({ [d.id]: v })} onCommit={(v) => onCommit({ [d.id]: v })} />
+          ),
+        )}
       </div>
     </div>
   );
@@ -827,6 +1030,23 @@ export function saturationCurve(character: number, driveDb: number, x: number): 
   const neg = 0.8;
   const y = x >= 0 ? Math.tanh(k * pos * x) / pos : Math.tanh(k * neg * x) / neg;
   return y / (Math.tanh(k * pos) / pos);
+}
+
+/** A choice as a segmented control (the saturation's character, the compressor's detector). */
+function ChoiceRow({ def, value, onCommit }: { def: ParamDef; value: number; onCommit(v: number): void }) {
+  const { lang } = useApp();
+  return (
+    <div className="fxrow">
+      <span className="fxlabel">{paramLabel(def, lang)}</span>
+      <span className="fxseg">
+        {(def.choices ?? []).map((c, i) => (
+          <button key={c.id} className={Math.round(value) === i ? "tgl on" : "tgl"} aria-pressed={Math.round(value) === i} onClick={() => onCommit(i)}>
+            {lang === "es" ? c.es : c.en}
+          </button>
+        ))}
+      </span>
+    </div>
+  );
 }
 
 /** MA4: saturation, tape or tube, with its curve; drive, tone, mix, output and auto gain. */

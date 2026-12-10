@@ -822,6 +822,22 @@ input.inline.fxval.bad { border-color: var(--clip); }
 .fxdyn.lim .fxgrbar { min-height: 96px; }
 /* Mastering effects (ESTUDIO_EFECTOS_MASTER.md, 6): crossovers over the spectrum, a column per band. */
 .fxcurve.fxcross { height: 120px; }
+/* Dynamic EQ and the detector (ESTUDIO_DINAMICAS.md, 6). */
+.fxon.dyn { font-family: 'IBM Plex Mono', monospace; }
+.fxrangept { position: absolute; width: 9px; height: 9px; margin: -5px 0 0 -5px; transform: rotate(45deg); border: 1.5px solid var(--text); background: var(--bg-lane); pointer-events: none; }
+.fxdynband { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line-soft); }
+.fxdynmeter { position: relative; height: 6px; background: var(--bg-page); border-radius: 2px; overflow: hidden; }
+.fxdynmeter > div { position: absolute; top: 0; bottom: 0; }
+.fxdynmeter .range { background: var(--line-strong); opacity: .6; }
+.fxdynmeter .now { background: var(--rec); }
+.fxdynband .tgl { height: 22px; font-size: 11px; }
+.fxseg.small .tgl { height: 22px; padding: 0 6px; font-size: 11px; flex: 1; }
+.fxdetector { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+.fxdetector select { height: 26px; min-width: 220px; background: var(--bg-card); color: var(--text); border: 1px solid var(--line-strong); border-radius: 4px; padding: 0 6px; font: inherit; font-size: 12px; }
+.fxdetnote { font-size: 11px; color: var(--text-2); }
+.cslot:has(.cslotkey) { display: flex; gap: 4px; }
+.cslot:has(.cslotkey) .cslotname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.cslotkey { flex: none; max-width: 48%; font-size: 10px; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; }
 .fxcross canvas { cursor: ew-resize; }
 .fxxval { position: absolute; top: 2px; transform: translateX(4px); }
 .fxxval .fxval { background: var(--bg-card); }

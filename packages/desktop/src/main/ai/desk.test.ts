@@ -1073,9 +1073,24 @@ describe("insert effects for the AI (F2.2 part C)", () => {
     expect(r.ok && r.text).toMatch(/Character: Tube \(Tape or Tube\)/);
     const bad = await desk.callAsync("c1", "set_effect", { intervention_id: id, effect: sat!.id, settings: "Character: Valve amp" });
     expect(!bad.ok && bad.error).toMatch(/Character is one of: Tape, Tube/);
+    // DI (ESTUDIO_DINAMICAS.md): a dynamic EQ band and a compressor listening to another track's notes.
+    ok("add_track", { intervention_id: id, name: "Pad" });
+    ok("add_track", { intervention_id: id, name: "Melodía" });
+    ok("add_effect", { intervention_id: id, track: "Pad", effect: "compressor", settings: "Listen to: notes of Melodía\nRange: 3 dB\nDetector: RMS" });
+    ok("add_effect", { intervention_id: id, track: "Pad", effect: "eq", settings: "Low-mid dynamic: on\nLow-mid range: -4 dB" });
+    const pad = Object.values(session.song.tracks).find((t) => t.name === "Pad")!;
+    const melody = Object.values(session.song.tracks).find((t) => t.name === "Melodía")!;
+    expect(pad.inserts![0]!.sidechain).toEqual({ from: melody.id, by: "notes" });
+    const overview = await desk.callAsync("c1", "get_song_overview", {});
+    expect(overview.ok && overview.text).toMatch(/Compressor \(range \+3\.0 dB, detector RMS, listens to the notes of t\d+\)/);
+    expect(overview.ok && overview.text).toMatch(/low-mid dynamic on, low-mid range −4\.0 dB/);
+    const notReverb = await desk.callAsync("c1", "add_effect", { intervention_id: id, track: "Pad", effect: "reverb", settings: "Listen to: Melodía" });
+    expect(!notReverb.ok && notReverb.error).toMatch(/only a compressor or an EQ/);
     // MA5: analyze_mix says how much each multiband pressed per band.
     const mix = await desk.callAsync("c1", "analyze_mix", {});
-    expect(mix.ok && mix.text).toMatch(/x\d+ Multiband on the Master, reduction while it sounded: low 3.4 dB \(most 7.1\), mid 0.6 dB \(most 2.0\), high 0.0 dB/);
+    expect(mix.ok && mix.text).toMatch(/x\d+ Multiband on the Master: low 3.4 dB \(most 7.1\), mid 0.6 dB \(most 2.0\), high 0.0 dB/);
+    expect(mix.ok && mix.text).toMatch(/Compressor on Pad \(t\d+\): reduction 3.4 dB on average \(most 7.1\) while t\d+ played/);
+    expect(mix.ok && mix.text).toMatch(/EQ on Pad \(t\d+\): low-mid moved \+0.6 dB on average/);
     ok("end_intervention", { intervention_id: id });
   });
 

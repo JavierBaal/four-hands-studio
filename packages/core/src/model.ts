@@ -233,6 +233,17 @@ export interface Insert {
    */
   pluginParams?: Record<string, number>;
   pluginBase?: Record<string, number>;
+  /**
+   * The detector listens to another track or bus instead of the effect's own input (ESTUDIO_DINAMICAS.md,
+   * 4.2): its notes ("notes", a track only) or its sound ("audio"). Compressor, multiband and EQ.
+   */
+  sidechain?: Sidechain;
+}
+
+export interface Sidechain {
+  /** A track id ("t3") or a bus id ("b2"). */
+  from: string;
+  by: "notes" | "audio";
 }
 
 /** A plugin hosted by the engine (VST3). */
