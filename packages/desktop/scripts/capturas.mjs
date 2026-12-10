@@ -150,6 +150,26 @@ function masterEffect(kind, params) {
   };
 }
 
+/** ESTUDIO_DINAMICAS.md, 6: an effect on a track (the second), set, maybe listening to another, its window open. */
+function trackEffect(kind, params, sidechain) {
+  return async (page) => {
+    const id = await page.evaluate(
+      async ([kind, params, sidechain]) => {
+        const r = window.fhTest.replica;
+        const [first, second] = r.song.trackOrder;
+        await r.run("x", [{ type: "addInsert", target: second, spec: { kind, params }, index: 0 }]);
+        const id = r.song.tracks[second].inserts[0].id;
+        if (sidechain) await r.run("x", [{ type: "updateInsert", id, changes: { sidechain: { from: first, by: sidechain } } }]);
+        return id;
+      },
+      [kind, params, sidechain ?? null],
+    );
+    await page.waitForTimeout(300);
+    await page.locator(`.cslot[data-fx="${id}"]`).dblclick();
+    await page.waitForTimeout(400);
+  };
+}
+
 export const SHOTS = [
   { name: "01_pantalla_completa", q: `?song=boceto&view=${sketchView(1440 - 288 - 72, 12)}` },
   { name: "04_panel_plegado", q: `?song=boceto&view=${view({ panelOpen: false, startTick: 16 * BAR, pxPerTick: (1440 - 48 - 72) / 12 / BAR, scrollY: (127 - 86) * 15 })}` },
@@ -503,6 +523,10 @@ export const SHOTS = [
   })),
   { name: "boton_mezcla_editor", q: `?song=boceto&view=${sketchView(1440 - 288 - 72, 12)}` },
   { name: "boton_mezcla_consola", q: `?song=boceto&view=${view({ bottom: "mix" })}`, act: consoleLevels },
+  // ESTUDIO_DINAMICAS.md (sketch, 10/12/2026): the dynamic EQ and the detector.
+  { name: "dyn_1_eq_dinamica", q: `?song=invasion&view=${view({ bottom: "mix" })}`, act: trackEffect("eq", { lowMidGain: -2, lowMidFreq: 320, lowMidDyn: 1, lowMidRange: -6, highMidGain: 0, highMidFreq: 3200, highMidQ: 2, highMidDyn: 1, highMidRange: -4, highMidAuto: 0, highMidThreshold: -30, highMidFree: 1, highMidTrigLow: 2500, highMidTrigHigh: 6000 }) },
+  { name: "dyn_2_eq_realce", q: `?song=invasion&view=${view({ bottom: "mix" })}`, act: trackEffect("eq", { highFreq: 9000, highGain: -1, highDyn: 1, highRange: 4 }, "notes") },
+  { name: "dyn_3_compresor_notas", q: `?song=invasion&view=${view({ bottom: "mix" })}`, act: trackEffect("compressor", { threshold: -30, ratio: 4, range: 3, hold: 80, detector: 1, attack: 20, release: 250 }, "notes") },
   // ESTUDIO_EFECTOS_MASTER.md (MA2–MA4 sketch, 09/12/2026): the windows of the mastering effects.
   { name: "master_1_multibanda", q: `?song=invasion&view=${view({ bottom: "mix" })}`, act: masterEffect("multiband", { threshold1: -24, ratio1: 2, threshold2: -20, ratio2: 1.8, threshold3: -18, gain3: 1 }) },
   { name: "master_2_multibanda_4", q: `?song=invasion&view=${view({ bottom: "mix" })}`, act: masterEffect("multiband", { band4: 1, cross1: 150, cross2: 1500, cross3: 8000, solo2: 1 }) },

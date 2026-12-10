@@ -64,6 +64,7 @@ const insert = z.object({
   plugin: z.object({ id: z.string().min(1).max(2000), name: z.string().min(1).max(200) }).optional(),
   pluginParams: z.record(z.string().regex(/^\d+$/), z.number().min(0).max(1)).optional(),
   pluginBase: z.record(z.string().regex(/^\d+$/), z.number().min(0).max(1)).optional(),
+  sidechain: z.object({ from: z.string().regex(/^[tb]\d+$/), by: z.enum(["notes", "audio"]) }).optional(),
 });
 
 // F2.4: mix automation lanes (automation.ts), by parameter key.
