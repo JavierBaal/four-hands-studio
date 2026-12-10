@@ -275,7 +275,8 @@ TypeScript, React, esbuild, Vitest, Playwright, Electron and `@anthropic-ai/mcpb
 | **Installer** | A per-user Windows installer with the engine, the sound banks and the demo, built on CI (version 0.1.0) |
 | **F2.4. Export and mixing** | WAV and MP3 export with stems, measuring without playing, a reference track with A/B, automation of the mix (engine, model, the AI's `automate` and lanes in the arrangement) |
 | **Mastering effects** | A true-peak limiter, a multiband compressor, stereo width and saturation of Four Hands' own, and the AI's mastering skill |
-| **Next** | To be decided; macOS later |
+| **Dynamic tools** | Dynamic EQ bands, a fuller compressor (mix, range, hold, RMS), effects that listen to another track's notes |
+| **Next** | Effects that listen to another track's or bus's sound; then DAWproject export (P3) and macOS (P4) |
 
 ## 13. Risks
 
