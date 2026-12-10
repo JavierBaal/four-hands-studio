@@ -38,17 +38,18 @@ struct Biquad
         set ((1 - c) / 2, 1 - c, (1 - c) / 2, 1 + a, -2 * c, 1 - a);
         active = true;
     }
-    void bell (double rate, double f, double gainDb, double q)
+    /** `keep`: stays active at 0 dB, so a dynamic band moving through it keeps its state (no click). */
+    void bell (double rate, double f, double gainDb, double q, bool keep = false)
     {
-        if (std::abs (gainDb) < 0.01)
+        if (std::abs (gainDb) < 0.01 && ! keep)
             return off();
         const double A = std::pow (10.0, gainDb / 40), w = 2 * kPi * f / rate, c = std::cos (w), a = std::sin (w) / (2 * q);
         set (1 + a * A, -2 * c, 1 - a * A, 1 + a / A, -2 * c, 1 - a / A);
         active = true;
     }
-    void shelf (double rate, double f, double gainDb, bool high)
+    void shelf (double rate, double f, double gainDb, bool high, bool keep = false)
     {
-        if (std::abs (gainDb) < 0.01)
+        if (std::abs (gainDb) < 0.01 && ! keep)
             return off();
         const double A = std::pow (10.0, gainDb / 40), w = 2 * kPi * f / rate, c = std::cos (w), s = std::sin (w);
         const double a = s / 2 * std::sqrt (2.0), k = 2 * std::sqrt (A) * a;
@@ -58,6 +59,13 @@ struct Biquad
         else
             set (A * ((A + 1) - (A - 1) * c + k), 2 * A * ((A - 1) - (A + 1) * c), A * ((A + 1) - (A - 1) * c - k),
                  (A + 1) + (A - 1) * c + k, -2 * ((A - 1) + (A + 1) * c), (A + 1) + (A - 1) * c - k);
+        active = true;
+    }
+    /** A band-pass with 0 dB at its centre (the dynamic EQ's detector on a bell). */
+    void bandPass (double rate, double f, double q)
+    {
+        const double w = 2 * kPi * f / rate, c = std::cos (w), a = std::sin (w) / (2 * q);
+        set (a, 0, -a, 1 + a, -2 * c, 1 - a);
         active = true;
     }
     void process (float* data, int ch, int n)
@@ -112,40 +120,243 @@ public:
     void prepare (double r, int) override
     {
         rate = r;
+        for (auto& d : dyn)
+            d.reset();
         p.dirty.store (true);
     }
     bool setParam (const juce::String& id, double v) override { return p.set (id, v); }
+    void setKey (const float* k) override { key = k; }
+    float dynamicGain (const juce::String& band) const override
+    {
+        for (size_t b = 0; b < 4; ++b)
+            if (band == kDynNames[b])
+                return dyn[b].now.load();
+        return 0.0f;
+    }
+    std::vector<std::pair<float, float>> takeBandStats() override
+    {
+        std::vector<std::pair<float, float>> out;
+        for (auto& d : dyn)
+        {
+            const double blocks = juce::jmax (1.0, (double) d.statBlocks.exchange (0));
+            out.push_back ({ (float) (d.statSum.exchange (0) / blocks), d.statMost.exchange (0) });
+        }
+        return out;
+    }
     void process (float* l, float* r, int n, bool bypass) override
     {
         if (bypass)
+        {
+            for (auto& d : dyn)
+                d.now.store (0);
             return;
+        }
+        const float* k = key;
+        key = nullptr;
         if (p.dirty.exchange (false))
             update();
-        for (auto& b : bands)
+        if (! anyDynamic)
         {
-            b.process (l, 0, n);
-            b.process (r, 1, n);
+            for (auto& b : bands)
+            {
+                b.process (l, 0, n);
+                b.process (r, 1, n);
+            }
+            return;
+        }
+        // ESTUDIO_DINAMICAS.md, 4.1: in steps of 32 samples, each dynamic band listens to its own
+        // frequency in what comes in, moves its gain towards its range, and the bands are set again.
+        for (int at = 0; at < n; at += kStep)
+        {
+            const int m = juce::jmin (kStep, n - at);
+            for (size_t b = 0; b < 4; ++b)
+                if (dyn[b].on)
+                    listen (b, l + at, r + at, m, k != nullptr ? k + at : nullptr);
+            for (auto& b : bands)
+            {
+                b.process (l + at, 0, m);
+                b.process (r + at, 1, m);
+            }
         }
     }
 
 private:
+    static constexpr int kStep = 32;
+    static constexpr const char* kDynNames[4] = { "low", "lowMid", "highMid", "high" };
+    // Where each dynamic band's parameters start (after the 14 static ones, 9 per band).
+    static constexpr int kDyn = 14, kPer = 9;
+
+    struct Dynamic
+    {
+        bool on = false, autoMode = true, free = false;
+        double range = -6, threshold = -24, attack = 0, release = 0;
+        double power = 0, typical = -60, gain = 0, levelCoeff = 0, typicalCoeff = 0;
+        int heard = 0;
+        std::array<Biquad, 2> detector; // band: one band-pass, low- or high-pass; free: a high-pass and a low-pass
+        std::array<float, kStep> tl {}, tr {};
+        std::atomic<float> now { 0 };
+        std::atomic<double> statSum { 0 };
+        std::atomic<float> statMost { 0 };
+        std::atomic<long long> statBlocks { 0 };
+        void reset()
+        {
+            power = 0;
+            typical = -60;
+            heard = 0;
+            gain = 0;
+            for (auto& d : detector)
+                for (int c = 0; c < 2; ++c)
+                    d.x1[c] = d.x2[c] = d.y1[c] = d.y2[c] = 0;
+        }
+    };
+
+    /** The band's static gain plus where its dynamics have taken it, on its biquad. */
+    void setBand (size_t b)
+    {
+        const double nyq = rate * 0.49;
+        const double g = dyn[b].on ? dyn[b].gain : 0.0;
+        const bool keep = dyn[b].on;
+        switch (b)
+        {
+            case 0: bands[1].shelf (rate, juce::jmin (p[2], nyq), p[3] + g, false, keep); break;
+            case 1: bands[2].bell (rate, juce::jmin (p[4], nyq), p[5] + g, p[6], keep); break;
+            case 2: bands[3].bell (rate, juce::jmin (p[7], nyq), p[8] + g, p[9], keep); break;
+            default: bands[4].shelf (rate, juce::jmin (p[10], nyq), p[11] + g, true, keep); break;
+        }
+    }
     void update()
     {
         const double nyq = rate * 0.49;
         if (p[0] >= 0.5) bands[0].lowCut (rate, juce::jmin (p[1], nyq)); else bands[0].off();
-        bands[1].shelf (rate, juce::jmin (p[2], nyq), p[3], false);
-        bands[2].bell (rate, juce::jmin (p[4], nyq), p[5], p[6]);
-        bands[3].bell (rate, juce::jmin (p[7], nyq), p[8], p[9]);
-        bands[4].shelf (rate, juce::jmin (p[10], nyq), p[11], true);
         if (p[12] >= 0.5) bands[5].highCut (rate, juce::jmin (p[13], nyq)); else bands[5].off();
+        anyDynamic = false;
+        const double freq[4] = { p[2], p[4], p[7], p[10] };
+        const double q[4] = { 0.7071, p[6], p[9], 0.7071 };
+        for (size_t b = 0; b < 4; ++b)
+        {
+            auto& d = dyn[b];
+            const size_t o = kDyn + b * kPer;
+            const bool wasOn = d.on;
+            d.on = p[o] >= 0.5;
+            d.range = p[o + 1];
+            d.autoMode = p[o + 2] >= 0.5;
+            d.threshold = p[o + 3];
+            d.free = p[o + 6] >= 0.5;
+            const double f = juce::jmin (freq[b], nyq);
+            // Automatic times follow the frequency: slower for the lows, whose cycles are long.
+            const double attackMs = d.autoMode ? juce::jlimit (2.0, 30.0, 3000.0 / f) : p[o + 4];
+            const double releaseMs = d.autoMode ? juce::jlimit (60.0, 400.0, 40000.0 / f) : p[o + 5];
+            d.attack = std::exp (-1.0 / (juce::jmax (0.1, attackMs) * 0.001 * rate / kStep));
+            d.release = std::exp (-1.0 / (juce::jmax (1.0, releaseMs) * 0.001 * rate / kStep));
+            d.levelCoeff = std::exp (-1.0 / (0.005 * rate)); // 5 ms of level
+            d.typicalCoeff = std::exp (-1.0 / (3.0 * rate / kStep)); // 3 s of the band's usual level
+            if (d.free)
+            {
+                d.detector[0].lowCut (rate, juce::jmin (p[o + 7], nyq));
+                d.detector[1].highCut (rate, juce::jmin (juce::jmax (p[o + 8], p[o + 7]), nyq));
+            }
+            else
+            {
+                if (b == 0) d.detector[0].highCut (rate, f);
+                else if (b == 3) d.detector[0].lowCut (rate, f);
+                else d.detector[0].bandPass (rate, f, juce::jmax (0.3, q[b]));
+                d.detector[1].off();
+            }
+            if (! d.on)
+            {
+                d.gain = 0;
+                d.now.store (0);
+            }
+            else if (! wasOn)
+                d.reset();
+            anyDynamic = anyDynamic || d.on;
+        }
+        for (size_t b = 0; b < 4; ++b)
+            setBand (b);
     }
+    /** One step of a dynamic band: its level, how far over its threshold, and its gain. */
+    void listen (size_t b, const float* l, const float* r, int m, const float* k)
+    {
+        auto& d = dyn[b];
+        if (k != nullptr)
+        {
+            // DI3: listening to another track's notes. The key is how loud they are now (0–1): with
+            // «Auto», any note acts (threshold −40 dB), louder ones more; by hand, its own threshold.
+            double most = 0;
+            for (int i = 0; i < m; ++i)
+                most = juce::jmax (most, (double) k[i]);
+            follow (b, 20 * std::log10 (juce::jmax (most, 1e-6)), d.autoMode ? -40.0 : d.threshold);
+            return;
+        }
+        std::copy (l, l + m, d.tl.begin());
+        std::copy (r, r + m, d.tr.begin());
+        for (auto& f : d.detector)
+        {
+            f.process (d.tl.data(), 0, m);
+            f.process (d.tr.data(), 1, m);
+        }
+        for (int i = 0; i < m; ++i)
+        {
+            const double x = juce::jmax (std::abs ((double) d.tl[(size_t) i]), std::abs ((double) d.tr[(size_t) i]));
+            d.power = d.levelCoeff * d.power + (1 - d.levelCoeff) * x * x;
+        }
+        const double level = 10 * std::log10 (juce::jmax (d.power, 1e-12)) + 3; // a sine's peak
+        // «Auto»: the threshold is the band's usual level (3 s, only while it sounds) and 3 dB over it.
+        // The first 20 ms of sound set it at once (the level settles in them); then it follows slowly.
+        if (level > -70)
+        {
+            d.typical = d.heard < 30 ? level : d.typicalCoeff * d.typical + (1 - d.typicalCoeff) * level;
+            ++d.heard;
+        }
+        follow (b, level, d.autoMode ? d.typical + 3 : d.threshold);
+    }
+    /** Moves a dynamic band's gain towards what its level over its threshold asks, and sets it. */
+    void follow (size_t b, double level, double threshold)
+    {
+        auto& d = dyn[b];
+        // 2:1 over the threshold, with a 6 dB knee, up to the range (a cut, or a boost if positive).
+        const double over = level - threshold;
+        double amount = 0;
+        if (over > 3)
+            amount = over * 0.5;
+        else if (over > -3)
+            amount = std::pow (over + 3, 2) / 24;
+        const double target = d.range < 0 ? -juce::jmin (amount, -d.range) : juce::jmin (amount, d.range);
+        const double c = std::abs (target) > std::abs (d.gain) ? d.attack : d.release;
+        d.gain = c * d.gain + (1 - c) * target;
+        d.now.store ((float) d.gain);
+        if (level > -70)
+        {
+            d.statSum.store (d.statSum.load() + d.gain);
+            if (std::abs (d.gain) > std::abs (d.statMost.load()))
+                d.statMost.store ((float) d.gain);
+            ++d.statBlocks;
+        }
+        setBand (b);
+    }
+
     double rate = 48000;
+    bool anyDynamic = false;
+    const float* key = nullptr;
     std::array<Biquad, 6> bands;
-    Params<14> p { { "lowCut", "lowCutFreq", "lowFreq", "lowGain", "lowMidFreq", "lowMidGain", "lowMidQ", "highMidFreq", "highMidGain", "highMidQ", "highFreq", "highGain", "highCut", "highCutFreq" },
-                   { 0, 80, 120, 0, 400, 0, 1, 2500, 0, 1, 8000, 0, 0, 16000 } };
+    std::array<Dynamic, 4> dyn;
+    Params<kDyn + 4 * kPer> p { { "lowCut", "lowCutFreq", "lowFreq", "lowGain", "lowMidFreq", "lowMidGain", "lowMidQ", "highMidFreq", "highMidGain", "highMidQ", "highFreq", "highGain", "highCut", "highCutFreq",
+                                  "lowDyn", "lowRange", "lowAuto", "lowThreshold", "lowAttack", "lowRelease", "lowFree", "lowTrigLow", "lowTrigHigh",
+                                  "lowMidDyn", "lowMidRange", "lowMidAuto", "lowMidThreshold", "lowMidAttack", "lowMidRelease", "lowMidFree", "lowMidTrigLow", "lowMidTrigHigh",
+                                  "highMidDyn", "highMidRange", "highMidAuto", "highMidThreshold", "highMidAttack", "highMidRelease", "highMidFree", "highMidTrigLow", "highMidTrigHigh",
+                                  "highDyn", "highRange", "highAuto", "highThreshold", "highAttack", "highRelease", "highFree", "highTrigLow", "highTrigHigh" },
+                                { 0, 80, 120, 0, 400, 0, 1, 2500, 0, 1, 8000, 0, 0, 16000,
+                                  0, -6, 1, -24, 10, 150, 0, 100, 8000,
+                                  0, -6, 1, -24, 10, 150, 0, 100, 8000,
+                                  0, -6, 1, -24, 10, 150, 0, 100, 8000,
+                                  0, -6, 1, -24, 10, 150, 0, 100, 8000 } };
 };
 
-// --- Compressor: feed-forward, stereo-linked peak detector, soft knee -----------------------------
+// --- Compressor: feed-forward, stereo-linked, soft knee ------------------------------------------
+//
+// DI2 (ESTUDIO_DINAMICAS.md, 4.3): a peak or RMS detector, a cap on the reduction (range), a hold
+// before it lets go, and a parallel mix. DI3 (4.2): its detector can listen to a key the engine
+// gives it (the notes of another track) instead of its own input.
 
 class Compressor final : public OwnEffect
 {
@@ -157,8 +368,16 @@ public:
     }
     bool setParam (const juce::String& id, double v) override { return p.set (id, v); }
     float reduction() const override { return lastReduction.load(); }
+    void setKey (const float* k) override { key = k; }
+    std::vector<std::pair<float, float>> takeBandStats() override
+    {
+        const double blocks = juce::jmax (1.0, (double) statBlocks.exchange (0));
+        return { { (float) (statSum.exchange (0) / blocks), statMost.exchange (0) } };
+    }
     void process (float* l, float* r, int n, bool bypass) override
     {
+        const float* k = key;
+        key = nullptr;
         if (bypass)
         {
             env = 0;
@@ -173,33 +392,70 @@ public:
             release = std::exp (-1.0 / (juce::jmax (1.0, p[3]) * 0.001 * rate));
             knee = juce::jmax (0.0, p[4]);
             makeup = p[5];
+            mix = juce::jlimit (0.0, 1.0, p[6] / 100);
+            range = juce::jmax (0.0, p[7]);
+            holdSamples = (int) std::lround (juce::jmax (0.0, p[8]) * 0.001 * rate);
+            rms = p[9] >= 0.5;
+            rmsCoeff = std::exp (-1.0 / (0.01 * rate)); // 10 ms
         }
         double most = 0;
+        bool sounding = false;
         for (int i = 0; i < n; ++i)
         {
-            const double x = juce::jmax (std::abs ((double) l[i]), std::abs ((double) r[i]));
-            const double in = 20 * std::log10 (juce::jmax (x, 1e-9));
+            // What it listens to: the key (another track's notes), or its own input.
+            const double x = k != nullptr ? (double) k[i] : juce::jmax (std::abs ((double) l[i]), std::abs ((double) r[i]));
+            double in;
+            if (rms && k == nullptr)
+            {
+                power = rmsCoeff * power + (1 - rmsCoeff) * x * x;
+                in = 10 * std::log10 (juce::jmax (power, 1e-18)) + 3; // a sine's peak
+            }
+            else
+                in = 20 * std::log10 (juce::jmax (x, 1e-9));
+            sounding = sounding || in > -70;
             double out = in;
             const double over = in - threshold;
             if (knee > 0 && 2 * std::abs (over) <= knee)
                 out = in + (1 / ratio - 1) * std::pow (over + knee / 2, 2) / (2 * knee);
             else if (over > 0)
                 out = threshold + over / ratio;
-            const double gr = out - in; // 0 or below
-            const double c = gr < env ? attack : release;
-            env = c * env + (1 - c) * gr;
+            const double gr = juce::jmax (out - in, -range); // 0 or below, never past the range
+            if (gr < env)
+            {
+                env = attack * env + (1 - attack) * gr;
+                held = holdSamples;
+            }
+            else if (held > 0)
+                --held; // the hold: it keeps what it reached before letting go
+            else
+                env = release * env + (1 - release) * gr;
             most = juce::jmin (most, env);
-            const auto g = (float) std::pow (10.0, (env + makeup) / 20);
+            const double wet = std::pow (10.0, (env + makeup) / 20);
+            const auto g = (float) (1 - mix + mix * wet);
             l[i] *= g;
             r[i] *= g;
         }
         lastReduction.store ((float) -most);
+        if (sounding)
+        {
+            statSum.store (statSum.load() - most);
+            if (-most > statMost.load())
+                statMost.store ((float) -most);
+            ++statBlocks;
+        }
     }
 
 private:
     double rate = 48000, threshold = -18, ratio = 3, attack = 0, release = 0, knee = 6, makeup = 0, env = 0;
+    double mix = 1, range = 48, power = 0, rmsCoeff = 0.99;
+    int holdSamples = 0, held = 0;
+    bool rms = false;
+    const float* key = nullptr;
     std::atomic<float> lastReduction { 0 };
-    Params<6> p { { "threshold", "ratio", "attack", "release", "knee", "makeup" }, { -18, 3, 10, 120, 6, 0 } };
+    std::atomic<double> statSum { 0 };
+    std::atomic<float> statMost { 0 };
+    std::atomic<long long> statBlocks { 0 };
+    Params<10> p { { "threshold", "ratio", "attack", "release", "knee", "makeup", "mix", "range", "hold", "detector" }, { -18, 3, 10, 120, 6, 0, 100, 48, 0, 0 } };
 };
 
 // --- Limiter: true-peak ceiling (MA1, ESTUDIO_EFECTOS_MASTER.md, 4.1) ---------------------------

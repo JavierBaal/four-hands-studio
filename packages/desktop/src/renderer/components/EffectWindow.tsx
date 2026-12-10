@@ -615,7 +615,6 @@ function DetectorBar({ insert }: { insert: Insert }) {
   const found = findInsert(song, insert.id);
   const own = found?.target;
   const tracks = song.trackOrder.map((id) => song.tracks[id]!).filter((x) => x.id !== own);
-  const buses = busList(song).filter((b) => b.id !== own);
   const value = insert.sidechain ? `${insert.sidechain.by}:${insert.sidechain.from}` : "";
   return (
     <div className="fxdetector" title={t("fxDetectorHint")}>
@@ -635,13 +634,7 @@ function DetectorBar({ insert }: { insert: Insert }) {
             </option>
           ))}
         </optgroup>
-        <optgroup label={t("fxDetectorAudio")}>
-          {[...tracks.map((x) => ({ id: x.id, name: x.name })), ...buses.map((b) => ({ id: b.id, name: b.name }))].map((x) => (
-            <option key={`a${x.id}`} value={`audio:${x.id}`}>
-              {`${t("fxDetectorAudio")} ${x.name}`}
-            </option>
-          ))}
-        </optgroup>
+        {/* DI3b (listening to another track's sound) comes later: only notes for now. */}
       </select>
       {insert.sidechain?.by === "notes" && <span className="fxdetnote">{t("fxDetectorAhead")}</span>}
     </div>

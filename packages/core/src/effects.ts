@@ -395,7 +395,7 @@ export interface InsertChanges {
 }
 
 /** The effects whose detector can listen to another track (ESTUDIO_DINAMICAS.md, 4.2). */
-export const SIDECHAIN_KINDS: ReadonlyArray<InsertKind> = ["compressor", "multiband", "eq"];
+export const SIDECHAIN_KINDS: ReadonlyArray<InsertKind> = ["compressor", "eq"];
 
 export function updateInsert(tx: Transaction, id: string, changes: InsertChanges): void {
   const found = findInsert(tx.song, id);
@@ -432,12 +432,10 @@ export function updateInsert(tx: Transaction, id: string, changes: InsertChanges
     if (changes.sidechain === null) delete next.sidechain;
     else {
       const sc = changes.sidechain;
-      check(SIDECHAIN_KINDS.includes(next.kind), "Only a compressor, a multiband or an EQ can listen to another track");
-      check(sc.by === "notes" || sc.by === "audio", `Invalid sidechain: ${sc.by}`);
-      const isTrack = !!tx.song.tracks[sc.from];
-      const isBus = !!tx.song.buses?.[sc.from];
-      check(isTrack || isBus, `Unknown track or bus: ${sc.from}`);
-      check(sc.by === "audio" || isTrack, "Only a track has notes to listen to");
+      check(SIDECHAIN_KINDS.includes(next.kind), "Only a compressor or an EQ can listen to another track");
+      // DI3: the notes first; listening to another track's sound (DI3b) comes later.
+      check(sc.by === "notes", sc.by === "audio" ? "Listening to another track's sound is not built yet: listen to its notes" : `Invalid sidechain: ${sc.by}`);
+      check(!!tx.song.tracks[sc.from], tx.song.buses?.[sc.from] ? "Only a track has notes to listen to" : `Unknown track: ${sc.from}`);
       check(found.target !== sc.from, "An effect cannot listen to its own track");
       next.sidechain = { from: sc.from, by: sc.by };
     }

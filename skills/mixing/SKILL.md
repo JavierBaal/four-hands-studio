@@ -30,6 +30,18 @@ When the song has one (the overview says "Reference track: …"), the user has s
 6. **Dynamics: compress only what really jumps.** Do not put compressors on tracks by default, least of all on sampled orchestral parts (strings, brass, timpani, choir): a compressor erases the dynamics written in the score with velocity and CC11 (in Dilatación, 2:1 compressors on the double bass, the strings and the horns made velocity changes and a horn crescendo inaudible). Before compressing, ask whether the part really jumps when it should not; if it does, threshold where it peaks, ratio 2–3:1, attack 10–30 ms, and listen that the phrasing survives. Loudness range over 15 LU is fine for film, a lot for streaming: lower it with faders and the Master's limiter, not by squashing every track.
 7. **Loudness last, on the Master** (for a full master chain, load the `mastering` skill). A limiter at the end of the Master's chain: ceiling at the target's true peak (−1 dBTP), input gain until the integrated loudness reaches the target. If it needs more than 6 dB of gain, the mix is too quiet: raise the faders first. If the true peak is over the ceiling, the limiter is missing or its ceiling is too high.
 
+## Static, dynamic or automated
+
+A problem in the mix has a shape in time, and the shape chooses the tool. Read `analyze_mix` by sections before you pick:
+
+- **Everywhere in the piece:** a static fix (a fader, an EQ band, a compressor).
+- **Comes and goes with the music** (the 300 Hz pile-up only in the dense sections, harsh highs only when the brass plays loud): a **dynamic EQ band**: `set_effect` on an EQ with `Low-mid dynamic: on` and `Low-mid range: -4 dB`. With `auto` on (the default) it acts only on what stands out from the band's usual level, so you never guess a threshold in dBFS. A positive range lifts what stands out instead.
+- **One part must make room when another plays** (the pad under the melody, the strings under a voice-over): a compressor on the part that steps aside, listening to the other one's notes: `Listen to: Melody`, `Range: 3 dB` (2 to 4 dB is enough), ratio 4:1 or more, attack 10–20 ms, release 150–300 ms. It moves a little before each note because the score is known. Prefer it to automating every phrase.
+- **In known bars, for a musical reason** (the reverb opens in the bridge): automation (below).
+- **And first: can the score fix it?** Two parts fighting in every chorus are often an orchestration problem.
+
+`analyze_mix` then says how much each dynamic band moved and how much a listening compressor reduced while the other part played: a band that never moves is not needed, one that is always at its range should be static.
+
 ## Automation: a mix that moves
 
 A static mix is a still photograph. With `automate`, a volume, a balance, a send or an effect's parameter changes over the bars: a part that comes forward when it has the tune and steps back when it accompanies, the strings' reverb that opens in the bridge, a delay that repeats only the last note of a phrase, a high cut that opens when the chorus arrives, the Master a little louder at the climax.

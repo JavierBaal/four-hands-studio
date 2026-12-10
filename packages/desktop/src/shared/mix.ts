@@ -339,13 +339,25 @@ export interface EngineInsert {
   plugin?: string;
   bypass: boolean;
   params: Record<string, number>;
+  /** DI3 (ESTUDIO_DINAMICAS.md, 4.2): the strip whose notes its detector listens to. */
+  keyStrip?: number;
 }
 
-/** A song's chain, as the engine gets it. */
-export function engineChain(inserts: ReadonlyArray<{ id: string; kind: string; bypass?: boolean; params?: Record<string, number>; plugin?: { id: string } }>): EngineInsert[] {
+/**
+ * A song's chain, as the engine gets it. `keyOf` gives the strip of a track whose notes an effect
+ * listens to (DI3); without it, or for a track with no strip, the effect listens to its own input.
+ */
+export function engineChain(
+  inserts: ReadonlyArray<{ id: string; kind: string; bypass?: boolean; params?: Record<string, number>; plugin?: { id: string }; sidechain?: { from: string; by: string } }>,
+  keyOf?: (trackId: string) => number | undefined,
+): EngineInsert[] {
   return inserts.map((x) => {
     const link: EngineInsert = { id: x.id, kind: x.kind, bypass: !!x.bypass, params: { ...(x.params ?? {}) } };
     if (x.plugin) link.plugin = x.plugin.id;
+    if (x.sidechain?.by === "notes" && keyOf) {
+      const strip = keyOf(x.sidechain.from);
+      if (strip !== undefined) link.keyStrip = strip;
+    }
     return link;
   });
 }

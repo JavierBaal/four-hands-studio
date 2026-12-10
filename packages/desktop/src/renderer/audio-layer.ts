@@ -530,15 +530,16 @@ export class AudioLayer {
     if (force) this.chainsSent.clear();
     const song = this.heard();
     const want = new Map<number, ReturnType<typeof engineChain>>();
+    const keyOf = this.keyResolver(song);
     for (const id of song.trackOrder) {
       const t = song.tracks[id];
-      if (t && t.output !== "external") want.set(this.stripOf(t), engineChain(t.inserts ?? []));
+      if (t && t.output !== "external") want.set(this.stripOf(t), engineChain(t.inserts ?? [], keyOf));
     }
-    want.set(-1, engineChain(song.masterInserts ?? []));
+    want.set(-1, engineChain(song.masterInserts ?? [], keyOf));
     this.syncBuses();
     for (const b of busList(song)) {
       const index = this.busIndexOf(b.id);
-      if (index >= 0) want.set(busChainKey(index), engineChain(b.inserts ?? []));
+      if (index >= 0) want.set(busChainKey(index), engineChain(b.inserts ?? [], keyOf));
     }
     // Strips whose track went (or now sounds outside): their chain goes.
     for (const strip of this.chainsSent.keys()) if (!want.has(strip)) want.set(strip, []);
@@ -576,6 +577,14 @@ export class AudioLayer {
     for (const id of [...this.pluginParamsSent.keys()]) if (!seen.has(id)) this.pluginParamsSent.delete(id);
   }
 
+  /** DI3: a track's strip, for an effect that listens to its notes (none if it sounds outside). */
+  private keyResolver(song: import("@fourhands/core").Song): (trackId: string) => number | undefined {
+    return (trackId) => {
+      const t = song.tracks[trackId];
+      return t && t.output !== "external" ? this.stripOf(t) : undefined;
+    };
+  }
+
   /**
    * F2.2 part C2: an own effect's parameters while a control moves in its window: only the sound
    * changes (the song changes on release, one undo step). The next sync sends the song's chain.
@@ -592,7 +601,7 @@ export class AudioLayer {
     for (const [strip, chain] of where) {
       if (!chain.some((x) => x.id === id)) continue;
       const changed = chain.map((x) => (x.id === id ? { ...x, params: { ...(x.params ?? {}), ...params }, ...(bypass === undefined ? {} : { bypass }) } : x));
-      const sent = engineChain(changed);
+      const sent = engineChain(changed, this.keyResolver(song));
       this.chainsSent.set(strip, JSON.stringify(sent));
       void this.bridge.engineInserts(strip, sent);
       return;

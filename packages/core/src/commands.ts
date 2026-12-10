@@ -29,6 +29,7 @@ import {
   TRACK_COLOR_COUNT,
 } from "./model.js";
 import { dropLanes } from "./automation.js";
+import { allInserts, updateInsert } from "./effects.js";
 
 // ---------------------------------------------------------------------------
 // Validation
@@ -304,6 +305,8 @@ export function updateTrack(tx: Transaction, id: string, changes: TrackChanges):
 /** Removes a track and all its notes. */
 export function removeTrack(tx: Transaction, id: string): void {
   getTrack(tx, id);
+  // DI3: an effect that listened to this track's notes goes back to its own input.
+  for (const x of allInserts(tx.song)) if (x.sidechain?.from === id) updateInsert(tx, x.id, { sidechain: null });
   for (const note of Object.values(tx.song.notes)) if (note.trackId === id) tx.remove(["notes", note.id]);
   tx.set(["trackOrder"], tx.song.trackOrder.filter((t) => t !== id));
   tx.remove(["tracks", id]);

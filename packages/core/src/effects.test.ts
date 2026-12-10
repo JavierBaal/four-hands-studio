@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { changesText } from "./changes.js";
-import { addTrack } from "./commands.js";
+import { addTrack, removeTrack } from "./commands.js";
 import { SongDocument } from "./document.js";
 import { NOTE_VALUES, OWN_EFFECTS, addInsert, parseParamValue, chainOf, defaultParams, findInsert, insertName, moveInsert, paramText, removeInsert, updateInsert } from "./effects.js";
 import { parseSongFile, serializeSong } from "./file.js";
@@ -31,6 +31,42 @@ describe("insert effects (F2.2 part C)", () => {
     expect(chainOf(d.song, "t1").map((x) => x.id)).toEqual(["x1"]);
     d.undo(USER);
     expect("inserts" in d.song.tracks.t1!).toBe(false);
+  });
+
+  it("lets a compressor or an EQ listen to another track's notes, and forgets it with the track (ESTUDIO_DINAMICAS.md, 4.2)", () => {
+    const d = doc();
+    let comp = "";
+    d.transact({ actor: USER, label: "comp" }, (tx) => (comp = addInsert(tx, "t2", { kind: "compressor", params: { range: 3 } })));
+    d.transact({ actor: CLAUDE, label: "sc" }, (tx) => updateInsert(tx, comp, { sidechain: { from: "t1", by: "notes" } }));
+    expect(findInsert(d.song, comp)!.insert.sidechain).toEqual({ from: "t1", by: "notes" });
+    const fails = (sidechain: { from: string; by: "notes" | "audio" }, kind: "compressor" | "reverb" = "compressor") => {
+      let id = comp;
+      if (kind !== "compressor") d.transact({ actor: USER, label: "x" }, (tx) => (id = addInsert(tx, "t2", { kind })));
+      return () => d.transact({ actor: USER, label: "bad" }, (tx) => updateInsert(tx, id, { sidechain }));
+    };
+    expect(fails({ from: "t2", by: "notes" })).toThrow(/its own track/);
+    expect(fails({ from: "t9", by: "notes" })).toThrow(/Unknown track/);
+    expect(fails({ from: "t1", by: "audio" })).toThrow(/not built yet/);
+    expect(fails({ from: "t1", by: "notes" }, "reverb")).toThrow(/compressor or an EQ/);
+    // The file keeps it.
+    expect(findInsert(parseSongFile(serializeSong({ song: d.song, history: [], proposals: [] })).song, comp)!.insert.sidechain).toEqual({ from: "t1", by: "notes" });
+    // Removing the track it listens to takes the sidechain away, in the same undo step.
+    d.transact({ actor: USER, label: "rm" }, (tx) => removeTrack(tx, "t1"));
+    expect(findInsert(d.song, comp)!.insert.sidechain).toBeUndefined();
+    d.undo(USER);
+    expect(findInsert(d.song, comp)!.insert.sidechain).toEqual({ from: "t1", by: "notes" });
+    d.transact({ actor: USER, label: "off" }, (tx) => updateInsert(tx, comp, { sidechain: null }));
+    expect(findInsert(d.song, comp)!.insert.sidechain).toBeUndefined();
+  });
+
+  it("gives the EQ dynamic bands, static by default (ESTUDIO_DINAMICAS.md, 4.1)", () => {
+    const p = defaultParams("eq");
+    expect([p.lowMidDyn, p.lowMidRange, p.lowMidAuto, p.highDyn]).toEqual([0, -6, 1, 0]);
+    const range = OWN_EFFECTS.eq.params.find((x) => x.id === "highMidRange")!;
+    expect([range.name, range.min, range.max]).toEqual(["High-mid range", -18, 18]);
+    const detector = OWN_EFFECTS.compressor.params.find((x) => x.id === "detector")!;
+    expect(parseParamValue(detector, "RMS")).toBe(1);
+    expect(defaultParams("compressor")).toMatchObject({ mix: 100, range: 48, hold: 0, detector: 0 });
   });
 
   it("reads and writes the limiter's ceiling as a true peak (MA1, ESTUDIO_EFECTOS_MASTER.md, 4.1)", () => {

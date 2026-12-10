@@ -480,6 +480,9 @@ void Engine::process (float* const* outputs, int numOutputs, int numSamples)
     const auto start = position.load();
     const auto end = start + numSamples;
 
+    // DI3: the keys first, reading ahead the notes still to play.
+    if (! keys.empty())
+        fillKeys (start, numSamples);
     // Due events go to their slot's buffer at their exact sample; late ones at sample 0.
     for (auto& m : midi)
         m.clear();
@@ -1862,6 +1865,51 @@ void Engine::endExport()
 // -----------------------------------------------------------------------------
 // Insert effects (F2.2 part C)
 
+void Engine::fillKeys (juce::int64 start, int numSamples)
+{
+    const auto ahead = (juce::int64) std::llround (kKeyAheadSeconds * sampleRate);
+    // The notes of the key strips that reach the key in this block (their time less the advance),
+    // in time order: each changes the key from its sample on.
+    struct Change
+    {
+        int offset;
+        int strip;
+        int note;
+        int velocity;
+    };
+    std::vector<Change> changes;
+    for (auto& e : pending)
+    {
+        if (e.keyed || ! (e.message.isNoteOn() || e.message.isNoteOff()))
+            continue;
+        const int strip = e.slot == kSoundsSlot ? e.strip : e.slot;
+        if (keys.find (strip) == keys.end() || e.at - ahead >= start + numSamples)
+            continue;
+        e.keyed = true;
+        changes.push_back ({ (int) juce::jlimit<juce::int64> (0, numSamples - 1, e.at - ahead - start), strip, e.message.getNoteNumber(), e.message.isNoteOn() ? e.message.getVelocity() : 0 });
+    }
+    std::stable_sort (changes.begin(), changes.end(), [] (const Change& a, const Change& b) { return a.offset < b.offset; });
+    for (auto& [strip, k] : keys)
+    {
+        if ((int) k.buffer.size() < numSamples)
+            continue;
+        int at = 0;
+        for (const auto& c : changes)
+        {
+            if (c.strip != strip)
+                continue;
+            std::fill (k.buffer.begin() + at, k.buffer.begin() + c.offset, k.level);
+            at = c.offset;
+            k.held[(size_t) (c.note & 127)] = (juce::uint8) c.velocity;
+            int loudest = 0;
+            for (auto v : k.held)
+                loudest = juce::jmax (loudest, (int) v);
+            k.level = (float) loudest / 127.0f;
+        }
+        std::fill (k.buffer.begin() + at, k.buffer.begin() + numSamples, k.level);
+    }
+}
+
 void Engine::runChain (Chain& chain, float* L, float* R, int n)
 {
     // The song's tempo, for the delay's note values (120 until Four Hands sends the transport).
@@ -1876,8 +1924,13 @@ void Engine::runChain (Chain& chain, float* L, float* R, int n)
             bool automated = false;
             for (int i : paramLanes)
                 automated = automated || lanes[(size_t) i].target.id == x->id;
+            // DI3: the key it listens to, for this block (or its steps).
+            const int keyStrip = x->keyStrip.load();
+            const auto key = keyStrip >= 0 ? keys.find (keyStrip) : keys.end();
+            const float* keyBuffer = key != keys.end() && (int) key->second.buffer.size() >= n ? key->second.buffer.data() : nullptr;
             if (! automated)
             {
+                x->own->setKey (keyBuffer);
                 x->own->process (L, R, n, off);
                 continue;
             }
@@ -1888,6 +1941,7 @@ void Engine::runChain (Chain& chain, float* L, float* R, int n)
                 for (int l : paramLanes)
                     if (const auto& lane = lanes[(size_t) l]; lane.target.id == x->id && lane.target.name.isNotEmpty())
                         x->own->setParam (lane.target.name, lane.valueAt (start + i));
+                x->own->setKey (keyBuffer != nullptr ? keyBuffer + i : nullptr);
                 x->own->process (L + i, R + i, m, off);
             }
             continue;
@@ -1987,6 +2041,7 @@ std::vector<std::pair<juce::String, juce::String>> Engine::setChain (int strip, 
             }
         }
         x->bypass.store (spec.bypass);
+        x->keyStrip.store (juce::isPositiveAndBelow (spec.keyStrip, kStrips) ? spec.keyStrip : -1);
         if (x->own != nullptr)
             for (const auto& [name, value] : spec.params)
                 x->own->setParam (name, value);
@@ -2022,6 +2077,18 @@ std::vector<std::pair<juce::String, juce::String>> Engine::setChain (int strip, 
             std::swap (delays[(size_t) s], line);
         chains[(size_t) index] = next->inserts.empty() ? nullptr : next;
         maxLatency.store (most);
+        // DI3: the strips some effect listens to, each with its key (kept if it was already there).
+        std::map<int, KeySource> nextKeys;
+        for (const auto& c : chains)
+            if (c != nullptr)
+                for (const auto& x : c->inserts)
+                    if (const int k = x->keyStrip.load(); k >= 0)
+                    {
+                        auto found = keys.find (k);
+                        nextKeys[k] = found != keys.end() ? std::move (found->second) : KeySource {};
+                        nextKeys[k].buffer.resize ((size_t) juce::jmax (blockSize, 8192));
+                    }
+        std::swap (keys, nextKeys);
     }
     // Parte D: a bus's latency, or the tracks', moves the compensation of the buses.
     if (hasRouting)
@@ -2078,7 +2145,11 @@ float Engine::insertReduction (const juce::String& id) const
     auto x = findInsert (slash < 0 ? id : id.substring (0, slash));
     if (x == nullptr || x->own == nullptr)
         return 0.0f;
-    return slash < 0 ? x->own->reduction() : x->own->bandReduction (id.substring (slash + 1).getIntValue() - 1);
+    if (slash < 0)
+        return x->own->reduction();
+    // "x4/lowMid": a dynamic EQ band's gain now (ESTUDIO_DINAMICAS.md, 4.1).
+    const auto part = id.substring (slash + 1);
+    return part.containsOnly ("0123456789") ? x->own->bandReduction (part.getIntValue() - 1) : x->own->dynamicGain (part);
 }
 
 std::vector<std::pair<float, float>> Engine::insertBandStats (const juce::String& id)

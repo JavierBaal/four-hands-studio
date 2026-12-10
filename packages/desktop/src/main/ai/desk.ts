@@ -24,7 +24,7 @@ import { type LoudnessTarget, TARGETS } from "../../shared/analysis.js";
 import { SILENCE_DB, automationOwners, kindName, laneLabel, laneText, lanesOf, shiftAutomation, writeAutomation, setAutomation } from "@fourhands/core";
 import { staticValue } from "../../shared/automation.js";
 import { parsePan } from "../../shared/mix.js";
-import { type ChainTarget, type Insert, type InsertKind, type InsertSpec, OWN_EFFECTS, OWN_KINDS, addInsert, allInserts, chainOf, findInsert, insertName, moveInsert, paramDefs, paramText, removeInsert, updateInsert, parseParamValue, NOTE_VALUES } from "@fourhands/core";
+import { type ChainTarget, type Insert, type InsertKind, type InsertSpec, DYNAMIC_BANDS, OWN_EFFECTS, OWN_KINDS, SIDECHAIN_KINDS, type Sidechain, addInsert, allInserts, chainOf, findInsert, insertName, moveInsert, paramDefs, paramText, removeInsert, updateInsert, parseParamValue, NOTE_VALUES } from "@fourhands/core";
 import { TRACK_PALETTE, trackColorByName, trackColorId } from "../../shared/track-colors.js";
 import {
   type Authorship,
@@ -1656,7 +1656,8 @@ export class AiDesk {
       let id = "";
       this.write(iv, (tx) => {
         id = addInsert(tx, target, own ? { kind: spec.kind as Exclude<InsertKind, "plugin">, params: own.params } : spec, position === undefined ? undefined : position - 1);
-        if (own?.bypass !== undefined || givenName !== undefined) updateInsert(tx, id, { ...(own?.bypass === undefined ? {} : { bypass: own.bypass }), ...(givenName === undefined ? {} : { name: givenName }) });
+        if (own?.bypass !== undefined || givenName !== undefined || own?.sidechain !== undefined)
+          updateInsert(tx, id, { ...(own?.bypass === undefined ? {} : { bypass: own.bypass }), ...(givenName === undefined ? {} : { name: givenName }), ...(own?.sidechain === undefined ? {} : { sidechain: own.sidechain }) });
       });
       if (target !== "master" && !isBusId(target)) iv.trackIds.add(target);
       iv.other.push(`effects of ${this.chainName(target)}`);
@@ -1900,7 +1901,9 @@ export class AiDesk {
    * heard or rendered, so the AI knows how hard it is pushing. Empty without multibands or engine.
    */
   private async multibandLines(): Promise<string> {
-    const found = allInserts(this.song).filter((x) => x.kind === "multiband" && !x.bypass);
+    const isDynEq = (x: Insert) => x.kind === "eq" && DYNAMIC_BANDS.some(([b]) => (x.params?.[`${b}Dyn`] ?? 0) >= 0.5);
+    // ESTUDIO_DINAMICAS.md, 5: also the dynamic EQ bands and the compressors that listen to notes.
+    const found = allInserts(this.song).filter((x) => !x.bypass && (x.kind === "multiband" || isDynEq(x) || (x.kind === "compressor" && x.sidechain)));
     if (!found.length || !this.options.bandStats) return "";
     const stats = await this.options.bandStats(found.map((x) => x.id)).catch(() => null);
     if (!stats) return "";
@@ -1909,10 +1912,17 @@ export class AiDesk {
       const bands = stats[x.id] ?? [];
       if (!bands.length) return [];
       const where = this.chainName(findInsert(this.song, x.id)!.target);
-      const parts = bands.map((b, i) => `${names[i]} ${b.mean.toFixed(1)} dB (most ${b.max.toFixed(1)})`);
-      return [`${x.id} ${insertName(x)} on ${where}, reduction while it sounded: ${parts.join(", ")}`];
+      const db = (v: number) => `${v > 0.05 ? "+" : ""}${v.toFixed(1)} dB`;
+      let parts: string[];
+      if (x.kind === "multiband") parts = bands.map((b, i) => `${names[i]} ${b.mean.toFixed(1)} dB (most ${b.max.toFixed(1)})`);
+      else if (x.kind === "eq")
+        parts = DYNAMIC_BANDS.flatMap(([b, name], i) => ((x.params?.[`${b}Dyn`] ?? 0) >= 0.5 && bands[i] ? [`${name.toLowerCase()} moved ${db(bands[i]!.mean)} on average (furthest ${db(bands[i]!.max)})`] : []));
+      else parts = [`reduction ${bands[0]!.mean.toFixed(1)} dB on average (most ${bands[0]!.max.toFixed(1)}) while ${x.sidechain!.from} played`];
+      return parts.length ? [`${x.id} ${insertName(x)} on ${where}: ${parts.join(", ")}`] : [];
     });
-    return lines.length ? `\n\nMultiband compressors (mean reduction per band; over 3 dB on the Master is pressing hard):\n${lines.join("\n")}` : "";
+    return lines.length
+      ? `\n\nDynamic effects, while it sounded (a multiband's mean over 3 dB on the Master is pressing hard; a dynamic band that never moves is not needed):\n${lines.join("\n")}`
+      : "";
   }
 
   /** analyze_mix's bars: '37-44' or a section's name. */
@@ -2117,7 +2127,9 @@ export class AiDesk {
       const text = this.str(args, "settings")!;
       if (x.kind !== "plugin") {
         const own = this.ownSettings(x.kind, text);
-        this.write(iv, (tx) => updateInsert(tx, x.id, { params: own.params, ...(own.bypass === undefined ? {} : { bypass: own.bypass }), ...(own.name === undefined ? {} : { name: own.name }) }));
+        this.write(iv, (tx) =>
+          updateInsert(tx, x.id, { params: own.params, ...(own.bypass === undefined ? {} : { bypass: own.bypass }), ...(own.name === undefined ? {} : { name: own.name }), ...(own.sidechain === undefined ? {} : { sidechain: own.sidechain }) }),
+        );
         iv.other.push(`effects of ${this.chainName(found.target)}`);
         this.emit();
         return `${x.id} ${effectText(findInsert(this.song, x.id)!.insert)}\n${this.rev()}`;
@@ -2283,16 +2295,24 @@ export class AiDesk {
   }
 
   /** Lines 'Threshold: -24 dB' for an own effect: its parameters (and bypass). */
-  private ownSettings(kind: Exclude<InsertKind, "plugin">, text: string): { params: Record<string, number>; bypass?: boolean; name?: string } {
+  private ownSettings(kind: Exclude<InsertKind, "plugin">, text: string): { params: Record<string, number>; bypass?: boolean; name?: string; sidechain?: Sidechain | null } {
     const defs = paramDefs(kind);
     const params: Record<string, number> = {};
     let bypass: boolean | undefined;
     let rename: string | undefined;
+    let sidechain: Sidechain | null | undefined;
     for (const { n, text: line } of lines(text)) {
       const [name, value] = splitSetting(line, n);
       const key = fold(name);
       if (key === "bypass") {
         bypass = onOff(value, n);
+        continue;
+      }
+      // DI3 (ESTUDIO_DINAMICAS.md, 4.2): "Listen to: Violin" (its notes) or "Listen to: own".
+      if (key === "listen to" || key === "sidechain" || key === "escucha") {
+        if (!SIDECHAIN_KINDS.includes(kind)) throw new MusicError(`Line ${n}: only a compressor or an EQ can listen to another track`);
+        const v = fold(value).replace(/^(the )?notes of /, "").replace(/^notas de /, "");
+        sidechain = ["own", "off", "none", "self", "propia"].includes(v) ? null : { from: this.track(value.replace(/^(the )?notes of |^notas de /i, "")), by: "notes" };
         continue;
       }
       if (key === "name" || key === "nombre") {
@@ -2319,7 +2339,7 @@ export class AiDesk {
       if (v < def.min - 1e-9 || v > def.max + 1e-9) throw new MusicError(`Line ${n}: ${def.name} goes from ${paramText(def, def.min)} to ${paramText(def, def.max)}`);
       params[def.id] = v;
     }
-    return { params, ...(bypass === undefined ? {} : { bypass }), ...(rename === undefined ? {} : { name: rename }) };
+    return { params, ...(bypass === undefined ? {} : { bypass }), ...(rename === undefined ? {} : { name: rename }), ...(sidechain === undefined ? {} : { sidechain }) };
   }
 
   dispose(): void {

@@ -5,6 +5,8 @@
 // Four Hands keeps the song; the engine only makes sound.
 #pragma once
 
+#include <map>
+
 #include "Analyzer.h"
 #include "Reference.h"
 #include "Effects.h"
@@ -164,6 +166,8 @@ public:
         juce::String id, kind, pluginId;
         bool bypass = false;
         std::vector<std::pair<juce::String, double>> params;
+        /** DI3: the strip whose notes its detector listens to (-1: its own input). */
+        int keyStrip = -1;
     };
     /** Strip -1 (or kStrips) is the master; kBusChain + n, bus n (F2.2 part D). */
     static constexpr int kMasterChain = kStrips;
@@ -389,7 +393,22 @@ private:
         int slot;
         juce::MidiMessage message;
         int strip = -1;
+        /** DI3: already counted in its strip's key (it is read ahead of when it plays). */
+        bool keyed = false;
     };
+    /**
+     * DI3 (ESTUDIO_DINAMICAS.md, 4.2): the key of a strip whose notes an effect listens to: the
+     * velocity of the loudest note held, per sample of the block, read `kKeyAhead` early from the
+     * notes still to play (the score is known: the effect moves a little before the note).
+     */
+    struct KeySource
+    {
+        std::array<juce::uint8, 128> held {};
+        float level = 0;
+        std::vector<float> buffer;
+    };
+    static constexpr double kKeyAheadSeconds = 0.010;
+    void fillKeys (juce::int64 start, int numSamples);
     /** Grows `used` to cover `strip`. */
     void touch (int strip);
 
@@ -414,6 +433,8 @@ private:
 
     juce::SpinLock lock;
     std::vector<Pending> pending;
+    /** DI3: the key per strip, for the strips some effect listens to (made by setChain). */
+    std::map<int, KeySource> keys;
     std::atomic<juce::int64> position { 0 };
 
     double sampleRate = 48000.0;
