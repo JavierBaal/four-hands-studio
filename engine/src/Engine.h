@@ -11,6 +11,7 @@
 #include "Reference.h"
 #include "Effects.h"
 #include "GsEffects.h"
+#include "Snarl.h"
 #include "SoundFontSynth.h"
 
 #include <juce_audio_utils/juce_audio_utils.h>
@@ -87,6 +88,8 @@ public:
 
     /** Loads a plugin into a slot (replacing what was there). Returns an error, or an empty string. */
     juce::String load (int slot, const juce::PluginDescription& description);
+    /** Loads one of Four Hands' own instruments ("fourhands:snarl") into a slot. */
+    juce::String loadOwn (int slot, const juce::String& identifier);
     void unload (int slot);
     juce::String nameOf (int slot) const;
     /** Opens (or brings to front) the plugin's own window. False if it has none. */
@@ -434,6 +437,8 @@ private:
     juce::KnownPluginList knownPlugins;
 
     // Owned on the message thread; the audio thread sees `live` under `lock`.
+    /** Puts a made instrument into a slot (plugins and Four Hands' own alike). */
+    juce::String install (int slot, std::unique_ptr<juce::AudioPluginInstance> instance);
     std::array<std::unique_ptr<juce::AudioPluginInstance>, kAllSlots> slots;
     std::array<juce::AudioPluginInstance*, kAllSlots> live {};
     std::array<std::unique_ptr<juce::DocumentWindow>, kAllSlots> windows;

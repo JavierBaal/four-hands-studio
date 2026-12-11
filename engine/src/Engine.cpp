@@ -234,10 +234,27 @@ juce::String Engine::load (int slot, const juce::PluginDescription& description)
 {
     if (slot < 0 || slot >= kSlots)
         return "Invalid slot";
+    // Four Hands' own instruments (Snarl.h) are made here, not found among the VST3s.
+    if (description.fileOrIdentifier == Snarl::kIdentifier)
+        return install (slot, std::make_unique<Snarl>());
     juce::String error;
     auto instance = formatManager.createPluginInstance (description, sampleRate, blockSize, error);
     if (instance == nullptr)
         return error.isNotEmpty() ? error : "The plugin could not be created";
+    return install (slot, std::move (instance));
+}
+
+juce::String Engine::loadOwn (int slot, const juce::String& identifier)
+{
+    if (identifier != Snarl::kIdentifier)
+        return "Unknown instrument: " + identifier;
+    juce::PluginDescription d;
+    d.fileOrIdentifier = identifier;
+    return load (slot, d);
+}
+
+juce::String Engine::install (int slot, std::unique_ptr<juce::AudioPluginInstance> instance)
+{
     instance->enableAllBuses();
     instance->setPlayHead (&transport);
     instance->prepareToPlay (sampleRate, blockSize);

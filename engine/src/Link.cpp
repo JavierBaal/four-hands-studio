@@ -266,6 +266,13 @@ juce::var Link::handle (const juce::var& m, Connection& from)
     {
         const int slot = m["slot"];
         const auto id = m["id"].toString();
+        if (id == Snarl::kIdentifier)
+        {
+            const auto problem = engine.loadOwn (slot, id);
+            if (problem.isNotEmpty())
+                return error ("load", problem);
+            return obj ({ { "type", "loaded" }, { "slot", slot }, { "name", engine.nameOf (slot) } });
+        }
         for (const auto& d : engine.known().getTypes())
             if (d.createIdentifierString() == id)
             {

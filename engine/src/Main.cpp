@@ -5,6 +5,8 @@
 //                                                          offline and checks it sounds (exit code)
 //   FourHandsEngine --render <bank> <song.mid> <out.wav>   plays a MIDI file with the built-in sounds
 //                                                          offline, to compare them with the app's
+//   FourHandsEngine --snarl-test | --snarl-bench [voices] [seconds] | --snarl-demo <folder>
+//                                                          Snarl, the own synthesizer (SnarlTest.cpp)
 //   FourHandsEngine --bench <folder with VST3> [strips] [seconds]
 //                                                          the load test (09/11/2026): many plugin tracks
 //                                                          with effects, in real time, with a thread that
@@ -18,6 +20,7 @@
 #include "Link.h"
 #include "SoundFontSynth.h"
 #include "Effects.h"
+#include "SnarlTest.h"
 #include "TruePeak.h"
 
 #include <cmath>
@@ -1429,6 +1432,9 @@ int selfTest (const juce::String& folder)
     }
     exportDir.deleteRecursively();
 
+    if (const auto snarl = fh::snarlSelfTest(); snarl != 0)
+        return snarl;
+
     std::cout << "OK" << std::endl;
     return 0;
 }
@@ -1764,6 +1770,30 @@ public:
             const int strips = juce::jlimit (1, 256, args[i + 2].getIntValue() > 0 ? args[i + 2].getIntValue() : 20);
             const double seconds = args[i + 3].getDoubleValue() > 0 ? args[i + 3].getDoubleValue() : 10.0;
             setApplicationReturnValue (bench (args[i + 1].unquoted(), strips, seconds));
+            quit();
+            return;
+        }
+        if (args.contains ("--snarl-test"))
+        {
+            const auto code = fh::snarlSelfTest();
+            std::cout << (code == 0 ? "OK" : "FAIL") << std::endl;
+            setApplicationReturnValue (code);
+            quit();
+            return;
+        }
+        if (args.contains ("--snarl-bench"))
+        {
+            const auto i = args.indexOf ("--snarl-bench");
+            const int voices = juce::jlimit (1, 8, args[i + 1].getIntValue() > 0 ? args[i + 1].getIntValue() : 8);
+            const double seconds = args[i + 2].getDoubleValue() > 0 ? args[i + 2].getDoubleValue() : 10.0;
+            std::cout << "Snarl, " << voices << " voices: " << juce::String (fh::snarlLoad (voices, seconds) * 100, 1) << " % of a core" << std::endl;
+            setApplicationReturnValue (0);
+            quit();
+            return;
+        }
+        if (args.contains ("--snarl-demo"))
+        {
+            setApplicationReturnValue (fh::snarlDemo (juce::File (argAfter (args, "--snarl-demo"))));
             quit();
             return;
         }
