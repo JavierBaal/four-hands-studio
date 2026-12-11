@@ -385,7 +385,7 @@ int snarlDemo (const juce::File& folder)
           { { "Osc 1 range", "16'" }, { "Low-pass peak", "75" }, { "Low-pass env", "0" }, { "Low-pass key tracking", "0" }, { "Drive", "6" }, { "E2 sustain", "100" }, { "E2 release", "600 ms" } },
           { { 0.0, 33, 0.9f }, { 8.4, 33, 0 } },
           [] (Snarl& s, double t) { s.setParam ("lpCutoff", (float) sweep (t, 60, 8000, 8.4)); } },
-        { "02 Pico - de 0 a 100 %", "The same note with the cutoff at 600 Hz; the peak climbs from 0 to 100 %: the scream, the bass it eats, the filter singing on its own.", 10.0,
+        { "02 Pico - de 0 a 100", "The same note with the cutoff at 600 Hz; the peak climbs from 0 to 100 %: the scream, the bass it eats, the filter singing on its own.", 10.0,
           { { "Osc 1 range", "16'" }, { "Low-pass cutoff", "600 Hz" }, { "Low-pass env", "0" }, { "Low-pass key tracking", "0" }, { "E2 sustain", "100" }, { "E2 release", "500 ms" } },
           { { 0.0, 33, 0.9f }, { 9.4, 33, 0 } },
           [] (Snarl& s, double t) { s.setParam ("lpPeak", (float) juce::jlimit (0.0, 100.0, t / 7.0 * 100.0)); } },
