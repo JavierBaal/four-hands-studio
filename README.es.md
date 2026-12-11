@@ -58,8 +58,8 @@ La interfaz de la app está en español y en inglés. Se aceptan contribuciones 
 
 ## Hoja de ruta
 
-- **Hecho desde la última versión (0.1.1):** exportar a WAV y MP3 con stems, medir la mezcla sin reproducirla, pista de referencia con A/B a igual sonoridad, automatización de la mezcla (carriles en el arreglo y la herramienta `automate` para la IA) efectos de masterización propios (compresor multibanda, imagen estéreo, saturación y limitador de pico real) con una skill de masterización para la IA, y herramientas dinámicas (bandas de EQ dinámicas, un compresor más completo y efectos que escuchan las notas de otra pista para que una parte se aparte cuando suena la melodía). Llegarán en el próximo instalador.
-- **Lo siguiente:** que un efecto escuche el sonido de otra pista o bus, no solo sus notas.
+- **Hecho desde la última versión (0.1.1):** exportar a WAV y MP3 con stems, medir la mezcla sin reproducirla, pista de referencia con A/B a igual sonoridad, automatización de la mezcla (carriles en el arreglo y la herramienta `automate` para la IA) efectos de masterización propios (compresor multibanda, imagen estéreo, saturación y limitador de pico real) con una skill de masterización para la IA, y herramientas dinámicas (bandas de EQ dinámicas, un compresor más completo y efectos que escuchan las notas de otra pista y su expresión para que una parte se aparte cuando suena la melodía). Llegarán en el próximo instalador.
+- **Lo siguiente:** por decidir. Que un efecto escuche el sonido de otra pista, y no solo sus notas y su expresión, espera a un caso real.
 - **Más adelante:** exportar un DAWproject a Studio One y Cubase (P3, por estudiar); macOS (P4); escribir automatización mientras suena la canción (Touch y Latch) y tramos curvos; normalizar al exportar y congelar pistas; un plugin que enlace Four Hands con tu DAW.
 
 ## Licencia

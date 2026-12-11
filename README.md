@@ -54,8 +54,8 @@ The first time you open Four Hands, it opens **Invasion**, a demo song with four
 
 ## Roadmap
 
-- **Done since the last release (0.1.1):** export to WAV and MP3 with stems, measuring the mix without playing it, a reference track with an A/B at matched loudness, automation of the mix (lanes in the arrangement and an `automate` tool for the AI), Four Hands' own mastering effects (multiband compressor, stereo width, saturation, a true-peak limiter) with a mastering skill for the AI, and dynamic tools (dynamic EQ bands, a fuller compressor, and an effect that listens to another track's notes so a part steps aside when the melody plays). They will ship in the next installer.
-- **Next:** an effect that listens to another track's or bus's sound, not only its notes.
+- **Done since the last release (0.1.1):** export to WAV and MP3 with stems, measuring the mix without playing it, a reference track with an A/B at matched loudness, automation of the mix (lanes in the arrangement and an `automate` tool for the AI), Four Hands' own mastering effects (multiband compressor, stereo width, saturation, a true-peak limiter) with a mastering skill for the AI, and dynamic tools (dynamic EQ bands, a fuller compressor, and an effect that listens to another track's notes and their expression so a part steps aside when the melody plays). They will ship in the next installer.
+- **Next:** to be decided. An effect that listens to another track's sound, not only its notes and their expression, waits for a real case.
 - **Later:** exporting a DAWproject to Studio One and Cubase (P3, to be studied); macOS (P4); automation written while the song plays (Touch and Latch) and curved segments; normalizing on export and freezing tracks; a plugin that links Four Hands with your DAW.
 
 ## Licence
