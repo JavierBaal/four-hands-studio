@@ -371,8 +371,38 @@ int selfTest (const juce::String& folder)
             const auto db = [] (float x, float y) { return 20 * std::log10 (x / y); };
             std::cout << "notes key: before " << db (before, before) << " dB, while the key note plays " << db (during, before) << " dB, after it " << db (after, before)
                       << " dB, just before it " << db (justBefore, before) << " dB" << std::endl;
+            // The consejo (10/12/2026): the key follows the expression too. One long note on strip 5
+            // whose CC11 rises from 40 to 127: strip 0 steps aside more as it grows.
+            Spec swell { "x10", "compressor", "", false, { { "threshold", -20 }, { "ratio", 2 }, { "attack", 1 }, { "release", 20 } } };
+            swell.keyStrip = 5;
+            engine.setChain (0, { swell });
+            engine.schedule (5, 0.0, juce::MidiMessage::controllerEvent (1, 11, 40));
+            engine.schedule (0, 0.0, juce::MidiMessage::noteOn (1, 60, (juce::uint8) 100));
+            engine.schedule (0, 1.0, juce::MidiMessage::noteOff (1, 60));
+            engine.schedule (5, 0.05, juce::MidiMessage::noteOn (1, 72, (juce::uint8) 100));
+            engine.schedule (5, 0.5, juce::MidiMessage::controllerEvent (1, 11, 127));
+            engine.schedule (5, 0.95, juce::MidiMessage::noteOff (1, 72));
+            juce::AudioBuffer<float> c (2, 48000);
+            c.clear();
+            engine.renderOffline (c);
+            const float soft = c.getRMSLevel (0, 14400, 4800), loud = c.getRMSLevel (0, 33600, 4800);
+            // The same, with velocity alone (the expression left out): nothing moves at the swell.
+            swell.keyFlags = 1;
+            engine.setChain (0, { swell });
+            engine.schedule (5, 0.0, juce::MidiMessage::controllerEvent (1, 11, 40));
+            engine.schedule (0, 0.0, juce::MidiMessage::noteOn (1, 60, (juce::uint8) 100));
+            engine.schedule (0, 1.0, juce::MidiMessage::noteOff (1, 60));
+            engine.schedule (5, 0.05, juce::MidiMessage::noteOn (1, 72, (juce::uint8) 100));
+            engine.schedule (5, 0.5, juce::MidiMessage::controllerEvent (1, 11, 127));
+            engine.schedule (5, 0.95, juce::MidiMessage::noteOff (1, 72));
+            juce::AudioBuffer<float> v (2, 48000);
+            v.clear();
+            engine.renderOffline (v);
+            const float vSoft = v.getRMSLevel (0, 14400, 4800), vLoud = v.getRMSLevel (0, 33600, 4800);
+            engine.schedule (5, 0.0, juce::MidiMessage::controllerEvent (1, 11, 127));
+            std::cout << "notes key with expression: at CC11 40 then 127, strip 0 goes " << db (loud, soft) << " dB further down; by velocity alone " << db (vLoud, vSoft) << " dB" << std::endl;
             engine.setChain (0, { Spec { "x3", "limiter", "", false, { { "gain", 12 }, { "ceiling", -12 } } } });
-            if (std::abs (db (during, before) + 6) > 1 || db (after, before) < -1.5 || db (justBefore, before) > -1.5)
+            if (std::abs (db (during, before) + 6) > 1 || db (after, before) < -1.5 || db (justBefore, before) > -1.5 || db (loud, soft) > -3 || std::abs (db (vLoud, vSoft)) > 0.5)
             {
                 std::cout << "FAIL the notes key" << std::endl;
                 return 68;

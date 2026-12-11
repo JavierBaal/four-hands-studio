@@ -10,7 +10,7 @@ import { Engine } from "../audio/engine.js";
 import { INITIAL_KEYBOARD, type KeyboardState, keyAction } from "../audio/keyboard.js";
 import { HIDDEN_LOOKAHEAD, Player, type Target } from "../audio/player.js";
 import { type EnginePort, type MidiPort, SoundRouter, isOwnLoopback } from "../audio/router.js";
-import { type EngineCost, type EngineLevels, type EngineLoad, addCost, costReport, busChainKey, engineBuses, engineChain, engineRouting, engineStrips, levelsReport, masterGain } from "../shared/mix.js";
+import { type EngineCost, type EngineLevels, type EngineLoad, type KeySource, addCost, costReport, busChainKey, engineBuses, engineChain, engineRouting, engineStrips, keyFlagsFor, levelsReport, masterGain } from "../shared/mix.js";
 import { BusMap, METRONOME_KEY, StripMap } from "../shared/strips.js";
 import type { ExportPlan, ExportRangeKind } from "../shared/export.js";
 import { exportMessages, exportRange } from "../audio/export-plan.js";
@@ -273,12 +273,15 @@ export class AudioLayer {
       this.soundPrefs = p;
       this.changed();
     });
+    // A card says what of a track's notes an effect that listens to it hears (keyFlagsFor).
     void this.bridge.libraries().then((c) => {
       this.libraries = c;
+      this.syncInserts();
       this.changed();
     });
     this.bridge.onLibrariesChanged((c) => {
       this.libraries = c;
+      this.syncInserts();
       this.changed();
     });
     this.bridge.onEngineScanning((p) => {
@@ -578,10 +581,10 @@ export class AudioLayer {
   }
 
   /** DI3: a track's strip, for an effect that listens to its notes (none if it sounds outside). */
-  private keyResolver(song: import("@fourhands/core").Song): (trackId: string) => number | undefined {
+  private keyResolver(song: import("@fourhands/core").Song): (trackId: string) => KeySource | undefined {
     return (trackId) => {
       const t = song.tracks[trackId];
-      return t && t.output !== "external" ? this.stripOf(t) : undefined;
+      return t && t.output !== "external" ? { strip: this.stripOf(t), flags: keyFlagsFor(this.libraryCard(t.library?.id)) } : undefined;
     };
   }
 

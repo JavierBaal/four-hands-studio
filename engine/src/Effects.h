@@ -52,6 +52,9 @@ public:
 /** "eq", "compressor", "limiter", "reverb", "delay", "multiband", "width" or "saturation"; null for anything else. */
 std::unique_ptr<OwnEffect> makeOwnEffect (const juce::String& kind);
 
+/** What makes the key of a strip whose notes an effect listens to (the consejo, 10/12/2026). */
+constexpr int kKeyVelocity = 1, kKeyExpression = 2, kKeyModulation = 4;
+
 /** A link of a chain: an own effect or a plugin, with its id in the song and whether it is off. */
 struct Insert
 {
@@ -63,6 +66,8 @@ struct Insert
     std::atomic<bool> bypass { false };
     /** DI3 (ESTUDIO_DINAMICAS.md, 4.2): the strip whose notes its detector listens to; -1: its own input. */
     std::atomic<int> keyStrip { -1 };
+    /** What of those notes makes the key: kKeyVelocity, kKeyExpression (CC11), kKeyModulation (CC1). */
+    std::atomic<int> keyFlags { 3 };
     std::unique_ptr<juce::DocumentWindow> window;
 
     int latency() const;

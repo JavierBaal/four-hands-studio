@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dbToVolume, formatDb, formatPan, formatReverb, parseDb, parsePan, parseReverb, volumeToDb } from "./mix.js";
+import { dbToVolume, engineChain, keyFlagsFor, formatDb, formatPan, formatReverb, parseDb, parsePan, parseReverb, volumeToDb } from "./mix.js";
 import { SongDocument, USER, addBus, addTrack, audible, setOutput, setSend, starterSong, updateBus, updateTrack, withDefaultBuses } from "@fourhands/core";
 import { busChainKey, engineBuses, engineLoad, addCost, costReport, engineRouting, engineStrips, levelDb, levelsReport, masterGain, stripGain } from "./mix.js";
 import { trackColorByName, trackColorId, TRACK_PALETTE } from "./track-colors.js";
@@ -211,3 +211,17 @@ describe("buses in the engine (F2.2 part D)", () => {
     expect(busChainKey(5)).toBe(-7);
   });
 });
+
+describe("the key an effect listens to (the consejo, 10/12/2026)", () => {
+  it("takes velocity and expression, and modulation where the card says CC1 makes the dynamics", () => {
+    const card = (v: string, e: string, m: string) => ({ velocity: { state: v }, expression: { state: e }, modulation: { state: m } });
+    expect(keyFlagsFor(undefined)).toBe(3);
+    expect(keyFlagsFor(card("yes", "yes", "untested"))).toBe(3);
+    expect(keyFlagsFor(card("weak", "yes", "yes"))).toBe(7);
+    expect(keyFlagsFor(card("no", "no", "yes"))).toBe(4);
+    const chain = engineChain([{ id: "x1", kind: "compressor", sidechain: { from: "t2", by: "notes" } }], (id) => (id === "t2" ? { strip: 5, flags: 7 } : undefined));
+    expect(chain[0]).toMatchObject({ keyStrip: 5, keyFlags: 7 });
+    expect(engineChain([{ id: "x1", kind: "compressor", sidechain: { from: "t9", by: "notes" } }], () => undefined)[0]!.keyStrip).toBeUndefined();
+  });
+});
+

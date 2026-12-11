@@ -341,6 +341,24 @@ export interface EngineInsert {
   params: Record<string, number>;
   /** DI3 (ESTUDIO_DINAMICAS.md, 4.2): the strip whose notes its detector listens to. */
   keyStrip?: number;
+  /** What of them makes the key: 1 velocity, 2 expression (CC11), 4 modulation (CC1). */
+  keyFlags?: number;
+}
+
+/** A key's source: its strip, and what of its notes makes the key (keyFlags). */
+export interface KeySource {
+  strip: number;
+  flags: number;
+}
+
+/**
+ * What of a track's notes makes the key an effect listens to (the consejo, 10/12/2026): velocity and
+ * expression (CC11), and modulation (CC1) where the library's card says it makes the dynamics. A
+ * card that says velocity or expression do nothing leaves them out.
+ */
+export function keyFlagsFor(card: { velocity: { state: string }; expression: { state: string }; modulation: { state: string } } | undefined): number {
+  if (!card) return 3;
+  return (card.velocity.state === "no" ? 0 : 1) | (card.expression.state === "no" ? 0 : 2) | (card.modulation.state === "yes" ? 4 : 0);
 }
 
 /**
@@ -349,14 +367,17 @@ export interface EngineInsert {
  */
 export function engineChain(
   inserts: ReadonlyArray<{ id: string; kind: string; bypass?: boolean; params?: Record<string, number>; plugin?: { id: string }; sidechain?: { from: string; by: string } }>,
-  keyOf?: (trackId: string) => number | undefined,
+  keyOf?: (trackId: string) => KeySource | undefined,
 ): EngineInsert[] {
   return inserts.map((x) => {
     const link: EngineInsert = { id: x.id, kind: x.kind, bypass: !!x.bypass, params: { ...(x.params ?? {}) } };
     if (x.plugin) link.plugin = x.plugin.id;
     if (x.sidechain?.by === "notes" && keyOf) {
-      const strip = keyOf(x.sidechain.from);
-      if (strip !== undefined) link.keyStrip = strip;
+      const key = keyOf(x.sidechain.from);
+      if (key !== undefined) {
+        link.keyStrip = key.strip;
+        link.keyFlags = key.flags;
+      }
     }
     return link;
   });
