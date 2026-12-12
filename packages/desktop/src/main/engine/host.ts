@@ -27,6 +27,8 @@ export interface EngineHostOptions {
    * `{ type: "event", event: "soundsLoaded", id, offset, ok, error, presets, ms }`).
    */
   onEvent?: (event: Reply) => void;
+  /** P1 (docs/audio-engine.md, 11): where the engine's song is, while its sequencer plays. */
+  onPlayhead?: (playhead: Reply) => void;
   /** How long the engine has to say it is ready. */
   startTimeoutMs?: number;
 }
@@ -156,8 +158,10 @@ export class EngineHost {
             const device = String(hello.device ?? "");
             const latency = Number(hello.latency ?? 0);
             const deviceError = hello.deviceError ? String(hello.deviceError) : undefined;
-            this.options.log({ type: "engine_ready", ms: Date.now() - started, device, latency, sampleRate: hello.sampleRate, deviceError });
-            this.setStatus({ state: "ready", device, latency, error: deviceError, generation: this.status.generation + 1 });
+            this.options.log({ type: "engine_ready", ms: Date.now() - started, device, latency, sampleRate: hello.sampleRate, deviceError, sequencer: hello.sequencer === true });
+            // P1 (12/12/2026): an engine with a sequencer plays the song on its own clock.
+            const sequencer = hello.sequencer === true;
+            this.setStatus({ state: "ready", device, latency, error: deviceError, generation: this.status.generation + 1, sequencer });
             resolve();
           },
           (error: Error & { refused?: boolean }) => (error.refused ? setTimeout(knock, 100) : fail(error.message)),
@@ -214,6 +218,11 @@ export class EngineHost {
   private received(m: Reply): void {
     if (m.type === "scanning") {
       this.options.onScanning?.(String(m.file ?? ""), Number(m.progress ?? 0));
+      return;
+    }
+    // Not a reply: it comes by itself, about 30 times a second, and must never answer a request.
+    if (m.type === "playhead") {
+      this.options.onPlayhead?.(m);
       return;
     }
     if (m.type === "event") {

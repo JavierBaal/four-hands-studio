@@ -135,8 +135,8 @@ Link::Link (Engine& e, juce::String token, juce::File cache) : engine (e), expec
     stallWatch.startTimer (10);
     // Where the song is, from the sequencer's own thread (not the message thread: a plugin window
     // keeping it busy must not freeze the cursor).
-    sequencer.onPlayhead = [this] (double t, bool ended) {
-        notify (obj ({ { "type", "playhead" }, { "t", t }, { "ended", ended }, { "wall", juce::Time::getMillisecondCounterHiRes() },
+    sequencer.onPlayhead = [this] (double t, bool ended, int id) {
+        notify (obj ({ { "type", "playhead" }, { "id", id }, { "t", t }, { "ended", ended }, { "wall", juce::Time::getMillisecondCounterHiRes() },
                        { "epoch", (double) juce::Time::currentTimeMillis() } }));
     };
     sequencer.start();
@@ -197,6 +197,12 @@ void Link::lost (Connection* c)
             current = nullptr;
         }
         // Four Hands went away: an export nobody waits for stops, and the engine goes back to the device.
+        // A song it was playing stops too (P1: nobody would stop it otherwise).
+        if (sequencer.isPlaying())
+        {
+            sequencer.stop();
+            engine.panic();
+        }
         engine.cancelExport();
         if (engine.exporting() && exporter.getNumJobs() == 0)
             engine.endExport();
@@ -324,13 +330,13 @@ juce::var Link::handle (const juce::var& m, Connection& from)
     if (type == "play" || type == "planUpdate")
     {
         // P1 (docs/audio-engine.md, 11): the song as a plan in its own seconds. "play" also has
-        // { from, startDelay }; "planUpdate" replaces what is not placed yet. No reply.
+        // { from, startDelay, id, start }; "planUpdate" replaces what is not placed yet. No reply.
         juce::String problem;
         auto plan = Sequencer::parse (m, problem);
         if (plan == nullptr)
             return {};
         if (type == "play")
-            sequencer.play (std::move (plan), (double) m["from"], (double) m.getProperty ("startDelay", 0.05));
+            sequencer.play (std::move (plan), (double) m["from"], (double) m.getProperty ("startDelay", 0.05), (int) m.getProperty ("id", 0));
         else
             sequencer.update (std::move (plan));
         return {};

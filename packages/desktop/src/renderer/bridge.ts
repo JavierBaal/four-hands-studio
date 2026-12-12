@@ -3,7 +3,7 @@
  * stand-in that runs the core directly, for the browser harness and the interface tests.
  */
 import type { EngineBusMix, EngineInsert, EngineLevels, EngineLoad, EngineRouting, EngineStrip } from "../shared/mix.js";
-import { ENGINE_OFF, type EngineLoadResult, type EngineMidiEvent, type EnginePlugin, type EngineTransportPoint, type EngineAutomationLane, type EnginePluginList, type EngineScanProgress, type EngineSoundsResult, type EngineStatus, type PluginFolders } from "../shared/engine.js";
+import { ENGINE_OFF, type EngineLoadResult, type EngineMidiEvent, type EnginePlugin, type EngineTransportPoint, type EngineAutomationLane, type EnginePlan, type EnginePlay, type EnginePlayhead, type EnginePluginList, type EngineScanProgress, type EngineSoundsResult, type EngineStatus, type PluginFolders } from "../shared/engine.js";
 import { NO_SOUND_PREFS, type SoundPrefs } from "../shared/sound-catalog.js";
 import { type LibraryCard, type LibraryCatalog, cleanCard } from "../shared/library-cards.js";
 import { SongDocument, USER, runCommands, type Song } from "@fourhands/core";
@@ -114,6 +114,14 @@ export interface Bridge {
   engineTransport(points: EngineTransportPoint[]): void;
   /** F2.4: the mix automation's points (docs/audio-engine.md, 10.4). */
   engineAutomation(lanes: EngineAutomationLane[]): void;
+  /** P1 (docs/audio-engine.md, 11): the engine plays the song on its own clock. */
+  enginePlay(message: EnginePlay): void;
+  /** The song changed while the engine plays it. */
+  enginePlanUpdate(plan: EnginePlan): void;
+  /** Stops the engine's playback and silences it (what `enginePanic` does). */
+  enginePlayStop(): void;
+  /** Where the engine's song is, about 30 times a second while it plays. */
+  onEnginePlayhead(listener: (p: EnginePlayhead) => void): () => void;
   /** F2.2 part C2: how many dB each of these compressors and limiters is reducing now. */
   engineReductions(ids: string[]): Promise<Record<string, number> | null>;
   /** F2.2: `reset` starts counting again; otherwise the strips' levels since then (null without engine). */
@@ -361,6 +369,11 @@ const libraryListeners = new Set<(c: LibraryCatalog) => void>();
     engineSetParam: (id, index, value) => void engine.params.push([id, index, value]),
     engineTransport: (points) => void engine.transport.push(...structuredClone(points)),
     engineAutomation: (lanes) => void engine.automation.push(...structuredClone(lanes)),
+    // The pretend engine has no sequencer (its status never says so): these are never called.
+    enginePlay: () => {},
+    enginePlanUpdate: () => {},
+    enginePlayStop: () => {},
+    onEnginePlayhead: () => () => {},
     engineReductions: async (ids) => (engine.reduction === undefined ? null : Object.fromEntries(ids.map((id) => [id, engine.reduction!]))),
     engineShowInsert: async (id) => {
       engine.shownInserts.push(id);

@@ -17,7 +17,7 @@ import { exportMessages, exportRange } from "../audio/export-plan.js";
 import { audibleTracks } from "../audio/schedule.js";
 import type { LibraryCard, LibraryCatalog } from "../shared/library-cards.js";
 import { type EffectItem, NO_SOUND_PREFS, type SoundItem, type SoundPrefs, buildCatalog, buildEffectCatalog, withRecent } from "../shared/sound-catalog.js";
-import { ENGINE_OFF, type EnginePluginList, type EngineScanProgress, type EngineStatus } from "../shared/engine.js";
+import { ENGINE_OFF, type EnginePlan, type EnginePlay, type EnginePluginList, type EngineScanProgress, type EngineStatus } from "../shared/engine.js";
 import type { Bridge } from "./bridge.js";
 import type { SoundBankInfo } from "../shared/protocol.js";
 import { activeTrack } from "./context.js";
@@ -179,6 +179,8 @@ export class AudioLayer {
     this.player.onStop = () => {
       this.finishTake();
       if (this.status === "ready") this.bridge.log({ type: "playback_stats", ...this.stats });
+      // P1: what the songs given to the engine's sequencer cost to build, and how many edits went.
+      if (this.player.planReport) this.bridge.log({ type: "engine_plan", ...this.player.planReport });
       if (this.playCost && this.playCost.blocks > 0) {
         const tracks = this.replica.song.trackOrder.map((id) => this.replica.song.tracks[id]!).filter(Boolean);
         this.bridge.log({ type: "engine_cost", ...costReport(this.playCost, tracks.map((t) => ({ name: t.name, strip: this.stripOf(t) }))) });
@@ -260,6 +262,8 @@ export class AudioLayer {
     this.bridge.onSoundsChanged(() => void this.refreshBanks());
     void this.bridge.engineStatus().then((s) => this.engineChanged(s));
     this.bridge.onEngineStatus((s) => this.engineChanged(s));
+    // P1 (docs/audio-engine.md, 11): where the engine's song is; the cursor follows it.
+    this.bridge.onEnginePlayhead((p) => this.player.enginePlayhead(p));
     // Another song: its plugins load again, each with what it had loaded in that song (F2.1).
     this.bridge.onReload(() => {
       this.engineLoaded.clear();
@@ -716,6 +720,14 @@ export class AudioLayer {
       automation: (lanes) => this.bridge.engineAutomation(lanes),
       panic: () => this.bridge.enginePanic(),
       latency: () => this.engineStatus.latency ?? 0,
+      // P1 (12/12/2026): an engine with a sequencer plays the song on its own clock.
+      ...(this.engineStatus.sequencer
+        ? {
+            play: (message: EnginePlay) => this.bridge.enginePlay(message),
+            planUpdate: (plan: EnginePlan) => this.bridge.enginePlanUpdate(plan),
+            playStop: () => this.bridge.enginePlayStop(),
+          }
+        : {}),
     };
   }
 
@@ -787,12 +799,25 @@ export class AudioLayer {
   private heard(): Song {
     const song = this.replica.song;
     const p = currentProposal(this.replica.undo.proposals);
-    if (p && !p.stale && this.proposalListen === "with") {
-      const withIt = songWithProposal(song, p);
-      if (withIt) return { ...withIt, context: song.context };
-    }
-    return this.compare === "without" && this.before ? { ...this.before.song, context: song.context } : song;
+    const withIt = !!p && !p.stale && this.proposalListen === "with";
+    const without = this.compare === "without" && !!this.before;
+    if (!withIt && !without) return song;
+    // The same song while nothing changes (P1: the player sends the engine a new song when this
+    // one changes, and the player asks every 25 ms).
+    const key = [song, p, withIt, without, this.before?.song];
+    const cached = this.heardCache;
+    if (cached && cached.key.every((v, i) => Object.is(v, key[i]))) return cached.song;
+    let out = song;
+    if (withIt) {
+      const proposed = songWithProposal(song, p!);
+      if (proposed) out = { ...proposed, context: song.context };
+      else if (without) out = { ...this.before!.song, context: song.context };
+    } else out = { ...this.before!.song, context: song.context };
+    this.heardCache = { key, song: out };
+    return out;
   }
+
+  private heardCache: { key: unknown[]; song: Song } | null = null;
 
   /** The proposal bar's Con / Sin (and B while it shows). */
   setProposalListen(mode: "with" | "without"): void {

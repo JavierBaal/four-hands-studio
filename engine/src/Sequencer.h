@@ -51,6 +51,7 @@ public:
     {
         std::vector<Event> events;       // in time order; a note-off before a note-on at the same time
         std::vector<Event> wrap;         // sent at every start of the loop (the curves as they stand there)
+        std::vector<Event> start;        // `play` only: placed once, relative to `from` (the curves there, a count-in before it)
         std::vector<TransportAt> transport;
         std::vector<Lane> lanes;
         double end = 0;                  // where the song ends (without a loop it plays on, silent)
@@ -64,8 +65,11 @@ public:
     /** A plan from Four Hands' message (`play` or `planUpdate`); null and an error if it is not one. */
     static std::shared_ptr<const Plan> parse (const juce::var& message, juce::String& error);
 
-    /** Plays `plan` from `from` (its seconds), starting `startDelay` seconds after the engine's now. */
-    void play (std::shared_ptr<const Plan> plan, double from, double startDelay);
+    /**
+     * Plays `plan` from `from` (its seconds), starting `startDelay` seconds after the engine's now.
+     * `id` comes back with every playhead, so Four Hands knows which playback it is about.
+     */
+    void play (std::shared_ptr<const Plan> plan, double from, double startDelay, int id = 0);
     /** The song changed while playing: what is not placed yet comes from the new plan. */
     void update (std::shared_ptr<const Plan> plan);
     void stop();
@@ -84,8 +88,8 @@ public:
 
     /** How far ahead it places (seconds): far enough that nothing waits for it, short enough that an edit sounds soon. */
     double lookahead = 0.2;
-    /** Called about 30 times a second while playing, from its thread: (seconds of the song, ended). */
-    std::function<void (double, bool)> onPlayhead;
+    /** Called about 30 times a second while playing, from its thread: (seconds of the song, ended, playback id). */
+    std::function<void (double, bool, int)> onPlayhead;
 
     struct Stats
     {
@@ -111,6 +115,7 @@ private:
     bool playing = false, loopActive = false;
     juce::int64 anchorAbs = 0, fedAbs = 0;
     double anchorPlan = 0;
+    int playId = 0;
     /** Earlier anchors (where a loop started again), to say where the song is at a sample already passed. */
     std::vector<std::pair<juce::int64, double>> anchors;
     size_t nextEvent = 0, nextTransport = 0;

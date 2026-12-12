@@ -3,14 +3,21 @@
  * a 200 ms lookahead, loops, clicks the metronome, counts in before recording, and sends what the
  * user plays (computer keyboard or MIDI) straight to the synth.
  *
+ * P1 (12/12/2026, docs/audio-engine.md, 11): with an engine that has a sequencer, the engine plays
+ * its part (plugins, built-in sounds, their transport and automation) on its own clock from the whole
+ * song (playback-plan.ts), sent when playback starts and again when the song changes; the cursor
+ * follows where the engine says the song is. The window still schedules what is not in the engine:
+ * tracks sent to another program by MIDI, and the window's synth.
+ *
  * Without a SoundFont (the browser harness) everything runs silently on the same clock, so the
  * transport can still be tested.
  */
-import { PPQ, type Song, barAt, barStart, barTicks, beatTicks, bpmAt, secondsBetween, songEnd, tickAfter } from "@fourhands/core";
+import { PPQ, type Song, barAt, barStart, barTicks, beatTicks, bpmAt, secondsBetween, songEnd, tickAfter, tickAtSeconds } from "@fourhands/core";
 import type { SynthEvent } from "../shared/messages.js";
-import type { AutomationAt, SoundOut, TransportAt } from "./router.js";
+import type { AutomationAt, EngineSequencer, SoundOut, TransportAt } from "./router.js";
 import { type AutomationResolvers, automationLanes, pointsBetween, targetKey } from "../shared/automation.js";
-import type { EngineAutomationTarget } from "../shared/engine.js";
+import type { EngineAutomationTarget, EnginePlayhead } from "../shared/engine.js";
+import { type PlanRouting, planSeconds, playbackPlan, playbackStart } from "./playback-plan.js";
 import { type LoopRange, METRONOME_CHANNEL, type SoundResolver, type StripResolver, clickEvents, curveResetEvents, curveStateEvents, noteEvents, setupEvents, windowPieces } from "./schedule.js";
 
 const LOOKAHEAD = 0.2;
@@ -18,6 +25,27 @@ export const HIDDEN_LOOKAHEAD = 1.2;
 const TICK_MS = 25;
 /** Start a little in the future so the first events are never late. */
 const START_DELAY = 0.08;
+/** P1: the least time the engine gets between receiving the song and playing it (the trip, reading it). */
+const MIN_ENGINE_START = 0.04;
+/**
+ * P1: edits while playing reach the engine at most this often (a dragged note is a new song every
+ * frame), and never more often than three times what the last one took to build: a long song
+ * (24,000 notes: 30 to 80 ms) must leave the window most of its time while a note is dragged.
+ */
+const PLAN_EVERY_MS = 60;
+/** P1: how many bars the transport and the metronome reach past the song, or past the cursor. */
+const HORIZON_BARS = 32;
+
+/** What the engine's plans cost in one playback (for the log). */
+export interface PlanReport {
+  events: number;
+  lanes: number;
+  /** Building the first plan, in ms. */
+  ms: number;
+  updates: number;
+  /** The slowest plan built for an edit, in ms. */
+  updateMsMax: number;
+}
 
 export interface PlayOptions {
   /** Bars of metronome before `from` (recording). */
@@ -96,6 +124,26 @@ export class Player {
   private lanesSent = new Map<string, EngineAutomationTarget>();
   /** The next points start the lanes afresh (playback starting, the loop going back). */
   private automationJump = true;
+  /** P1: the engine's sequencer plays this playback (null: the window schedules everything). */
+  private seq: EngineSequencer | null = null;
+  private playId = 0;
+  /** Song second and tick where the engine's playback starts (after any count-in). */
+  private planFrom = 0;
+  private planFromTick = 0;
+  /** The engine joined a playback already going (an engine that started late): no count-in of its own. */
+  private planJoined = false;
+  /** The loop the engine plays, in seconds, while it applies (not when drawn behind the song). */
+  private planLoop: { start: number; end: number } | null = null;
+  private head: EnginePlayhead | null = null;
+  /** The engine's song has gone back to the loop's start at least once. */
+  private wrapped = false;
+  /** What the plan in the engine was built from; a change sends a new one. */
+  private planKey: unknown[] = [];
+  private planDirty = false;
+  private planSentAt = 0;
+  private planEveryMs = PLAN_EVERY_MS;
+  /** What the engine's plans cost in this playback (null: the engine had none). */
+  planReport: PlanReport | null = null;
 
   constructor(
     private readonly song: () => Song,
@@ -154,13 +202,23 @@ export class Player {
     this.countInTicks = Math.round((options.countIn ?? 0) * barTicks(song.meter));
     this.metronome = options.metronome ?? this.metronome;
     this.countSpt = 60 / (PPQ * bpmAt(song, from));
-    this.startTime = this.now() + START_DELAY + this.countInTicks * this.countSpt;
+    const countInSeconds = this.countInTicks * this.countSpt;
+    // P1: the engine is heard `shift` after the window; when that would leave it too little time to
+    // get the song, both start a little later, together.
+    const seq = this.engine?.sequencer?.() ?? null;
+    const extra = seq ? Math.max(0, MIN_ENGINE_START - (START_DELAY + seq.shift())) : 0;
+    this.startTime = this.now() + START_DELAY + extra + countInSeconds;
     this.done = -this.countInTicks;
     this.doneSong = from;
     this.anchorLinear = 0;
     this.anchorSong = from;
     this.anchorTime = this.startTime;
     this.playing = true;
+    this.seq = null;
+    this.head = null;
+    this.wrapped = false;
+    this.planReport = null;
+    if (seq) this.startPlan(seq, from, START_DELAY + extra + seq.shift() + countInSeconds, this.countInTicks, false);
     this.onStart?.();
     this.needCurveState = true;
     this.transportJump = true;
@@ -173,9 +231,13 @@ export class Player {
   stop(): void {
     if (!this.playing) return;
     this.stopTimer();
-    this.playing = false;
-    // The plugins hear it stop where it stopped.
+    // The plugins hear it stop where it stopped (read before `playing` goes false: then there is no position).
     const tick = Math.max(0, Math.round(this.position() ?? 0));
+    this.playing = false;
+    // P1: the engine stops its own playback (and silences itself) before the window says anything.
+    this.seq?.stop();
+    this.seq = null;
+    this.head = null;
     this.engine?.transport?.([{ ...this.transportAt(this.song(), tick, this.now()), playing: false }]);
     this.engine?.panic();
     if (this.engine) for (const ev of curveResetEvents(this.song(), this.stripOf)) this.engine.now(ev);
@@ -268,19 +330,162 @@ export class Player {
   /** Song tick under the playhead, or null when stopped. During the count-in, the start tick. */
   position(): number | null {
     if (!this.playing) return null;
+    const heard = this.engineHeard();
+    if (heard) return heard.tick;
     return this.songTickAt(this.elapsed());
   }
 
   /** Beats left before the take starts, during the count-in; otherwise 0. */
   countInBeatsLeft(): number {
     if (!this.playing) return 0;
-    const linear = this.elapsed();
+    const linear = this.engineHeard()?.linear ?? this.elapsed();
     return linear < 0 ? Math.ceil(-linear / beatTicks(this.song().meter)) : 0;
   }
 
   /** True while counting in. */
   countingIn(): boolean {
-    return this.playing && this.elapsed() < 0;
+    return this.playing && (this.engineHeard()?.linear ?? this.elapsed()) < 0;
+  }
+
+  // -------------------------------------------------------------------------
+  // P1: the engine plays its part on its own clock (docs/audio-engine.md, 11)
+
+  /** Where the engine's song is (main process → window, about 30 times a second). */
+  enginePlayhead(p: EnginePlayhead): void {
+    if (!this.playing || !this.seq || p.id !== this.playId) return;
+    if (this.head && p.t < this.head.t - 0.001) this.wrapped = true;
+    this.head = p;
+  }
+
+  /** True while the engine's sequencer plays this playback. */
+  get planned(): boolean {
+    return this.seq !== null;
+  }
+
+  /**
+   * The song second heard now, from the engine's last report moved on by the system clock (the
+   * same clock on both sides), less the engine's way to the speakers. Null before its first report.
+   */
+  private heardSeconds(): number | null {
+    const head = this.head;
+    if (!this.seq || !head) return null;
+    // Never far past the last report: if they stop, the cursor waits instead of running on.
+    const since = Math.min(0.25, Math.max(0, (Date.now() - head.epoch) / 1000));
+    let s = head.t + since - this.seq.latency();
+    const loop = this.planLoop;
+    if (loop && loop.end > loop.start && (this.wrapped || head.t >= loop.start)) {
+      const length = loop.end - loop.start;
+      if (s >= loop.end) s = loop.start + ((s - loop.end) % length);
+      // Just gone back to the start in the engine, still heard before the end.
+      else if (s < loop.start && this.wrapped) s = loop.end - ((loop.start - s) % length);
+    }
+    return s;
+  }
+
+  /** The heard position from the engine: linear ticks (negative before the start) and song tick. */
+  private engineHeard(): { linear: number; tick: number } | null {
+    const s = this.heardSeconds();
+    if (s === null) return null;
+    if (s < this.planFrom) return this.planJoined ? null : { linear: (s - this.planFrom) / this.countSpt, tick: this.startTick };
+    return { linear: 0, tick: Math.max(0, tickAtSeconds(this.song(), s)) };
+  }
+
+  private planRouting(seq: EngineSequencer): PlanRouting {
+    return { stripOf: this.stripOf, where: (strip) => seq.where(strip), metronomeStrip: this.metronomeStrip(), automation: this.automationResolvers?.() ?? null };
+  }
+
+  /** How far the plan reaches: in steps of HORIZON_BARS, so it changes only when the song or the cursor gets near its end. */
+  private horizonFor(song: Song, tick: number): number {
+    const span = HORIZON_BARS * barTicks(song.meter);
+    return (Math.floor(Math.max(songEnd(song), tick) / span) + 2) * span;
+  }
+
+  /**
+   * What a plan is built from, compared by identity: the song's parts (never its context: the
+   * selection and the cursor do not change what sounds), the loop, the metronome, how far it goes,
+   * where each track sounds and the automation's targets.
+   */
+  private planKeyFor(song: Song, seq: EngineSequencer, horizon: number): unknown[] {
+    const key: unknown[] = [];
+    for (const [k, v] of Object.entries(song)) if (k !== "context") key.push(k, v);
+    key.push(this.loop?.start, this.loop?.end, this.metronome, horizon, this.metronomeStrip(), seq.where(this.metronomeStrip()));
+    for (const id of song.trackOrder) {
+      const track = song.tracks[id];
+      if (!track) continue;
+      const strip = this.stripOf(track);
+      key.push(strip, seq.where(strip));
+    }
+    const resolvers = this.automationResolvers?.() ?? null;
+    key.push(resolvers ? JSON.stringify(automationLanes(song, resolvers).map((l) => l.target)) : null);
+    return key;
+  }
+
+  private planLoopAt(song: Song, tick: number): { start: number; end: number } | null {
+    const loop = this.loop;
+    return loop && tick < loop.end ? { start: planSeconds(song, loop.start), end: planSeconds(song, loop.end) } : null;
+  }
+
+  /** Gives the engine the song and where and when to start it. */
+  private startPlan(seq: EngineSequencer, from: number, startDelay: number, countIn: number, joined: boolean): void {
+    const song = this.song();
+    const began = performance.now();
+    const routing = this.planRouting(seq);
+    const horizon = this.horizonFor(song, from);
+    const plan = playbackPlan(song, routing, { loop: this.loop, metronome: this.metronome, from, horizon });
+    this.playId++;
+    this.planFrom = planSeconds(song, from);
+    this.planFromTick = from;
+    this.planJoined = joined;
+    this.planLoop = this.planLoopAt(song, from);
+    seq.play({ ...plan, from: this.planFrom, startDelay: Math.max(0.01, startDelay), id: this.playId, start: playbackStart(song, routing, from, countIn) });
+    this.seq = seq;
+    this.head = null;
+    this.wrapped = false;
+    this.planKey = this.planKeyFor(song, seq, horizon);
+    this.planDirty = false;
+    this.planSentAt = performance.now();
+    this.planEveryMs = Math.max(PLAN_EVERY_MS, 3 * (this.planSentAt - began));
+    this.planReport = { events: plan.events.length, lanes: plan.lanes.length, ms: Math.round((this.planSentAt - began) * 10) / 10, updates: 0, updateMsMax: 0 };
+  }
+
+  /**
+   * Every window tick while playing: a song that changed goes to the engine again (at most every
+   * PLAN_EVERY_MS); an engine that appears while playing joins where the window's batches end, so
+   * nothing is played twice or missed; one that goes away leaves the window alone.
+   */
+  private followEngine(song: Song): void {
+    const seq = this.engine?.sequencer?.() ?? null;
+    if (!seq) {
+      this.seq = null;
+      this.head = null;
+      return;
+    }
+    if (!this.seq) {
+      // During a count-in the window has it; the engine joins at the song.
+      if (this.done < 0) return;
+      const at = this.timeAt(this.done);
+      this.startPlan(seq, Math.round(this.doneSong), at - this.now() + seq.shift(), 0, true);
+      return;
+    }
+    this.seq = seq;
+    const now = performance.now();
+    const horizon = this.horizonFor(song, Math.max(this.planFromTick, this.position() ?? 0));
+    const key = this.planKeyFor(song, seq, horizon);
+    if (key.length !== this.planKey.length || key.some((v, i) => !Object.is(v, this.planKey[i]))) {
+      this.planKey = key;
+      this.planDirty = true;
+    }
+    if (!this.planDirty || now - this.planSentAt < this.planEveryMs) return;
+    const plan = playbackPlan(song, this.planRouting(seq), { loop: this.loop, metronome: this.metronome, from: this.planFromTick, horizon });
+    seq.update(plan);
+    this.planLoop = this.planLoopAt(song, this.position() ?? this.planFromTick);
+    this.planDirty = false;
+    this.planSentAt = performance.now();
+    this.planEveryMs = Math.max(PLAN_EVERY_MS, 3 * (this.planSentAt - now));
+    if (this.planReport) {
+      this.planReport.updates++;
+      this.planReport.updateMsMax = Math.max(this.planReport.updateMsMax, Math.round((this.planSentAt - now) * 10) / 10);
+    }
   }
 
   /** The song's loop region, unless this playback ignores it (recording). */
@@ -317,6 +522,7 @@ export class Player {
   private schedule(): void {
     const song = this.song();
     if (this.done >= 0) this.followLoop();
+    this.followEngine(song);
     const horizon = this.linearAt(this.now() + this.lookahead);
     if (horizon <= this.done) return;
     const events: { time: number; ev: SynthEvent }[] = [];
@@ -436,10 +642,12 @@ export class Player {
    */
   private liveTick(): number | null {
     if (!this.playing) return null;
-    const linear = this.elapsed();
+    // P1: with the engine, what it says is heard now.
+    const heard = this.engineHeard();
+    const linear = heard?.linear ?? this.elapsed();
     // A note played just before the count-in ends lands just before the start (an anticipation).
     if (linear < 0) return this.startTick + linear >= 0 && linear > -this.countInTicks / 2 ? Math.round(this.startTick + linear) : null;
-    return Math.round(this.songTickAt(linear));
+    return Math.round(heard ? heard.tick : this.songTickAt(linear));
   }
 
   /** A short preview of a note (clicking a note, creating one, the side keyboard). Not recorded. */

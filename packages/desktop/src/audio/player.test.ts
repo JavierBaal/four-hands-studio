@@ -3,7 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SynthEvent } from "../shared/messages.js";
 import type { Engine } from "./engine.js";
 import { Player } from "./player.js";
-import type { TransportAt } from "./router.js";
+import type { EngineSequencer, TransportAt } from "./router.js";
+import type { EnginePlan, EnginePlay } from "../shared/engine.js";
 
 // 120 BPM: a quarter note is 0.5 s.
 function setup() {
@@ -206,3 +207,136 @@ describe("Player", () => {
     expect(transport.at(-1)).toMatchObject({ playing: false, bpm: 120, ppq: 0 });
   });
 });
+
+// P1 (12/12/2026, docs/audio-engine.md, 11): the engine plays its part on its own clock.
+function withSequencer(options: { latency?: number; shift?: number; available?: boolean } = {}) {
+  const base = setup();
+  const calls: Array<{ kind: "play"; m: EnginePlay } | { kind: "update"; plan: EnginePlan } | { kind: "stop" }> = [];
+  const state = { available: options.available ?? true };
+  const seq: EngineSequencer = {
+    where: (strip) => (strip === 0 ? "plugin" : strip === 15 ? "sounds" : null),
+    play: (m) => calls.push({ kind: "play", m }),
+    update: (plan) => calls.push({ kind: "update", plan }),
+    stop: () => calls.push({ kind: "stop" }),
+    shift: () => options.shift ?? 0,
+    latency: () => options.latency ?? 0.05,
+  };
+  (base.engine as unknown as { sequencer: () => EngineSequencer | null }).sequencer = () => (state.available ? seq : null);
+  const plays = () => calls.filter((c): c is { kind: "play"; m: EnginePlay } => c.kind === "play").map((c) => c.m);
+  const updates = () => calls.filter((c): c is { kind: "update"; plan: EnginePlan } => c.kind === "update").map((c) => c.plan);
+  return { ...base, calls, plays, updates, state };
+}
+
+describe("Player with the engine's sequencer (P1)", () => {
+  it("gives the engine the whole song once, in its seconds, to start with the window", () => {
+    const { player, plays, advance } = withSequencer({ shift: 0.02 });
+    player.play(960);
+    advance(0.5);
+    expect(plays()).toHaveLength(1);
+    const m = plays()[0]!;
+    expect(m.from).toBe(0.5);
+    // The window starts in 0.08 s; the engine is heard 0.02 s after it starts, so it starts 0.02 s later.
+    expect(m.startDelay).toBeCloseTo(0.1);
+    // Every note of the song from its start (the engine starts where it is told), and the plugins' transport.
+    expect(m.events.filter((e) => e.data[0] === 0x90).map((e) => [e.data[1], e.t])).toEqual([
+      [60, 0],
+      [62, 0.5],
+      [64, 2],
+    ]);
+    expect(m.transport.find((p) => p.t === 0.5)).toMatchObject({ ppq: 1, playing: true });
+    expect(player.planned).toBe(true);
+  });
+
+  it("draws the cursor where the engine says the song is heard, and ignores another playback's reports", () => {
+    const { player, plays, advance } = withSequencer({ latency: 0.05 });
+    player.play(0);
+    advance(0.1);
+    const id = plays()[0]!.id;
+    player.enginePlayhead({ id, t: 1.05, ended: false, epoch: Date.now() });
+    // 1.05 s in the engine, heard 0.05 s later: 1 s, two quarter notes.
+    expect(player.position()).toBeCloseTo(1920, 0);
+    advance(0.1);
+    // Between reports it moves on with the clock.
+    expect(player.position()).toBeCloseTo(1920 + 192, -1);
+    player.enginePlayhead({ id: id - 1, t: 0.2, ended: false, epoch: Date.now() });
+    expect(player.position()!).toBeGreaterThan(2000);
+  });
+
+  it("follows the loop: just gone back in the engine, still heard before its end", () => {
+    const { doc, player, plays, advance } = withSequencer({ latency: 0.05 });
+    doc.setContext({ loop: { start: 960, end: 1920 } });
+    player.play(960);
+    advance(0.1);
+    const id = plays()[0]!.id;
+    expect(plays()[0]!.loop).toEqual({ start: 0.5, end: 1 });
+    player.enginePlayhead({ id, t: 0.98, ended: false, epoch: Date.now() });
+    player.enginePlayhead({ id, t: 0.52, ended: false, epoch: Date.now() });
+    // 0.52 − 0.05 is before the loop's start: heard, it is 0.03 s before its end.
+    expect(player.position()).toBeCloseTo(1920 - 58, -1);
+  });
+
+  it("sends the song again when it changes, not when the selection or the cursor move", () => {
+    const { doc, player, updates, advance } = withSequencer();
+    player.play(0);
+    advance(0.2);
+    doc.setContext({ selection: [Object.keys(doc.song.notes)[0]!] });
+    advance(0.2);
+    expect(updates()).toHaveLength(0);
+    doc.transact({ actor: USER, label: "n" }, (tx) => addNotes(tx, "t1", [{ pitch: 72, start: 1920, duration: 480, velocity: 90 }]));
+    advance(0.2);
+    expect(updates()).toHaveLength(1);
+    expect(updates()[0]!.events.some((e) => e.data[1] === 72)).toBe(true);
+    // A drag is many edits: at most one plan every 60 ms.
+    for (let i = 0; i < 10; i++) {
+      doc.transact({ actor: USER, label: "n" }, (tx) => addNotes(tx, "t1", [{ pitch: 40 + i, start: 2880, duration: 480, velocity: 90 }]));
+      advance(0.025);
+    }
+    expect(updates().length).toBeLessThanOrEqual(6);
+    expect(player.planReport?.updates).toBe(updates().length);
+  });
+
+  it("counts in through the engine, and says it is counting in from what the engine says", () => {
+    const { player, plays, advance } = withSequencer({ latency: 0 });
+    player.play(0, { countIn: 1, metronome: true });
+    advance(0.05);
+    const m = plays()[0]!;
+    // One bar at 120: 2 s of count-in before the song.
+    expect(m.startDelay).toBeCloseTo(2.08);
+    expect(m.start.filter((e) => e.data[0] === 0x9f).map((e) => [e.t, e.data[1]])).toEqual([
+      [-2, 84],
+      [-1.5, 77],
+      [-1, 77],
+      [-0.5, 77],
+    ]);
+    player.enginePlayhead({ id: m.id, t: -1.2, ended: false, epoch: Date.now() });
+    expect(player.countingIn()).toBe(true);
+    expect(player.countInBeatsLeft()).toBe(3);
+    player.enginePlayhead({ id: m.id, t: 0.3, ended: false, epoch: Date.now() });
+    expect(player.countingIn()).toBe(false);
+  });
+
+  it("stops the engine before the window silences everything", () => {
+    const { player, calls, immediate } = withSequencer();
+    player.play(0);
+    player.stop();
+    expect(calls.at(-1)).toEqual({ kind: "stop" });
+    expect(immediate).toContainEqual({ kind: "panic" });
+    expect(player.planned).toBe(false);
+  });
+
+  it("an engine that appears while playing joins where the window's batches end", () => {
+    const { player, plays, state, advance } = withSequencer({ available: false });
+    player.play(0);
+    advance(0.5);
+    expect(plays()).toHaveLength(0);
+    state.available = true;
+    advance(0.025);
+    expect(plays()).toHaveLength(1);
+    const m = plays()[0]!;
+    // The window had sent up to 0.2 s ahead: the engine takes over there, with no count-in of its own.
+    expect(m.from).toBeGreaterThan(0.5);
+    expect(m.startDelay).toBeGreaterThan(0.1);
+    expect(m.start.some((e) => e.data[0] === 0x9f)).toBe(false);
+  });
+});
+

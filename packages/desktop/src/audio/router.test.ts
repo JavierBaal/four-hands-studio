@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { SynthEvent } from "../shared/messages.js";
 import { SoundRouter, engineBytes, isOwnLoopback, midiBytes, soundsBytes } from "./router.js";
-import { type EngineMidiEvent, SOUNDS_SLOT } from "../shared/engine.js";
+import { type EngineMidiEvent, type EnginePlay, SOUNDS_SLOT } from "../shared/engine.js";
 
 function setup(external = new Set([3])) {
   const inner = { ctx: { currentTime: 10 }, nowed: [] as SynthEvent[], scheduled: [] as { time: number; ev: SynthEvent }[], panics: 0 };
@@ -207,3 +207,76 @@ describe("plugins get their volume, pan and reverb from their strip (F2.2, 03/11
     expect(engineBytes({ kind: "cc", ch: 2, cc: 64, value: 127 })).toEqual([0xb0, 64, 127]);
   });
 });
+
+describe("the engine's sequencer (P1)", () => {
+  function planned() {
+    const inner = { ctx: { currentTime: 10 }, scheduled: [] as { time: number; ev: SynthEvent }[] };
+    const engine = { midi: [] as EngineMidiEvent[], panics: 0, plays: [] as EnginePlay[], stops: 0, transport: 0, automation: 0 };
+    const sent: number[][] = [];
+    const port = {
+      midi: (events: EngineMidiEvent[]) => void engine.midi.push(...events),
+      transport: () => void engine.transport++,
+      automation: () => void engine.automation++,
+      panic: () => void engine.panics++,
+      latency: () => 0.03,
+      play: (m: EnginePlay) => void engine.plays.push(m),
+      planUpdate: () => {},
+      playStop: () => void engine.stops++,
+    };
+    const router = new SoundRouter({
+      inner: { ctx: inner.ctx, now: () => {}, sched: (evs) => inner.scheduled.push(...evs), panic: () => {} },
+      external: () => new Set([3]),
+      port: () => ({ send: (d) => void sent.push(d) }),
+      delayMs: () => 40,
+      plugin: () => new Set([0]),
+      engine: () => port,
+      builtin: () => port,
+    });
+    return { router, inner, engine, sent };
+  }
+  const play = { events: [], wrap: [], transport: [], lanes: [], end: 1, from: 0, startDelay: 0.1, id: 1, start: [] };
+
+  it("says where each strip sounds, and how much later than the window the engine starts", () => {
+    const { router } = planned();
+    const seq = router.sequencer()!;
+    expect([0, 1, 3].map((s) => seq.where(s))).toEqual(["plugin", "sounds", null]);
+    expect(seq.shift()).toBeCloseTo(0.01);
+  });
+
+  it("while it plays, leaves the engine's notes, transport and automation out of the window's batches", () => {
+    const { router, inner, engine, sent } = planned();
+    router.sequencer()!.play(play);
+    router.sched([
+      { time: 10.5, ev: { kind: "on", ch: 0, note: 60, vel: 80, strip: 0 } },
+      { time: 10.5, ev: { kind: "on", ch: 1, note: 62, vel: 80, strip: 1 } },
+      { time: 10.5, ev: { kind: "on", ch: 3, note: 64, vel: 80, strip: 3 } },
+    ]);
+    router.transport([{ time: 10.5, playing: true, ppq: 0, bpm: 120, num: 4, den: 4, bar: 0 }]);
+    router.automation([{ target: { kind: "master" }, points: [{ time: 10.5, value: 1 }] }]);
+    expect(engine.midi).toEqual([]);
+    expect(engine.transport + engine.automation).toBe(0);
+    // Another program still gets its track from the window.
+    expect(sent).toEqual([[0x93, 64, 80]]);
+    expect(inner.scheduled).toEqual([]);
+    // Stopped: the engine silenced itself, so the panic that follows leaves it alone; then all as before.
+    router.sequencer()!.stop();
+    router.panic();
+    expect(engine.stops).toBe(1);
+    expect(engine.panics).toBe(0);
+    router.panic();
+    expect(engine.panics).toBe(1);
+    router.sched([{ time: 10.5, ev: { kind: "on", ch: 0, note: 60, vel: 80, strip: 0 } }]);
+    expect(engine.midi).toHaveLength(1);
+  });
+
+  it("has no sequencer when the engine has none (an older engine)", () => {
+    const router = new SoundRouter({
+      inner: { ctx: { currentTime: 0 }, now: () => {}, sched: () => {}, panic: () => {} },
+      external: () => new Set(),
+      port: () => null,
+      engine: () => ({ midi: () => {}, panic: () => {}, latency: () => 0 }),
+    });
+    expect(router.sequencer()).toBeNull();
+  });
+});
+

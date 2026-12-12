@@ -258,6 +258,11 @@ export interface EngineCost {
   gapMax: number;
   /** The longest the engine's message thread (plugin windows, the link) was busy, in ms. */
   messageStall: number;
+  /**
+   * P1 (docs/audio-engine.md, 11): the engine's sequencer: how many times it placed something, the
+   * least margin any event had then (ms ahead of its sample), and events placed after their sample.
+   */
+  sequencer?: { batches: number; aheadMinMs: number; placedLate: number };
 }
 
 const STAGES = ["wait", "sounds", "mix", "analysis"] as const;
@@ -285,6 +290,8 @@ export function engineLoad(stats: Record<string, unknown>): EngineLoad {
       messageStall: num(stats.messageStall),
     };
     for (const row of stats.strips as unknown[]) if (Array.isArray(row)) cost.strips[num(row[0])] = { sum: num(row[1]), max: num(row[2]) };
+    const q = stats.sequencer as Record<string, unknown> | undefined;
+    if (q && typeof q === "object" && num(q.batches) > 0) cost.sequencer = { batches: num(q.batches), aheadMinMs: num(q.aheadMinMs), placedLate: num(q.placedLate) };
     load.cost = cost;
   }
   return load;
@@ -303,6 +310,12 @@ export function addCost(total: EngineCost | null, next: EngineCost): EngineCost 
   total.gapMax = Math.max(total.gapMax, next.gapMax);
   total.messageStall = Math.max(total.messageStall, next.messageStall);
   total.budgetMs = next.budgetMs || total.budgetMs;
+  if (next.sequencer) {
+    const was = total.sequencer;
+    total.sequencer = was
+      ? { batches: was.batches + next.sequencer.batches, aheadMinMs: Math.min(was.aheadMinMs, next.sequencer.aheadMinMs), placedLate: was.placedLate + next.sequencer.placedLate }
+      : { ...next.sequencer };
+  }
   return total;
 }
 
@@ -328,6 +341,7 @@ export function costReport(cost: EngineCost, tracks: ReadonlyArray<{ name: strin
       .map(([k, v]) => ({ track: byStrip.get(Number(k)) ?? `strip ${k}`, avg: avg(v), max: share(v.max) }))
       .sort((a, b) => b.avg - a.avg),
     stages: Object.fromEntries(STAGES.map((k) => [k, { avg: avg(cost.stages[k]), max: share(cost.stages[k].max) }])),
+    ...(cost.sequencer ? { sequencer: { batches: cost.sequencer.batches, aheadMinMs: Math.round(cost.sequencer.aheadMinMs * 10) / 10, placedLate: cost.sequencer.placedLate } } : {}),
   };
 }
 

@@ -1,6 +1,6 @@
 // Four Hands Engine: the sequencer's tests (Sequencer.h; docs/audio-engine.md, 11).
 //
-//   --selftest also runs sequencerSelfTest() (codes 80 to 85); alone, --sequencer-test.
+//   --selftest also runs sequencerSelfTest() (codes 80 to 86); alone, --sequencer-test.
 #include "SequencerTest.h"
 
 #include "Engine.h"
@@ -162,7 +162,9 @@ int sequencerSelfTest()
         Rig r;
         const auto start = r.engine.currentPosition();
         // The loop 0.5 to 1.0: a note at its start cut at its end, another at 0.6 to 0.9.
-        r.seq.play (planOf ({ note (0.5, 50, true), note (1.0, 50, false), note (0.6, 70, true), note (0.9, 70, false) }, 4.0, 0.5, 1.0), 0.5, 0.0);
+        // A note right at the loop's end (72) belongs after it: it must never sound.
+        r.seq.play (planOf ({ note (0.5, 50, true), note (1.0, 50, false), note (0.6, 70, true), note (0.9, 70, false), note (1.0, 72, true), note (1.1, 72, false) }, 4.0, 0.5, 1.0),
+                    0.5, 0.0);
         r.run (2.2);
         const auto first = r.probe->ons (50), second = r.probe->ons (70);
         bool exact = first.size() >= 4 && second.size() >= 4;
@@ -181,9 +183,10 @@ int sequencerSelfTest()
         }
         double t = 0;
         r.seq.planTimeAt (r.engine.currentPosition(), t);
+        const auto atEnd = r.probe->ons (72).size();
         std::cout << "  loop: " << first.size() << " passes, exact " << (exact ? "yes" : "no") << ", off before on " << (order ? "yes" : "no") << ", song now at "
-                  << juce::String (t, 3) << " s" << std::endl;
-        if (! exact || ! order || t < 0.5 || t > 1.0)
+                  << juce::String (t, 3) << " s, notes at its end played " << (int) atEnd << std::endl;
+        if (! exact || ! order || t < 0.5 || t > 1.0 || atEnd != 0)
         {
             std::cout << "FAIL the sequencer's loop" << std::endl;
             return 81;
@@ -282,6 +285,48 @@ int sequencerSelfTest()
         {
             std::cout << "FAIL the sequencer still plays after stop" << std::endl;
             return 85;
+        }
+    }
+
+    // 86: what the start needs (the curves at `from`, a count-in before it) at its samples, before
+    // the song's first note; the playhead says the count-in is before `from`.
+    {
+        Rig r;
+        const auto start = r.engine.currentPosition();
+        auto p = std::make_shared<Sequencer::Plan> (*planOf ({ note (2.0, 60, true), note (2.1, 60, false) }, 3.0));
+        Sequencer::Event cc;
+        cc.t = 2.0;
+        cc.data[0] = 0xb0;
+        cc.data[1] = 11;
+        cc.data[2] = 90;
+        p->start = { note (1.5, 84, true), note (1.55, 84, false), note (1.75, 77, true), note (1.8, 77, false), cc };
+        // From 2.0 with a count-in of 0.5 s: the song's start is heard 0.6 s from now.
+        r.seq.play (p, 2.0, 0.6, 7);
+        r.run (0.05);
+        double t = 0;
+        r.seq.planTimeAt (r.engine.currentPosition(), t);
+        r.run (1.0);
+        const auto clicks = r.probe->ons (84), second = r.probe->ons (77), song = r.probe->ons (60);
+        juce::int64 ccAt = -1;
+        for (const auto& h : r.probe->heard)
+            if (h.message.isController() && h.message.getControllerNumber() == 11)
+                ccAt = h.at;
+        // The curve comes before the first note, at the same sample.
+        size_t ccIndex = 0, noteIndex = 0;
+        for (size_t i = 0; i < r.probe->heard.size(); ++i)
+        {
+            if (r.probe->heard[i].message.isController())
+                ccIndex = i;
+            if (r.probe->heard[i].message.isNoteOn() && r.probe->heard[i].message.getNoteNumber() == 60)
+                noteIndex = i;
+        }
+        const bool exact = clicks.size() == 1 && clicks[0] == start + sampleOf (0.1) && second.size() == 1 && second[0] == start + sampleOf (0.35)
+                           && song.size() == 1 && song[0] == start + sampleOf (0.6) && ccAt == start + sampleOf (0.6) && ccIndex < noteIndex;
+        std::cout << "  start: count-in and curves at their samples " << (exact ? "yes" : "no") << ", playhead in the count-in " << juce::String (t, 3) << " s" << std::endl;
+        if (! exact || t > 1.6 || t < 1.4)
+        {
+            std::cout << "FAIL the sequencer's start" << std::endl;
+            return 86;
         }
     }
     return 0;

@@ -87,6 +87,16 @@ std::shared_ptr<const Sequencer::Plan> Sequencer::parse (const juce::var& m, juc
             if (parseEvent (e, ev))
                 plan->wrap.push_back (ev);
         }
+    if (auto* list = m["start"].getArray())
+    {
+        for (const auto& e : *list)
+        {
+            Event ev;
+            if (parseEvent (e, ev))
+                plan->start.push_back (ev);
+        }
+        std::stable_sort (plan->start.begin(), plan->start.end(), [] (const Event& a, const Event& b) { return a.t < b.t; });
+    }
     if (auto* list = m["transport"].getArray())
         for (const auto& p : *list)
         {
@@ -157,8 +167,13 @@ void Sequencer::run()
             double t = 0;
             const bool on = planTimeAt (now, t);
             const bool end = ended (now);
+            int id = 0;
+            {
+                const juce::ScopedLock sl (lock);
+                id = playId;
+            }
             if (on && onPlayhead)
-                onPlayhead (t, end);
+                onPlayhead (t, end, id);
         }
         wait (2);
     }
@@ -190,10 +205,11 @@ void Sequencer::restartLanes (juce::int64 at, double t)
         engine.automateAt (lane.target, lane.db, { { at, lane.valueAt (t) } }, true, at);
 }
 
-void Sequencer::play (std::shared_ptr<const Plan> next, double from, double startDelay)
+void Sequencer::play (std::shared_ptr<const Plan> next, double from, double startDelay, int id)
 {
     const juce::ScopedLock sl (lock);
     rate = engine.getSampleRate();
+    playId = id;
     plan = std::move (next);
     sounding.clear();
     anchors.clear();
@@ -204,6 +220,11 @@ void Sequencer::play (std::shared_ptr<const Plan> next, double from, double star
     seekIndices (from);
     restartLanes (anchorAbs, from);
     anchors.push_back ({ anchorAbs, anchorPlan });
+    // What the start needs before the song: the curves as they stand at `from`, and a count-in
+    // (startDelay includes it, so its clicks have their samples before the anchor).
+    const auto now = engine.currentPosition();
+    for (const auto& e : plan->start)
+        emit (e, juce::jmax (now, absOf (e.t)), now);
     playing = true;
 }
 
@@ -329,6 +350,10 @@ void Sequencer::feed (juce::int64 now)
         while (nextEvent < p.events.size() && due (p.events[nextEvent].t))
         {
             const auto& e = p.events[nextEvent++];
+            // A note that starts right where the loop ends belongs after it: never played there,
+            // or it would sound on with nothing to end it.
+            if (wrap && e.t >= p.loopEnd && isNoteOn (e))
+                continue;
             emit (e, absOf (e.t), now);
         }
         while (nextTransport < p.transport.size() && p.transport[nextTransport].t < tEnd)

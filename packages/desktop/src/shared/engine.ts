@@ -18,6 +18,11 @@ export interface EngineStatus {
   error?: string | undefined;
   /** Goes up every time the engine (re)starts: plugins must be loaded again. */
   generation: number;
+  /**
+   * P1 (12/12/2026, docs/audio-engine.md, 11): the engine plays the song on its own clock (its hello
+   * says so). An older engine gets the notes from the window, as before.
+   */
+  sequencer?: boolean | undefined;
 }
 
 export const ENGINE_OFF: EngineStatus = { state: "off", generation: 0 };
@@ -56,6 +61,61 @@ export interface EngineMidiEvent {
   delay: number;
   data: number[];
   ch?: number;
+}
+
+/**
+ * P1 (docs/audio-engine.md, 11): the song for the engine's sequencer, in its own seconds from its
+ * start (not from now): an event at `t`, the plugins' transport at `t`, a lane's points at `t`.
+ */
+export interface EnginePlanEvent {
+  t: number;
+  slot: number;
+  data: number[];
+  /** The built-in sounds' strip (SOUNDS_SLOT only). */
+  ch?: number;
+}
+
+export type EnginePlanTransport = Omit<EngineTransportPoint, "delay"> & { t: number };
+
+export interface EnginePlanLane {
+  target: EngineAutomationTarget;
+  db?: boolean;
+  points: Array<{ t: number; value: number }>;
+}
+
+export interface EnginePlan {
+  /** In time order; at the same time, a note-off before a note-on. */
+  events: EnginePlanEvent[];
+  /** Sent at every start of the loop: the curves as they stand there. */
+  wrap: EnginePlanEvent[];
+  transport: EnginePlanTransport[];
+  lanes: EnginePlanLane[];
+  /** Where the song ends, in seconds (without a loop the cursor stops a little after). */
+  end: number;
+  loop?: { start: number; end: number };
+}
+
+/** `play`: the plan, plus where and when it starts. */
+export interface EnginePlay extends EnginePlan {
+  /** Seconds of the song to start at. */
+  from: number;
+  /** Seconds after the engine's now when `from` sounds (a count-in included). */
+  startDelay: number;
+  /** Comes back with every playhead, so an old one is never taken for this playback. */
+  id: number;
+  /** Placed once, relative to `from`: the curves as they stand there, a count-in before it. */
+  start: EnginePlanEvent[];
+}
+
+/** Where the engine's song is, about 30 times a second while it plays (docs/audio-engine.md, 11). */
+export interface EnginePlayhead {
+  id: number;
+  /** Seconds of the song at the engine's position (what it is rendering, not yet heard). */
+  t: number;
+  /** Without a loop, past the end. */
+  ended: boolean;
+  /** The system clock (ms since 1970) when `t` was true. */
+  epoch: number;
 }
 
 /**

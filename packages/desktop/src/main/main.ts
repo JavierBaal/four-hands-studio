@@ -190,11 +190,15 @@ function engineHost(): EngineHost {
           soundsWaiting.delete(key);
           resolve({ ok: false, error: "The engine stopped" });
         }
+      // An engine that stopped plays nothing any more; a new one has not been told to.
+      if (status.state !== "ready") enginePlaying = false;
       win?.webContents.send(CH.engineStatusChanged, status);
       // F2.4, second part: an engine that started again has no reference loaded.
       if (status.state === "ready") refs?.engineRestarted();
     },
     onScanning: (file, progress) => win?.webContents.send(CH.engineScanning, { file, progress }),
+    // P1 (docs/audio-engine.md, 11): straight on to the window, which draws the cursor from it.
+    onPlayhead: (m) => win?.webContents.send(CH.enginePlayhead, { id: Number(m.id ?? 0), t: Number(m.t ?? 0), ended: m.ended === true, epoch: Number(m.epoch ?? 0) }),
     onEvent: (event) => {
       if (event.event === "deviceChanged") {
         engine?.deviceChanged(String(event.device ?? ""), Number(event.latency ?? 0), event.deviceError ? String(event.deviceError) : undefined);
@@ -804,6 +808,16 @@ async function openSoundTest(): Promise<void> {
 // ---------------------------------------------------------------------------
 // Window and IPC
 
+/** P1: the engine is playing a song the window gave it (docs/audio-engine.md, 11). */
+let enginePlaying = false;
+
+/** Stops the engine's playback, which also silences it (its `playStop` does what `panic` does). */
+function stopEnginePlayback(): void {
+  if (!enginePlaying) return;
+  enginePlaying = false;
+  engine?.send({ type: "playStop" });
+}
+
 async function createWindow(): Promise<void> {
   win = new BrowserWindow({
     width: 1440,
@@ -828,7 +842,13 @@ async function createWindow(): Promise<void> {
     // F12: the developer tools (also in Ajustes › Avanzado; no longer in a menu).
     if (input.type === "keyDown" && input.key === "F12") win?.webContents.toggleDevTools();
   });
-  win.on("closed", () => (win = null));
+  win.on("closed", () => {
+    win = null;
+    stopEnginePlayback();
+  });
+  // A window that reloads or dies cannot stop the song it gave the engine: stop it here.
+  win.webContents.on("did-start-loading", () => stopEnginePlayback());
+  win.webContents.on("render-process-gone", () => stopEnginePlayback());
   // The window title is the song's, not the page's.
   win.on("page-title-updated", (e) => e.preventDefault());
   updateTitle();
@@ -1183,6 +1203,18 @@ function registerIpc(): void {
     if (!exportJob && !measuring && Array.isArray(events) && events.length) engine?.send({ type: "midi", events });
   });
   ipcMain.on(CH.enginePanic, () => !exportJob && !measuring && engine?.send({ type: "panic" }));
+  // P1 (12/12/2026, docs/audio-engine.md, 11): the engine plays the song on its own clock; the
+  // window sends it the song (whole) when it plays and again when it changes.
+  ipcMain.on(CH.enginePlay, (_e, message: unknown) => {
+    if (exportJob || measuring || !engine || typeof message !== "object" || message === null) return;
+    enginePlaying = true;
+    engine.send({ ...(message as Record<string, unknown>), type: "play" });
+  });
+  ipcMain.on(CH.enginePlanUpdate, (_e, plan: unknown) => {
+    if (exportJob || measuring || !engine || !enginePlaying || typeof plan !== "object" || plan === null) return;
+    engine.send({ ...(plan as Record<string, unknown>), type: "planUpdate" });
+  });
+  ipcMain.on(CH.enginePlayStop, () => stopEnginePlayback());
   registerExport();
   // F2.1: the built-in sounds in the engine.
   ipcMain.handle(CH.engineSounds, (_e, id: unknown, offset: unknown) => loadEngineSounds(String(id), Number(offset)));
