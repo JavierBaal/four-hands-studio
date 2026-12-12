@@ -238,6 +238,13 @@ juce::String Engine::load (int slot, const juce::PluginDescription& description)
     auto instance = formatManager.createPluginInstance (description, sampleRate, blockSize, error);
     if (instance == nullptr)
         return error.isNotEmpty() ? error : "The plugin could not be created";
+    return loadInstance (slot, std::move (instance));
+}
+
+juce::String Engine::loadInstance (int slot, std::unique_ptr<juce::AudioPluginInstance> instance)
+{
+    if (slot < 0 || slot >= kSlots || instance == nullptr)
+        return "Invalid slot";
     instance->enableAllBuses();
     instance->setPlayHead (&transport);
     instance->prepareToPlay (sampleRate, blockSize);
@@ -362,9 +369,13 @@ juce::String Engine::loadSoundBank (int offset, const juce::File& file, int& pre
 
 void Engine::schedule (int slot, double delaySeconds, const juce::MidiMessage& message, int strip)
 {
+    scheduleAt (position.load() + (juce::int64) std::llround (juce::jmax (0.0, delaySeconds) * sampleRate), slot, message, strip);
+}
+
+void Engine::scheduleAt (juce::int64 at, int slot, const juce::MidiMessage& message, int strip)
+{
     if (slot < 0 || slot >= kAllSlots || strip >= kStrips)
         return;
-    const auto at = position.load() + (juce::int64) std::llround (juce::jmax (0.0, delaySeconds) * sampleRate);
     const juce::SpinLock::ScopedLockType sl (lock);
     pending.push_back ({ at, slot, message, strip });
 }
@@ -715,8 +726,12 @@ void Engine::playReference (float* const* outputs, int numOutputs, int numSample
 
 void Engine::scheduleTransport (double delaySeconds, const TransportPoint& point)
 {
+    scheduleTransportAt (position.load() + (juce::int64) std::llround (juce::jmax (0.0, delaySeconds) * sampleRate), point);
+}
+
+void Engine::scheduleTransportAt (juce::int64 at, const TransportPoint& point)
+{
     const juce::SpinLock::ScopedLockType sl (lock);
-    const auto at = position.load() + (juce::int64) std::llround (juce::jmax (0.0, delaySeconds) * sampleRate);
     pendingTransport.push_back ({ at, point });
 }
 
@@ -1107,8 +1122,17 @@ void Engine::reindexLanes()
 
 void Engine::automate (const AutomationTarget& target, bool db, const std::vector<AutomationPoint>& points, bool reset)
 {
-    const juce::SpinLock::ScopedLockType sl (lock);
     const auto now = position.load();
+    std::vector<std::pair<juce::int64, double>> at;
+    at.reserve (points.size());
+    for (const auto& p : points)
+        at.push_back ({ now + (juce::int64) std::llround (juce::jmax (0.0, p.delay) * sampleRate), p.value });
+    automateAt (target, db, at, reset, now);
+}
+
+void Engine::automateAt (const AutomationTarget& target, bool db, const std::vector<std::pair<juce::int64, double>>& points, bool reset, juce::int64 resetAt)
+{
+    const juce::SpinLock::ScopedLockType sl (lock);
     int i = findLane (target);
     if (i < 0)
     {
@@ -1126,22 +1150,21 @@ void Engine::automate (const AutomationTarget& target, bool db, const std::vecto
     lane.db = db;
     if (reset)
     {
-        // What it is worth now stays as the line's start: a jump of the cursor glides, never clicks.
+        // What it is worth then stays as the line's start: a jump of the cursor glides, never clicks.
         if (! lane.points.empty() || lane.hasHeld)
         {
-            lane.held = lane.valueAt (now);
+            lane.held = lane.valueAt (resetAt);
             lane.hasHeld = true;
         }
         lane.points.clear();
     }
-    for (const auto& p : points)
+    for (const auto& [at, value] : points)
     {
-        const auto at = now + (juce::int64) std::llround (juce::jmax (0.0, p.delay) * sampleRate);
         auto it = std::lower_bound (lane.points.begin(), lane.points.end(), at, [] (const auto& q, juce::int64 s) { return q.first < s; });
         if (it != lane.points.end() && it->first == at)
-            it->second = p.value;
+            it->second = value;
         else
-            lane.points.insert (it, { at, p.value });
+            lane.points.insert (it, { at, value });
     }
 }
 

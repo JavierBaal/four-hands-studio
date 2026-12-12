@@ -4,6 +4,7 @@
 #pragma once
 
 #include "Engine.h"
+#include "Sequencer.h"
 
 namespace fh
 {
@@ -59,6 +60,10 @@ private:
     juce::File cacheFile;
     std::vector<std::unique_ptr<Connection>> connections;
     Connection* current = nullptr;
+    /** Guards `current` for the threads that send (the message thread and the sequencer's). */
+    juce::CriticalSection sendLock;
+    /** P1: plays the song on the engine's clock (Sequencer.h). */
+    Sequencer sequencer { engine };
     bool connected = false;
     /** Loads sound banks one at a time, off the message thread (an SF3 takes seconds). */
     juce::ThreadPool loader { 1 };

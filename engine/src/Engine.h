@@ -87,6 +87,8 @@ public:
 
     /** Loads a plugin into a slot (replacing what was there). Returns an error, or an empty string. */
     juce::String load (int slot, const juce::PluginDescription& description);
+    /** Puts a made instrument into a slot (what `load` does once the plugin exists; tests use it too). */
+    juce::String loadInstance (int slot, std::unique_ptr<juce::AudioPluginInstance> instance);
     void unload (int slot);
     juce::String nameOf (int slot) const;
     /** Opens (or brings to front) the plugin's own window. False if it has none. */
@@ -240,6 +242,8 @@ public:
      * jumped). A point at the same sample as one already queued replaces it. Any thread.
      */
     void automate (const AutomationTarget& target, bool db, const std::vector<AutomationPoint>& points, bool reset);
+    /** The same with points at exact samples; a reset keeps the lane's value at `resetAt` as its start. */
+    void automateAt (const AutomationTarget& target, bool db, const std::vector<std::pair<juce::int64, double>>& points, bool reset, juce::int64 resetAt);
     /** The lane goes: the parameter is back to its static value (for an own effect, Four Hands sends it again). */
     void clearAutomation (const AutomationTarget& target);
     void clearAllAutomation();
@@ -256,12 +260,17 @@ public:
      * MIDI channel (as before A2). Channel 10 in the message still means drums.
      */
     void schedule (int slot, double delaySeconds, const juce::MidiMessage& message, int strip = -1);
+    /** The same at an exact sample of the engine's own clock (the sequencer, docs/audio-engine.md, 11). */
+    void scheduleAt (juce::int64 at, int slot, const juce::MidiMessage& message, int strip = -1);
+    /** The sample the next block starts at: the engine's clock. */
+    juce::int64 currentPosition() const { return position.load(); }
     /** All notes off and pedal up in every slot, now. */
     void panic();
 
     /** F2.2 (04/11/2026): a transport point, `delaySeconds` from now, like the notes. */
     struct TransportPoint { bool playing = false; double ppq = 0, bpm = 120; int num = 4, den = 4; double bar = 0; };
     void scheduleTransport (double delaySeconds, const TransportPoint& point);
+    void scheduleTransportAt (juce::int64 at, const TransportPoint& point);
     /** What the plugins read now (tests). */
     juce::AudioPlayHead::PositionInfo transportNow() const { return transport.info; }
     /** Does the plugin in this slot read the engine's transport? (tests) */

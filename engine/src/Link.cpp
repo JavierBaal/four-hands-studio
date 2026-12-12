@@ -133,6 +133,13 @@ void Connection::messageReceived (const juce::MemoryBlock& data)
 Link::Link (Engine& e, juce::String token, juce::File cache) : engine (e), expectedToken (std::move (token)), cacheFile (std::move (cache))
 {
     stallWatch.startTimer (10);
+    // Where the song is, from the sequencer's own thread (not the message thread: a plugin window
+    // keeping it busy must not freeze the cursor).
+    sequencer.onPlayhead = [this] (double t, bool ended) {
+        notify (obj ({ { "type", "playhead" }, { "t", t }, { "ended", ended }, { "wall", juce::Time::getMillisecondCounterHiRes() },
+                       { "epoch", (double) juce::Time::currentTimeMillis() } }));
+    };
+    sequencer.start();
     if (cacheFile.existsAsFile())
         if (auto xml = juce::parseXML (cacheFile))
             engine.known().recreateFromXml (*xml);
@@ -140,6 +147,7 @@ Link::Link (Engine& e, juce::String token, juce::File cache) : engine (e), expec
 
 Link::~Link()
 {
+    sequencer.shutdown();
     engine.cancelExport();
     exporter.removeAllJobs (true, 30000);
     loader.removeAllJobs (true, 30000);
@@ -150,6 +158,7 @@ Link::~Link()
 juce::InterprocessConnection* Link::createConnectionObject()
 {
     connections.push_back (std::make_unique<Connection> (*this));
+    const juce::ScopedLock sl (sendLock);
     current = connections.back().get();
     connected = true;
     return current;
@@ -158,7 +167,8 @@ juce::InterprocessConnection* Link::createConnectionObject()
 bool Link::isAudioOnly (const juce::String& type)
 {
     // Engine::schedule, scheduleTransport, panic and the mix setters take the engine's own lock.
-    return type == "midi" || type == "transport" || type == "panic" || type == "mix" || type == "automation";
+    return type == "midi" || type == "transport" || type == "panic" || type == "mix" || type == "automation" || type == "play" || type == "planUpdate"
+           || type == "playStop";
 }
 
 void Link::StallWatch::timerCallback()
@@ -182,7 +192,10 @@ void Link::lost (Connection* c)
 {
     if (current == c)
     {
-        current = nullptr;
+        {
+            const juce::ScopedLock sl (sendLock);
+            current = nullptr;
+        }
         // Four Hands went away: an export nobody waits for stops, and the engine goes back to the device.
         engine.cancelExport();
         if (engine.exporting() && exporter.getNumJobs() == 0)
@@ -220,6 +233,7 @@ juce::var Link::pluginList() const
 
 void Link::notify (const juce::var& event)
 {
+    const juce::ScopedLock sl (sendLock);
     if (current != nullptr)
         current->send (event);
 }
@@ -245,7 +259,9 @@ juce::var Link::handle (const juce::var& m, Connection& from)
                       // F2.4: it exports to WAV ("exportBegin", "export", "exportCancel").
                       { "export", true },
                       // F2.4, second part (04/12/2026): "export" can write stems in the same pass.
-                      { "stems", true } });
+                      { "stems", true },
+                      // P1 (12/12/2026): it plays the song by itself ("play", "planUpdate", "playStop").
+                      { "sequencer", true } });
 
     if (type == "plugins")
         return pluginList();
@@ -302,6 +318,28 @@ juce::var Link::handle (const juce::var& m, Connection& from)
                 const auto strip = e.hasProperty ("ch") ? (int) e["ch"] : -1;
                 engine.schedule ((int) e["slot"], (double) e["delay"], juce::MidiMessage (b0, b1, b2), strip);
             }
+        return {};
+    }
+
+    if (type == "play" || type == "planUpdate")
+    {
+        // P1 (docs/audio-engine.md, 11): the song as a plan in its own seconds. "play" also has
+        // { from, startDelay }; "planUpdate" replaces what is not placed yet. No reply.
+        juce::String problem;
+        auto plan = Sequencer::parse (m, problem);
+        if (plan == nullptr)
+            return {};
+        if (type == "play")
+            sequencer.play (std::move (plan), (double) m["from"], (double) m.getProperty ("startDelay", 0.05));
+        else
+            sequencer.update (std::move (plan));
+        return {};
+    }
+
+    if (type == "playStop")
+    {
+        sequencer.stop();
+        engine.panic();
         return {};
     }
 
@@ -564,6 +602,7 @@ juce::var Link::handle (const juce::var& m, Connection& from)
     if (type == "stats")
     {
         const auto s = engine.takeStats();
+        const auto q = sequencer.takeStats();
         // Where the time goes (09/11/2026): [strip, ms summed, worst ms] for strips that cost anything.
         juce::Array<juce::var> strips;
         for (int i = 0; i < s.stripsSeen; ++i)
@@ -575,7 +614,9 @@ juce::var Link::handle (const juce::var& m, Connection& from)
                       { "overruns", s.overruns }, { "xruns", s.xruns }, { "budgetMs", s.budgetMs }, { "strips", strips },
                       { "wait", stage (s.waitSum, s.waitMax) }, { "sounds", stage (s.soundsSum, s.soundsMax) },
                       { "mix", stage (s.mixSum, s.mixMax) }, { "analysis", stage (s.analysisSum, s.analysisMax) },
-                      { "gapMax", s.gapMax }, { "gaps", s.gaps }, { "messageStall", takeMessageStall() } });
+                      { "gapMax", s.gapMax }, { "gaps", s.gaps }, { "messageStall", takeMessageStall() },
+                      // P1: how ahead the sequencer placed the notes, and any it placed too late.
+                      { "sequencer", obj ({ { "batches", q.batches }, { "aheadMinMs", q.batches > 0 ? q.aheadMinMs : 0.0 }, { "placedLate", q.placedLate } }) } });
     }
 
     // --- Insert effects (F2.2 part C) ---------------------------------------------------------
@@ -680,6 +721,7 @@ juce::var Link::handle (const juce::var& m, Connection& from)
 
     if (type == "exportBegin")
     {
+        sequencer.stop();
         // F2.4: { rate }. The device is let go and everything prepared at that rate, at the song's
         // start; then Four Hands sends the whole song ("midi", "transport", delays from the start).
         const auto problem = engine.beginExport ((double) m.getProperty ("rate", 48000.0));

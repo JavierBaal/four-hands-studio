@@ -18,6 +18,7 @@
 #include "Link.h"
 #include "SoundFontSynth.h"
 #include "Effects.h"
+#include "SequencerTest.h"
 #include "TruePeak.h"
 
 #include <cmath>
@@ -1429,6 +1430,9 @@ int selfTest (const juce::String& folder)
     }
     exportDir.deleteRecursively();
 
+    if (const auto seq = fh::sequencerSelfTest(); seq != 0)
+        return seq;
+
     std::cout << "OK" << std::endl;
     return 0;
 }
@@ -1764,6 +1768,14 @@ public:
             const int strips = juce::jlimit (1, 256, args[i + 2].getIntValue() > 0 ? args[i + 2].getIntValue() : 20);
             const double seconds = args[i + 3].getDoubleValue() > 0 ? args[i + 3].getDoubleValue() : 10.0;
             setApplicationReturnValue (bench (args[i + 1].unquoted(), strips, seconds));
+            quit();
+            return;
+        }
+        if (args.contains ("--sequencer-test"))
+        {
+            const auto code = fh::sequencerSelfTest();
+            std::cout << (code == 0 ? "OK" : "FAIL") << std::endl;
+            setApplicationReturnValue (code);
             quit();
             return;
         }
