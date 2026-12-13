@@ -21,6 +21,7 @@ import { connectClaude, findMcpb } from "./ai/connect.js";
 import { type SessionOptions, SongSession } from "./session.js";
 import { DEMO_FILE, copyDemo } from "./demo.js";
 import { PluginWatch } from "./plugin-watch.js";
+import { LoadedPlugins } from "./loaded-plugins.js";
 import type { PluginStates, Song } from "@fourhands/core";
 import { SoundLibrary } from "./sound-library.js";
 import { LibraryCatalogFile } from "./library-catalog.js";
@@ -323,11 +324,15 @@ function appendLog(entry: Record<string, unknown>): void {
 async function collectPluginStates(song: Song, slots?: Set<number>, insertIds?: Set<string>): Promise<PluginStates> {
   const out: PluginStates = {};
   if (!engine || engine.current.state !== "ready") return out;
+  const generation = engine.current.generation;
   for (const id of song.trackOrder) {
     const track = song.tracks[id];
     if (track?.output !== "plugin" || !track.plugin) continue;
     const slot = stripOfTrack(track);
     if ((slots !== undefined || insertIds !== undefined) && !slots?.has(slot)) continue;
+    // Only from a plugin this engine has loaded with what the song had: one just restarted answers
+    // with an empty state, and the song keeps its own (loaded-plugins.ts, 13/12/2026).
+    if (!loadedPlugins.slotHas(slot, track.plugin.id, generation)) continue;
     try {
       const reply = await engine.request({ type: "getState", slot });
       const data = String(reply.data ?? "");
@@ -340,7 +345,8 @@ async function collectPluginStates(song: Song, slots?: Set<number>, insertIds?: 
   // On saving (no filter): every plugin effect loaded in this run. From the watcher: only those asked.
   const watching = slots !== undefined || insertIds !== undefined;
   for (const x of pluginInserts(song)) {
-    if (watching ? !insertIds?.has(x.id) : insertsLoaded.get(x.id) !== x.plugin) continue;
+    if (watching && !insertIds?.has(x.id)) continue;
+    if (!loadedPlugins.insertHas(x.id, x.plugin, generation)) continue;
     try {
       const reply = await engine.request({ type: "getInsertState", id: x.id });
       const data = String(reply.data ?? "");
@@ -357,6 +363,9 @@ function pluginInserts(song: Song): Array<{ id: string; plugin: string }> {
   const chains = [song.masterInserts ?? [], ...song.trackOrder.map((t) => song.tracks[t]?.inserts ?? [])];
   return chains.flat().filter((x) => x.kind === "plugin" && x.plugin).map((x) => ({ id: x.id, plugin: x.plugin!.id }));
 }
+
+/** The plugins this engine holds with what the song had in them: only those are saved back. */
+const loadedPlugins = new LoadedPlugins();
 
 /** F2.2 part C: plugin effects the engine has loaded in this run (id → plugin), to restore their state once. */
 const insertsLoaded = new Map<string, string>();
@@ -1112,7 +1121,10 @@ function registerIpc(): void {
   });
   ipcMain.handle(CH.engineLoad, async (_e, slot: unknown, id: unknown, trackId: unknown): Promise<EngineLoadResult> => {
     const started = Date.now();
+    // Until the plugin holds what the song had, its state is not read back (loaded-plugins.ts).
+    loadedPlugins.slotGone(Number(slot));
     try {
+      const generation = engineHost().current.generation;
       const reply = await engineHost().request({ type: "load", slot: Number(slot), id: String(id) });
       appendLog({ type: "engine_loaded", slot, plugin: reply.name, ms: Date.now() - started });
       // F2.1: what the plugin had loaded in this song comes back (Kontakt's instrument).
@@ -1121,7 +1133,9 @@ function registerIpc(): void {
         const t0 = Date.now();
         const set = await engineHost().request({ type: "setState", slot: Number(slot), data: state });
         appendLog({ type: "engine_state_restored", slot, plugin: reply.name, bytes: Math.round((state.length * 3) / 4), ok: !!set.ok, ms: Date.now() - t0 });
-      }
+        // A state that did not go back in stays the song's: never replaced by the plugin's empty one.
+        if (set.ok) loadedPlugins.slotReady(Number(slot), String(id), generation);
+      } else loadedPlugins.slotReady(Number(slot), String(id), generation);
       return { ok: true, name: String(reply.name ?? "") };
     } catch (error) {
       appendLog({ type: "engine_load_failed", slot, id, error: (error as Error).message });
@@ -1155,12 +1169,14 @@ function registerIpc(): void {
         if (x.kind !== "plugin" || !x.plugin || errors.some((e) => e.id === x.id)) continue;
         if (insertsLoaded.get(x.id) === x.plugin) continue;
         insertsLoaded.set(x.id, x.plugin);
+        loadedPlugins.insertGone(x.id);
         appendLog({ type: "engine_insert_loaded", id: x.id, plugin: x.plugin, ms: Date.now() - started });
         const state = songs?.pluginState(x.id, x.plugin);
         if (state) {
           const set = await engine.request({ type: "setInsertState", id: x.id, data: state });
           appendLog({ type: "engine_insert_state_restored", id: x.id, ok: !!set.ok });
-        }
+          if (set.ok) loadedPlugins.insertReady(x.id, x.plugin, insertsGeneration);
+        } else loadedPlugins.insertReady(x.id, x.plugin, insertsGeneration);
       }
       for (const e of errors) appendLog({ type: "engine_insert_failed", ...e });
       return { ok: true, errors, latency: Number(reply.latency ?? 0), compensation: Number(reply.compensation ?? 0) };
