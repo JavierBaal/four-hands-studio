@@ -164,6 +164,8 @@ All shortcuts live in a single table in the code (`packages/desktop/src/renderer
   - **Right-click:** "Clear the curve in the loop" and "Clear the whole curve of the track".
   - Without a curve, a track plays with expression 127 and modulation 0 (General MIDI). Curves have no author, like the pedal.
 
+- **The start point** (the cursor: where playback starts) **[ours, 13/12/2026]**. On the bar ruler, a click places it (on the grid line before the click) and a drag elsewhere draws the loop in whole bars; its mark (a small triangle on its line) is grabbed in a 12 px band and dragged, to the nearest grid line, without drawing a loop. In the arrangement, the section strip is the ruler: a click places it and a drag moves it, to the same grid; the lanes below still move the piano roll's view. While playing, placing it by hand goes on playing from there (as in Studio One); while recording, the take keeps its place.
+
 ## 8. Recording from a MIDI keyboard
 
 - **Record** on the active track with a button and with the R key **[ours]**.

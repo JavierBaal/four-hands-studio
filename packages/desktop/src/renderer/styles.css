@@ -79,7 +79,8 @@ input.inline.mixval { height: 16px; padding: 0 2px; font-size: 10px; text-align:
 .msb.on { background: var(--bg-control-on); border-color: var(--line-on); color: var(--text); }
 .lanes { flex: 1; min-width: 0; position: relative; }
 .lanes canvas { position: absolute; left: 0; top: 0; width: 100%; height: 100%; cursor: pointer; }
-.lanes .strip { position: relative; pointer-events: none; overflow: hidden; }
+.lanes .strip { position: relative; overflow: hidden; }
+.lanes .startstrip { cursor: pointer; }
 .secmini { position: absolute; top: 0; bottom: 0; border-left: 1px solid var(--line-section-mini); padding-left: 4px; font-size: 11px; color: var(--text-2); white-space: nowrap; overflow: hidden; line-height: 22px; box-sizing: border-box; }
 
 /* Piano roll */
@@ -126,6 +127,10 @@ input.inline.mixval { height: 16px; padding: 0 2px; font-size: 10px; text-align:
 .tferm { color: var(--text); }
 .tmark:hover, .kchange:hover { background: var(--bg-section); }
 .loopband { position: absolute; top: 0; height: 4px; background: var(--loop); opacity: .7; }
+/* The start point's mark (13/12/2026): a 9 × 6 px triangle on the cursor's line, at the foot of the
+   bar ruler and of the arrangement's strip, in a 12 px grab that is dragged. */
+.startmark { position: absolute; top: 0; bottom: 0; width: 12px; margin-left: -6px; cursor: ew-resize; }
+.startmark::after { content: ""; position: absolute; left: 1.5px; bottom: 0; border-left: 4.5px solid transparent; border-right: 4.5px solid transparent; border-top: 6px solid var(--playhead); opacity: .85; }
 .empty { position: absolute; inset: 0; display: flex; align-items: center; gap: 10px; color: var(--text-2); font-size: 12px; padding-left: 10px; white-space: nowrap; }
 .empty button { height: 24px; padding: 0 10px; border-radius: 6px; border: 1px dashed var(--line-on); background: transparent; color: var(--text); font-size: 12px; cursor: pointer; }
 .keys, .pgrid, .vlane { position: relative; overflow: hidden; }

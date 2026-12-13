@@ -17,6 +17,7 @@ import type { AutoPoint } from "@fourhands/core";
 import { busList, findInsert, insertName, laneValueAt, laneValueText, lanesOf, paramDefs, parseLaneKey } from "@fourhands/core";
 import { staticValue } from "../../shared/automation.js";
 import { SIZE, T, trackColor } from "../theme.js";
+import { gridTicks, snapNearest } from "../roll/geometry.js";
 import type { AudioLayer } from "../audio-layer.js";
 import { InlineEdit } from "./InlineEdit.js";
 import { Fader } from "./Fader.js";
@@ -233,6 +234,36 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
       onPan(Math.max(0, tick - span / 2), true);
     }
   };
+  // The strip on top is the arrangement's ruler (13/12/2026): a click places the start point and
+  // a drag moves it, to the piano roll's grid; playing, playback goes on from where it is let go.
+  const startDrag = useRef<number | null>(null);
+  const stripTick = (e: React.PointerEvent<HTMLDivElement>) => {
+    const raw = Math.max(0, tickAt(e));
+    const grid = view.state;
+    return Math.max(0, grid.gridOn ? snapNearest(raw, gridTicks(grid.grid)) : Math.round(raw));
+  };
+  const stripDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const tick = stripTick(e);
+    startDrag.current = tick;
+    void replica.setContext({ cursor: tick });
+  };
+  const stripMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (startDrag.current === null || !e.currentTarget.hasPointerCapture(e.pointerId)) return;
+    const tick = stripTick(e);
+    if (tick === startDrag.current) return;
+    startDrag.current = tick;
+    void replica.setContext({ cursor: tick });
+  };
+  const stripUp = () => {
+    const tick = startDrag.current;
+    startDrag.current = null;
+    if (tick === null) return;
+    if (audio) audio.placeStart(tick);
+    else void replica.setContext({ cursor: tick });
+  };
+
   /** Geometry of a lane row for the mouse: ticks and values from pixels and back. */
   const laneGeo = (row: { owner: string; key: string; y: number; h: number }, width: number) => {
     const frac = toFraction(song, row.key);
@@ -602,7 +633,7 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
             />
           </div>
         )}
-        <div className="strip">
+        <div className="strip startstrip" title={t("startStrip")} onPointerDown={stripDown} onPointerMove={stripMove} onPointerUp={stripUp} onPointerCancel={stripUp}>
           {orderedSections(song).map((s) => {
             const left = ((barStart(song.meter, s.startBar) - t0) / total) * 100;
             const width = ((barStart(song.meter, s.endBar + 1) - barStart(song.meter, s.startBar)) / total) * 100;
@@ -612,6 +643,7 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
               </span>
             );
           })}
+          {cursor >= t0 && cursor <= t0 + total && <span className="startmark" style={{ left: `${((cursor - t0) / total) * 100}%` }} />}
         </div>
         <div style={{ height: bottom - SIZE.arrangeStrip }} />
       </div>

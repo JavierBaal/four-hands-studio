@@ -249,7 +249,7 @@ export function RollArea({ v, editor, audio, playhead, onResize, onWheel, onKeyP
         onDoubleClick={() => editor.clearLoop()}
         onContextMenu={(e) => (e.preventDefault(), actionsForNotes.barMenu(xToTick(v, local(e).x), e.clientX, e.clientY))}
       >
-        <BarRuler song={song} v={v} />
+        <BarRuler song={song} v={v} t={t} />
       </div>
       <div className="keys">
         <canvas ref={keysRef} onPointerDown={(e) => onKeyPress(yToPitch(v, local(e).y))} />
