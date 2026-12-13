@@ -132,7 +132,7 @@ A closed palette of ten named tones, used in the arrangement, track chips, ghost
 | `--flag` | `#d9c9a3` | Library card state "weak" |
 | `--loop` | `#7fa196` | Loop band on the bar ruler (opacity .7) and loop icon; MIDI output "sending" |
 | `--viewport` | `#cfc6b8` | Rectangle of the visible area in the arrangement, filled `rgba(236,230,220,.05)` |
-| `--playhead` | `#ece6dc` | Playback cursor, 2 px, opacity .85 |
+| `--playhead` | `#ece6dc` | Playback cursor, 2 px, opacity .85; the start point's mark (a 9 × 6 px triangle pointing down at the foot of the bar ruler and of the arrangement's strip, opacity .85, in a 12 px grab with the `ew-resize` pointer; 13/12/2026, `bocetos/propuestas/punto_inicio_antes_despues.png`) |
 | `--select-band` | `rgba(111,151,204,.08)` with dashed `#6f97cc` edges | Time selection band |
 | `--select-note` | 2 px ring `#ece6dc` | Selected note |
 | `--ai-off` | `#6b645b` | "AI not connected" dot |
@@ -243,9 +243,9 @@ In the piano roll, with authorship visible, **notes are not coloured by track:**
 Top to bottom, left to right:
 
 1. **Top bar:** transport (back to start, play, stop, loop, record, computer keyboard as piano) · Position · Tempo · Meter · Key · centred title · save state and engine load · settings · AI status chip on the right (connected, reading the song, measuring the mix while the engine renders without playing: same chip and busy dot, approved with the measuring, 08/12/2026, `bocetos/propuestas/medir_chip_*.png`).
-2. **Arrangement:** track headers (colour bar, name, sound, M, S, volume, pan) on the left; section strip on top; one lane per track with miniature notes; rectangle of the piano roll's visible area. The active track in bold on `--bg-card`.
+2. **Arrangement:** track headers (colour bar, name, sound, M, S, volume, pan) on the left; section strip on top (also the arrangement's ruler: the start point's mark, and a click or drag places it); one lane per track with miniature notes; rectangle of the piano roll's visible area. The active track in bold on `--bg-card`.
 3. **Piano roll toolbar:** Mix button (to the console) · track name and sound · Arrow 1, Pencil 2, Eraser 3, Zoom 4 · Grid 1/8 N · Authorship · Scale · "You / Claude" legend (only with authorship visible) · "The AI sees: …" chip on the right.
-4. **Rulers, aligned with the piano roll:** Form (sections), Notes (annotations, only if there are any), Tempo and Key (only if the song changes them), Harmony (one chord per bar), Bar (numbers and loop band).
+4. **Rulers, aligned with the piano roll:** Form (sections), Notes (annotations, only if there are any), Tempo and Key (only if the song changes them), Harmony (one chord per bar), Bar (numbers, loop band and the start point's mark).
 5. **Piano roll:** keyboard on the left with the C names; grid; notes; ghosts; selection band; cursor.
 6. **Lanes:** Velocity · Pedal · Expression · Modulation, as tabs.
 7. **Side panel** on the right, foldable, with three tabs: **Track** (colour, sound, where it plays, library card, mix), **Sounds** (the sound browser) and **AI** (concept, what the AI sees, what the AI has written, history, active skills).

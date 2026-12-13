@@ -95,7 +95,11 @@ type Gesture =
   | { kind: "pedal"; mode: "draw" | "start" | "end" | "move" | "erase"; x0: number; tick0: number; original: PedalSpan[]; index: number }
   | { kind: "curve"; curve: CurveKind; tick0: number; height: number; path: { x: number; y: number }[]; columns: Map<number, number>; erase: boolean; original: CcPoint[]; span: { from: number; to: number; points: CcPoint[] } | null }
   | { kind: "loop"; tick0: number; tick1: number }
+  | { kind: "start"; tick: number }
   | { kind: "zoom"; x0: number; y0: number; out: boolean };
+
+/** Half the width of the start point's grab on the bar ruler, in pixels. */
+const START_GRAB_PX = 6;
 
 /** How long notes take to slide into their snapped place on release. */
 const SETTLE_MS = 110;
@@ -755,15 +759,42 @@ export class Editor {
   }
 
   // -------------------------------------------------------------------------
-  // Bar ruler: click places the cursor, drag draws the loop (in whole bars)
+  // Bar ruler: click places the cursor, drag draws the loop (in whole bars); the start point's
+  // mark is grabbed and dragged (13/12/2026: Fran could not drag it anywhere)
+
+  /**
+   * Where a start point placed by hand goes (set by App): the cursor, and, while playing,
+   * playback from there.
+   */
+  onPlaceStart: (tick: number) => void = (tick) => void this.replica.setContext({ cursor: tick });
+
+  /** Whether `x` is on the start point's mark (its 12 px grab). */
+  onStartMark(x: number): boolean {
+    return Math.abs(x - tickToX(this.v, this.song.context.cursor)) <= START_GRAB_PX;
+  }
 
   rulerDown(x: number): void {
+    if (this.onStartMark(x)) {
+      this.gesture = { kind: "start", tick: this.song.context.cursor };
+      return;
+    }
     const tick = Math.max(0, xToTick(this.v, x));
     this.gesture = { kind: "loop", tick0: tick, tick1: tick };
   }
 
   rulerMove(x: number): void {
     const g = this.gesture;
+    if (g?.kind === "start") {
+      // It follows the mouse to the nearest grid line, and the lines over the lanes with it.
+      const raw = Math.max(0, xToTick(this.v, x));
+      const grid = this.grid();
+      const tick = Math.max(0, grid.on ? snapNearest(raw, grid.step) : Math.round(raw));
+      if (tick !== g.tick) {
+        g.tick = tick;
+        void this.replica.setContext({ cursor: tick });
+      }
+      return;
+    }
     if (!g || g.kind !== "loop") return;
     g.tick1 = Math.max(0, xToTick(this.v, x));
     const meter = this.song.meter;
@@ -775,11 +806,15 @@ export class Editor {
   rulerUp(x: number): void {
     const g = this.gesture;
     this.gesture = null;
+    if (g?.kind === "start") {
+      this.onPlaceStart(g.tick);
+      return;
+    }
     if (!g || g.kind !== "loop") return;
     if (Math.abs(x - tickToX(this.v, g.tick0)) <= DRAG_THRESHOLD_PX) {
       const grid = this.grid();
       const tick = grid.on ? snapFloor(g.tick0, grid.step) : Math.round(g.tick0);
-      void this.replica.setContext({ cursor: tick });
+      this.onPlaceStart(tick);
     }
   }
 

@@ -1007,6 +1007,18 @@ export class AudioLayer {
     this.onToStart();
   }
 
+  /**
+   * The start point (the cursor), placed by hand on a ruler (13/12/2026): stopped, playback will
+   * start there; playing, it goes on from there at once, as in Studio One. A take keeps its place.
+   */
+  placeStart(tick: number): void {
+    const at = Math.max(0, Math.round(tick));
+    void this.replica.setContext({ cursor: at });
+    if (!this.player.playing || this.take) return;
+    this.player.stop();
+    this.player.play(at);
+  }
+
   /** The window brings the start into view (set by App). */
   onToStart: () => void = () => {};
 
