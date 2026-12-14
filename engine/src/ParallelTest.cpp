@@ -1,0 +1,236 @@
+// Four Hands Engine: tests of the tracks on several cores (P3; AudioWorkers.h; docs/audio-engine.md, 12).
+//
+//   --selftest also runs parallelSelfTest() (codes 90 to 92); alone, --parallel-test.
+//   --parallel-bench [tracks] [microseconds per block]: how long a block takes on 1 core and on all.
+#include "ParallelTest.h"
+
+#include "Engine.h"
+
+#include <iostream>
+#include <set>
+#include <thread>
+
+namespace fh
+{
+namespace
+{
+constexpr double kRate = 48000.0;
+constexpr int kBlock = 480;
+
+/**
+ * A plain synth (a sawtooth per note, its own phase) that writes down which threads played it and
+ * can burn time on each block, as a heavy Kontakt instrument would, without changing its sound.
+ */
+class Saw final : public juce::AudioPluginInstance
+{
+public:
+    explicit Saw (double burnMicroseconds = 0) : AudioPluginInstance (BusesProperties().withOutput ("Out", juce::AudioChannelSet::stereo(), true)), burn (burnMicroseconds) {}
+    const juce::String getName() const override { return "Saw"; }
+    void fillInPluginDescription (juce::PluginDescription& d) const override { d.name = "Saw"; d.isInstrument = true; }
+    void prepareToPlay (double, int) override {}
+    void releaseResources() override {}
+    void processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi) override
+    {
+        {
+            const std::lock_guard<std::mutex> g (threadsLock);
+            threads.insert (std::this_thread::get_id());
+        }
+        if (burn > 0)
+        {
+            const auto until = juce::Time::getHighResolutionTicks() + juce::Time::secondsToHighResolutionTicks (burn * 1e-6);
+            double x = 0;
+            while (juce::Time::getHighResolutionTicks() < until)
+                for (int i = 0; i < 64; ++i)
+                    x += std::sin ((double) i);
+            sink = x;
+        }
+        auto* L = buffer.getWritePointer (0);
+        auto* R = buffer.getWritePointer (buffer.getNumChannels() > 1 ? 1 : 0);
+        int from = 0;
+        const auto render = [&] (int to) {
+            for (int i = from; i < to; ++i)
+            {
+                const float v = gate ? (float) (2.0 * phase - 1.0) * 0.2f : 0.0f;
+                phase += step;
+                phase -= std::floor (phase);
+                L[i] = v;
+                R[i] = v * 0.8f;
+            }
+            from = to;
+        };
+        for (const auto m : midi)
+        {
+            render (m.samplePosition);
+            const auto msg = m.getMessage();
+            if (msg.isNoteOn())
+            {
+                gate = true;
+                step = juce::MidiMessage::getMidiNoteInHertz (msg.getNoteNumber()) / kRate;
+            }
+            else if (msg.isNoteOff())
+                gate = false;
+        }
+        render (buffer.getNumSamples());
+    }
+    using AudioPluginInstance::processBlock;
+    double getTailLengthSeconds() const override { return 0; }
+    bool acceptsMidi() const override { return true; }
+    bool producesMidi() const override { return false; }
+    juce::AudioProcessorEditor* createEditor() override { return nullptr; }
+    bool hasEditor() const override { return false; }
+    int getNumPrograms() override { return 1; }
+    int getCurrentProgram() override { return 0; }
+    void setCurrentProgram (int) override {}
+    const juce::String getProgramName (int) override { return {}; }
+    void changeProgramName (int, const juce::String&) override {}
+    void getStateInformation (juce::MemoryBlock&) override {}
+    void setStateInformation (const void*, int) override {}
+
+    std::set<std::thread::id> threads;
+    std::mutex threadsLock;
+
+private:
+    double burn = 0, phase = 0, step = 0;
+    bool gate = false;
+    volatile double sink = 0;
+};
+
+struct Song
+{
+    Engine engine;
+    std::vector<Saw*> saws;
+
+    /** `tracks` saws, each with an equaliser, a compressor, saturation and, on every other, a reverb. */
+    Song (int workers, int tracks, double burnMicroseconds = 0)
+    {
+        engine.setAudioWorkers (workers);
+        engine.prepareOffline (kRate, kBlock);
+        for (int s = 0; s < tracks; ++s)
+        {
+            auto saw = std::make_unique<Saw> (burnMicroseconds);
+            saws.push_back (saw.get());
+            engine.loadInstance (s, std::move (saw));
+            std::vector<Engine::InsertSpec> chain;
+            chain.push_back ({ "eq" + juce::String (s), "eq", {}, false, { { "High-mid gain", 3.0 } } });
+            chain.push_back ({ "comp" + juce::String (s), "compressor", {}, false, { { "Threshold", -24.0 }, { "Ratio", 4.0 } } });
+            chain.push_back ({ "sat" + juce::String (s), "saturation", {}, false, {} });
+            if (s % 2 == 0)
+                chain.push_back ({ "rev" + juce::String (s), "reverb", {}, false, {} });
+            engine.setChain (s, chain);
+            // A melody per track, different on each, notes on and off inside blocks.
+            for (int k = 0; k < 16; ++k)
+            {
+                const auto at = (juce::int64) (k * 2999 + s * 137);
+                engine.scheduleAt (at, s, juce::MidiMessage::noteOn (1, 48 + ((s * 7 + k * 5) % 36), (juce::uint8) 100), -1);
+                engine.scheduleAt (at + 2400 + s * 11, s, juce::MidiMessage::noteOff (1, 48 + ((s * 7 + k * 5) % 36)), -1);
+            }
+        }
+        // Buses, two levels deep: the tracks to buses 0, 1 and 2 with a send to 2; 0 and 1 into 3;
+        // 2 and 3 to the master. Each bus with its effects; the master's own too, as Fran's mastering.
+        std::vector<std::pair<int, Engine::Route>> stripRoutes;
+        for (int s = 0; s < tracks; ++s)
+        {
+            Engine::Route r;
+            r.out = s % 3;
+            r.sends.push_back ({ 2, 0.3f, false });
+            stripRoutes.emplace_back (s, r);
+        }
+        Engine::Route toThree;
+        toThree.out = 3;
+        engine.setRouting (stripRoutes, { { 0, toThree }, { 1, toThree }, { 2, Engine::Route {} }, { 3, Engine::Route {} } }, { 0, 1, 2, 3 }, -1);
+        engine.setChain (Engine::kBusChain + 0, { { "b0eq", "eq", {}, false, {} }, { "b0c", "compressor", {}, false, { { "Threshold", -20.0 } } } });
+        engine.setChain (Engine::kBusChain + 1, { { "b1sat", "saturation", {}, false, {} }, { "b1c", "compressor", {}, false, {} } });
+        engine.setChain (Engine::kBusChain + 2, { { "b2rev", "reverb", {}, false, {} } });
+        engine.setChain (Engine::kBusChain + 3, { { "b3lim", "limiter", {}, false, {} } });
+        engine.setChain (-1, { { "meq", "eq", {}, false, {} }, { "mlim", "limiter", {}, false, {} } });
+    }
+
+    std::vector<float> render (int blocks)
+    {
+        std::vector<float> out;
+        juce::AudioBuffer<float> buffer (2, kBlock);
+        for (int b = 0; b < blocks; ++b)
+        {
+            buffer.clear();
+            engine.renderOffline (buffer);
+            out.insert (out.end(), buffer.getReadPointer (0), buffer.getReadPointer (0) + kBlock);
+            out.insert (out.end(), buffer.getReadPointer (1), buffer.getReadPointer (1) + kBlock);
+        }
+        return out;
+    }
+};
+
+double msPerBlock (int workers, int tracks, double burn, int blocks)
+{
+    Song song (workers, tracks, burn);
+    juce::AudioBuffer<float> buffer (2, kBlock);
+    song.engine.renderOffline (buffer);
+    const auto t0 = juce::Time::getMillisecondCounterHiRes();
+    for (int b = 0; b < blocks; ++b)
+        song.engine.renderOffline (buffer);
+    return (juce::Time::getMillisecondCounterHiRes() - t0) / blocks;
+}
+} // namespace
+
+int parallelSelfTest()
+{
+    std::cout << "Tracks on several cores (P3)" << std::endl;
+    const int cores = juce::SystemStats::getNumCpus();
+
+    // 90: the same song sounds the same, to the bit, on one thread and on four.
+    std::vector<float> alone, shared;
+    {
+        Song song (0, 12);
+        alone = song.render (200);
+    }
+    std::set<std::thread::id> threads;
+    {
+        Song song (3, 12);
+        shared = song.render (200);
+        for (auto* s : song.saws)
+            threads.insert (s->threads.begin(), s->threads.end());
+    }
+    float loudest = 0;
+    for (float v : alone)
+        loudest = juce::jmax (loudest, std::abs (v));
+    const bool same = alone == shared;
+    std::cout << "  12 tracks with effects and 4 buses on two levels, 2 s: the same to the bit on 1 thread and on 4 " << (same ? "yes" : "no") << " (peak " << juce::String (loudest, 3) << ")" << std::endl;
+    if (! same || loudest < 0.01f)
+    {
+        std::cout << "FAIL the tracks do not sound the same on several threads" << std::endl;
+        return 90;
+    }
+
+    // 91: the instruments did run on more than one thread.
+    std::cout << "  instruments played on " << (int) threads.size() << " threads" << std::endl;
+    if (threads.size() < 2)
+    {
+        std::cout << "FAIL the tracks never left the device's thread" << std::endl;
+        return 91;
+    }
+
+    // 92: heavy instruments (0.6 ms a block each, 8 of them: 4.8 ms of a 10 ms block on one core).
+    const double one = msPerBlock (0, 8, 600, 100), many = msPerBlock (juce::jmax (1, cores - 1), 8, 600, 100);
+    std::cout << "  8 heavy tracks: " << juce::String (one, 2) << " ms a block on 1 core, " << juce::String (many, 2) << " ms on " << cores << " (" << juce::String (one / many, 1)
+              << "x)" << std::endl;
+    if (cores >= 2 && many > one * 0.8)
+    {
+        std::cout << "FAIL several cores are not faster" << std::endl;
+        return 92;
+    }
+    return 0;
+}
+
+int parallelBench (int tracks, double burnMicroseconds)
+{
+    const int cores = juce::SystemStats::getNumCpus();
+    std::cout << "Tracks: " << tracks << ", each " << burnMicroseconds << " us a block; cores " << cores << ", physical " << juce::SystemStats::getNumPhysicalCpus() << std::endl;
+    for (int w : { 0, 1, 3, 7, 15 })
+    {
+        if (w > 0 && w >= cores)
+            break;
+        std::cout << "  " << (w + 1) << " threads: " << juce::String (msPerBlock (w, tracks, burnMicroseconds, 200), 2) << " ms a block (budget 10 ms)" << std::endl;
+    }
+    return 0;
+}
+} // namespace fh

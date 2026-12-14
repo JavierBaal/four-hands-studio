@@ -19,6 +19,7 @@
 #include "SoundFontSynth.h"
 #include "Effects.h"
 #include "SequencerTest.h"
+#include "ParallelTest.h"
 #include "TruePeak.h"
 
 #include <cmath>
@@ -1432,6 +1433,8 @@ int selfTest (const juce::String& folder)
 
     if (const auto seq = fh::sequencerSelfTest(); seq != 0)
         return seq;
+    if (const auto par = fh::parallelSelfTest(); par != 0)
+        return par;
 
     std::cout << "OK" << std::endl;
     return 0;
@@ -1768,6 +1771,22 @@ public:
             const int strips = juce::jlimit (1, 256, args[i + 2].getIntValue() > 0 ? args[i + 2].getIntValue() : 20);
             const double seconds = args[i + 3].getDoubleValue() > 0 ? args[i + 3].getDoubleValue() : 10.0;
             setApplicationReturnValue (bench (args[i + 1].unquoted(), strips, seconds));
+            quit();
+            return;
+        }
+        if (args.contains ("--parallel-test"))
+        {
+            const auto code = fh::parallelSelfTest();
+            std::cout << (code == 0 ? "OK" : "FAIL") << std::endl;
+            setApplicationReturnValue (code);
+            quit();
+            return;
+        }
+        if (const int i = args.indexOf ("--parallel-bench"); i >= 0)
+        {
+            const int tracks = i + 1 < args.size() ? args[i + 1].unquoted().getIntValue() : 16;
+            const double burn = i + 2 < args.size() ? args[i + 2].unquoted().getDoubleValue() : 500.0;
+            setApplicationReturnValue (fh::parallelBench (tracks > 0 ? tracks : 16, burn > 0 ? burn : 500.0));
             quit();
             return;
         }

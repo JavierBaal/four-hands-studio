@@ -158,7 +158,7 @@ export class EngineHost {
             const device = String(hello.device ?? "");
             const latency = Number(hello.latency ?? 0);
             const deviceError = hello.deviceError ? String(hello.deviceError) : undefined;
-            this.options.log({ type: "engine_ready", ms: Date.now() - started, device, latency, sampleRate: hello.sampleRate, deviceError, sequencer: hello.sequencer === true });
+            this.options.log({ type: "engine_ready", ms: Date.now() - started, device, latency, sampleRate: hello.sampleRate, deviceError, sequencer: hello.sequencer === true, audioThreads: hello.audioThreads });
             // P1 (12/12/2026): an engine with a sequencer plays the song on its own clock.
             const sequencer = hello.sequencer === true;
             this.setStatus({ state: "ready", device, latency, error: deviceError, generation: this.status.generation + 1, sequencer });

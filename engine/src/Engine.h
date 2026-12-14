@@ -5,6 +5,7 @@
 // Four Hands keeps the song; the engine only makes sound.
 #pragma once
 
+#include "AudioWorkers.h"
 #include <map>
 
 #include "Analyzer.h"
@@ -269,6 +270,9 @@ public:
      */
     double quietSeconds() const { return sampleRate > 0 ? (double) quietSamples.load() / sampleRate : 0.0; }
     juce::int64 currentPosition() const { return position.load(); }
+    /** P3: how many threads help the device's with the tracks (0: all in one). Not while a block runs. */
+    void setAudioWorkers (int workers);
+    int audioWorkerCount() const { return audioWorkers.workers(); }
     /** All notes off and pedal up in every slot, now. */
     void panic();
 
@@ -462,7 +466,33 @@ private:
 
     double sampleRate = 48000.0;
     int blockSize = 512;
-    juce::AudioBuffer<float> scratch;
+    /**
+     * P3: a scratch buffer and an empty MIDI buffer for each audio thread (0 is the device's), so
+     * the tracks can run at once (AudioWorkers.h). Each has room for the plugin with the most channels.
+     */
+    std::array<juce::AudioBuffer<float>, AudioWorkers::kMaxWorkers + 1> scratches;
+    std::array<juce::MidiBuffer, AudioWorkers::kMaxWorkers + 1> noMidis;
+    /** Gives every scratch buffer at least `channels` channels and `samples` samples. */
+    void ensureScratch (int channels, int samples);
+    AudioWorkers audioWorkers;
+    /** The strips of this block's jobs, heaviest of the last block first. */
+    std::array<int, kStrips> jobStrips {};
+    std::array<double, kStrips> lastStripCost {};
+    int jobCount = 0;
+    juce::int64 jobStart = 0;
+    int jobSamples = 0;
+    /** The strips' and sends' channels, taken once per block: the jobs never touch the buffers' own state. */
+    float* const* stripPtrs = nullptr;
+    float* const* sendPtrs = nullptr;
+    float* const* busPtrs = nullptr;
+    static void instrumentJob (void* engine, int index, int worker);
+    static void chainJob (void* engine, int index, int worker);
+    /** P3: the buses' effect chains, those of one level at once (none feeds another of its level). */
+    static void busChainJob (void* engine, int index, int worker);
+    std::array<int, kBuses> busLevel {};
+    std::array<int, kBuses> jobBuses {};
+    void sortJobs();
+
     std::array<juce::MidiBuffer, kAllSlots> midi;
     /** The built-in sounds' events of the block, with their strip. */
     std::vector<SynthEvent> soundsEvents;
@@ -531,6 +561,8 @@ private:
     void ensureAnalysisTaps();
     void analyse (int inUse, int numSamples);
     void mixLegacy (int inUse, int numSamples);
+    void busLevelRest (Routing& r, int level, int numSamples);
+    void finishMix (Routing& r, int numSamples);
     void mixRouted (Routing& r, int inUse, int numSamples);
     struct BusMix { double gain = 1, pan = 0; bool on = true; };
     std::vector<BusMix> busMix = std::vector<BusMix> ((size_t) kBuses);
@@ -618,9 +650,9 @@ private:
     std::array<std::shared_ptr<Chain>, (size_t) kStrips + 1 + kBuses> chains;
     std::vector<DelayLine> delays = std::vector<DelayLine> ((size_t) kStrips);
     std::atomic<int> maxLatency { 0 };
-    juce::MidiBuffer noMidi;
+
     std::shared_ptr<Insert> findInsert (const juce::String& id) const;
-    void runChain (Chain& chain, float* L, float* R, int n);
+    void runChain (Chain& chain, float* L, float* R, int n, int worker = 0);
     /** Delay lines long enough for the compensation, for every strip in use (message thread). */
     void ensureDelays();
     void timerTick();

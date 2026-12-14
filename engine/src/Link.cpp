@@ -267,7 +267,7 @@ juce::var Link::handle (const juce::var& m, Connection& from)
                       // F2.4, second part (04/12/2026): "export" can write stems in the same pass.
                       { "stems", true },
                       // P1 (12/12/2026): it plays the song by itself ("play", "planUpdate", "playStop").
-                      { "sequencer", true } });
+                      { "sequencer", true }, { "audioThreads", engine.audioWorkerCount() + 1 } });
 
     if (type == "plugins")
         return pluginList();
