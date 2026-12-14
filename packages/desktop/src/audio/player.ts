@@ -33,6 +33,12 @@ const MIN_ENGINE_START = 0.04;
  * (24,000 notes: 30 to 80 ms) must leave the window most of its time while a note is dragged.
  */
 const PLAN_EVERY_MS = 60;
+/**
+ * After the last note, with the engine: playback goes on until the reverbs and delays have rung out
+ * (the output silent this long), and no longer than TAIL_MAX_S (14/12/2026: Fran heard the tail cut).
+ */
+const TAIL_QUIET_S = 0.5;
+const TAIL_MAX_S = 15;
 /** P1: how many bars the transport and the metronome reach past the song, or past the cursor. */
 const HORIZON_BARS = 32;
 
@@ -596,12 +602,21 @@ export class Player {
       this.anchorTime = time;
     }
 
-    // Without a loop, stop one bar after the last note (unless recording, which keeps going).
+    // Without a loop, stop one bar after the last note (unless recording, which keeps going); with
+    // the engine, once the tail has rung out.
     if (!this.loop && !this.metronome) {
       const end = songEnd(song) + barTicks(song.meter);
       const pos = this.position();
-      if (pos !== null && pos > end) this.stop();
+      if (pos !== null && pos > end && this.tailDone(song, end)) this.stop();
     }
+  }
+
+  /** Whether the song has rung out past `end` (always, without the engine's sequencer: as before). */
+  private tailDone(song: Song, end: number): boolean {
+    const head = this.head;
+    const heard = this.heardSeconds();
+    if (!this.seq || !head || heard === null) return true;
+    return (head.quiet ?? Infinity) >= TAIL_QUIET_S || heard > planSeconds(song, end) + TAIL_MAX_S;
   }
 
   // -------------------------------------------------------------------------

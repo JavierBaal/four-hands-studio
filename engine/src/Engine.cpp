@@ -422,6 +422,17 @@ void Engine::audioDeviceIOCallbackWithContext (const float* const*, int, float* 
     const auto gap = lastBlockStart > 0 ? started - lastBlockStart : 0.0;
     lastBlockStart = started;
     process (outputs, numOutputs, numSamples);
+    {
+        float peak = 0.0f;
+        for (int c = 0; c < numOutputs; ++c)
+            if (outputs[c] != nullptr)
+                peak = juce::jmax (peak, juce::FloatVectorOperations::findMaximum (outputs[c], numSamples),
+                                   -juce::FloatVectorOperations::findMinimum (outputs[c], numSamples));
+        if (peak < 3.1623e-4f) // −70 dBFS
+            quietSamples.fetch_add (numSamples);
+        else
+            quietSamples.store (0);
+    }
     const auto budget = 1000.0 * numSamples / sampleRate;
     const auto load = (juce::Time::getMillisecondCounterHiRes() - started) / budget;
     const int n = used.load();

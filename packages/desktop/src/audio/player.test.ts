@@ -338,5 +338,25 @@ describe("Player with the engine's sequencer (P1)", () => {
     expect(m.startDelay).toBeGreaterThan(0.1);
     expect(m.start.some((e) => e.data[0] === 0x9f)).toBe(false);
   });
-});
 
+  it("after the last note, plays on until the engine says the reverbs have rung out (14/12/2026)", () => {
+    const { player, plays, advance } = withSequencer({ latency: 0 });
+    player.play(0);
+    advance(0.05);
+    const id = plays()[0]!.id;
+    // The last note ends before 3 s at 120; a bar later is before 5 s: at 7 s it is past it, still ringing.
+    const end = 6;
+    player.enginePlayhead({ id, t: end + 1, ended: true, quiet: 0, epoch: Date.now() });
+    advance(0.05);
+    expect(player.playing).toBe(true);
+    player.enginePlayhead({ id, t: end + 2, ended: true, quiet: 0.6, epoch: Date.now() });
+    advance(0.05);
+    expect(player.playing).toBe(false);
+    // Never longer than 15 s past the end, even if something keeps sounding.
+    player.play(0);
+    advance(0.05);
+    player.enginePlayhead({ id: plays().at(-1)!.id, t: end + 16, ended: true, quiet: 0, epoch: Date.now() });
+    advance(0.05);
+    expect(player.playing).toBe(false);
+  });
+});

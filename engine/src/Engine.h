@@ -263,6 +263,11 @@ public:
     /** The same at an exact sample of the engine's own clock (the sequencer, docs/audio-engine.md, 11). */
     void scheduleAt (juce::int64 at, int slot, const juce::MidiMessage& message, int strip = -1);
     /** The sample the next block starts at: the engine's clock. */
+    /**
+     * Seconds the output has been silent (under −70 dBFS): a song's reverbs and delays have rung
+     * out (docs/audio-engine.md, 11: the playhead says so, and playback stops then).
+     */
+    double quietSeconds() const { return sampleRate > 0 ? (double) quietSamples.load() / sampleRate : 0.0; }
     juce::int64 currentPosition() const { return position.load(); }
     /** All notes off and pedal up in every slot, now. */
     void panic();
@@ -452,6 +457,8 @@ private:
     /** DI3: the key per strip, for the strips some effect listens to (made by setChain). */
     std::map<int, KeySource> keys;
     std::atomic<juce::int64> position { 0 };
+    /** Samples the device's output has been silent (under −70 dBFS) for, up to now (14/12/2026). */
+    std::atomic<juce::int64> quietSamples { 0 };
 
     double sampleRate = 48000.0;
     int blockSize = 512;

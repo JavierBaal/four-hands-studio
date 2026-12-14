@@ -136,7 +136,7 @@ Link::Link (Engine& e, juce::String token, juce::File cache) : engine (e), expec
     // Where the song is, from the sequencer's own thread (not the message thread: a plugin window
     // keeping it busy must not freeze the cursor).
     sequencer.onPlayhead = [this] (double t, bool ended, int id) {
-        notify (obj ({ { "type", "playhead" }, { "id", id }, { "t", t }, { "ended", ended }, { "wall", juce::Time::getMillisecondCounterHiRes() },
+        notify (obj ({ { "type", "playhead" }, { "id", id }, { "t", t }, { "ended", ended }, { "quiet", engine.quietSeconds() }, { "wall", juce::Time::getMillisecondCounterHiRes() },
                        { "epoch", (double) juce::Time::currentTimeMillis() } }));
     };
     sequencer.start();

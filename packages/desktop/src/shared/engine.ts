@@ -114,6 +114,8 @@ export interface EnginePlayhead {
   t: number;
   /** Without a loop, past the end. */
   ended: boolean;
+  /** Seconds the engine's output has been silent (under −70 dBFS): the song has rung out (14/12/2026). */
+  quiet?: number;
   /** The system clock (ms since 1970) when `t` was true. */
   epoch: number;
 }

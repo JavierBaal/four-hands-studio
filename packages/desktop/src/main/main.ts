@@ -199,7 +199,7 @@ function engineHost(): EngineHost {
     },
     onScanning: (file, progress) => win?.webContents.send(CH.engineScanning, { file, progress }),
     // P1 (docs/audio-engine.md, 11): straight on to the window, which draws the cursor from it.
-    onPlayhead: (m) => win?.webContents.send(CH.enginePlayhead, { id: Number(m.id ?? 0), t: Number(m.t ?? 0), ended: m.ended === true, epoch: Number(m.epoch ?? 0) }),
+    onPlayhead: (m) => win?.webContents.send(CH.enginePlayhead, { id: Number(m.id ?? 0), t: Number(m.t ?? 0), ended: m.ended === true, quiet: Number(m.quiet ?? 0), epoch: Number(m.epoch ?? 0) }),
     onEvent: (event) => {
       if (event.event === "deviceChanged") {
         engine?.deviceChanged(String(event.device ?? ""), Number(event.latency ?? 0), event.deviceError ? String(event.deviceError) : undefined);
