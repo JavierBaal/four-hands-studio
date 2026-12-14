@@ -72,6 +72,19 @@ public:
     /** "Altavoces (Realtek) · 48000 Hz · 480 muestras", or "none". */
     juce::String deviceText() const;
     double outputLatencySeconds() const;
+    /** From a note given to the engine to the speakers: the device's latency and the protection's (P2). */
+    double latencySeconds() const { return outputLatencySeconds() + protectionSeconds(); }
+
+    /**
+     * P2 (14/12/2026, docs/audio-engine.md, 13): protection against dropouts. The engine works this
+     * many milliseconds ahead of the device in its own thread, into a buffer the device's thread only
+     * copies from: a block that takes longer than its budget no longer cuts the sound, as long as the
+     * buffer holds. 0 turns it off (the device's thread works, as before). It takes effect on the
+     * device's next block (the first time, with that much silence while the buffer fills).
+     */
+    void setProtection (double milliseconds);
+    /** What the protection adds to the latency (the buffer and, on average, half a block). */
+    double protectionSeconds() const;
     double getSampleRate() const { return sampleRate; }
 
     // -------------------------------------------------------------------------
@@ -383,6 +396,10 @@ public:
         int late = 0;
         /** Blocks that took longer than their budget (the audio was cut). */
         int overruns = 0;
+        /** P2: blocks over their budget that the protection's buffer absorbed (nothing was cut). */
+        int absorbed = 0;
+        /** P2: the least the buffer held when the device asked, in ms (-1: no protection). */
+        double minAheadMs = -1;
         /** What the driver counted as dropouts since the last call (-1: it does not say). */
         int xruns = -1;
         // Where the time goes (09/11/2026), in ms summed over the blocks, and the worst block.
@@ -599,6 +616,29 @@ private:
     std::array<double, kStrips> blockStrip {};
     double blockWait = 0, blockSounds = 0, blockMix = 0, blockAnalysis = 0;
     double lastBlockStart = 0;
+
+    // P2: the protection against dropouts (setProtection).
+    class Ahead;
+    std::unique_ptr<Ahead> ahead;
+    /** Samples ahead asked for, and those the device's thread works with (it switches between blocks). */
+    std::atomic<int> protectRequested { 0 }, protectActive { 0 };
+    /** The buffer: one writer (the protection's thread), one reader (the device's). */
+    static constexpr int kRing = 1 << 15;
+    std::vector<float> ringL = std::vector<float> ((size_t) kRing), ringR = std::vector<float> ((size_t) kRing);
+    std::atomic<juce::int64> ringWritten { 0 }, ringRead { 0 };
+    /** Changes when the buffer starts afresh: a block rendered for the old one is dropped. */
+    std::atomic<juce::uint32> ringEpoch { 0 };
+    juce::SpinLock ringLock;
+    /** Never resized (the protection's thread uses it outside the engine's lock): room for any block. */
+    juce::AudioBuffer<float> aheadBuffer { 2, 8192 };
+    juce::WaitableEvent aheadWake;
+    /** One block more for the buffer, if it needs it (the protection's thread). False: nothing to do. */
+    bool renderAhead();
+    /** The device's thread: from the buffer to the outputs. */
+    void readAhead (float* const* outputs, int numOutputs, int numSamples);
+    void switchProtection (int samples);
+    /** The block just processed, into the stats (its load; `cut`: the sound was cut). */
+    void accountBlock (double load, bool cut);
     /** Under `lock`: the MIDI channels each slot has been sent something on since the last panic (09/11/2026). */
     std::array<juce::uint16, kAllSlots> channelsSent {};
 

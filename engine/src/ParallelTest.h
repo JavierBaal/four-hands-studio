@@ -7,4 +7,6 @@ namespace fh
 int parallelSelfTest();
 /** How long a block of `tracks` heavy tracks takes on 1, 2, 4, 8 and 16 threads. */
 int parallelBench (int tracks, double burnMicroseconds);
+/** P2's part of --selftest: 0, or the code of the first check that failed (93 to 95). */
+int protectionSelfTest();
 } // namespace fh

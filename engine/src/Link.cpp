@@ -253,7 +253,7 @@ juce::var Link::handle (const juce::var& m, Connection& from)
                       { "version", 1 },
                       { "device", engine.deviceText() },
                       { "sampleRate", engine.getSampleRate() },
-                      { "latency", engine.outputLatencySeconds() },
+                      { "latency", engine.latencySeconds() },
                       { "deviceError", engine.deviceError() },
                       // F2.1 (31/10/2026): it plays the built-in sounds (requests "sounds" and their slot).
                       { "sounds", true },
@@ -267,7 +267,8 @@ juce::var Link::handle (const juce::var& m, Connection& from)
                       // F2.4, second part (04/12/2026): "export" can write stems in the same pass.
                       { "stems", true },
                       // P1 (12/12/2026): it plays the song by itself ("play", "planUpdate", "playStop").
-                      { "sequencer", true }, { "audioThreads", engine.audioWorkerCount() + 1 } });
+                      { "sequencer", true }, { "audioThreads", engine.audioWorkerCount() + 1 },
+                      { "cores", juce::SystemStats::getNumPhysicalCpus() }, { "protection", true } });
 
     if (type == "plugins")
         return pluginList();
@@ -340,6 +341,13 @@ juce::var Link::handle (const juce::var& m, Connection& from)
         else
             sequencer.update (std::move (plan));
         return {};
+    }
+
+    if (type == "setProtection")
+    {
+        // P2 (docs/audio-engine.md, 13): ms ahead (0: off). The latency comes back with it.
+        engine.setProtection ((double) m["ms"]);
+        return obj ({ { "type", "protectionSet" }, { "latency", engine.latencySeconds() } });
     }
 
     if (type == "playStop")
@@ -617,7 +625,7 @@ juce::var Link::handle (const juce::var& m, Connection& from)
         const auto stage = [] (double sum, double most) { return juce::var (juce::Array<juce::var> { sum, most }); };
         return obj ({ { "type", "stats" }, { "blocks", (juce::int64) s.blocks }, { "maxLoad", s.maxLoad },
                       { "avgLoad", s.blocks > 0 ? s.sumLoad / (double) s.blocks : 0.0 }, { "late", s.late },
-                      { "overruns", s.overruns }, { "xruns", s.xruns }, { "budgetMs", s.budgetMs }, { "strips", strips },
+                      { "overruns", s.overruns }, { "absorbed", s.absorbed }, { "minAheadMs", s.minAheadMs }, { "xruns", s.xruns }, { "budgetMs", s.budgetMs }, { "strips", strips },
                       { "wait", stage (s.waitSum, s.waitMax) }, { "sounds", stage (s.soundsSum, s.soundsMax) },
                       { "mix", stage (s.mixSum, s.mixMax) }, { "analysis", stage (s.analysisSum, s.analysisMax) },
                       { "gapMax", s.gapMax }, { "gaps", s.gaps }, { "messageStall", takeMessageStall() },

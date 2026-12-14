@@ -1435,6 +1435,8 @@ int selfTest (const juce::String& folder)
         return seq;
     if (const auto par = fh::parallelSelfTest(); par != 0)
         return par;
+    if (const auto pro = fh::protectionSelfTest(); pro != 0)
+        return pro;
 
     std::cout << "OK" << std::endl;
     return 0;
@@ -1776,7 +1778,9 @@ public:
         }
         if (args.contains ("--parallel-test"))
         {
-            const auto code = fh::parallelSelfTest();
+            auto code = fh::parallelSelfTest();
+            if (code == 0)
+                code = fh::protectionSelfTest();
             std::cout << (code == 0 ? "OK" : "FAIL") << std::endl;
             setApplicationReturnValue (code);
             quit();

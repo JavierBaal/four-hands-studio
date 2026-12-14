@@ -36,9 +36,10 @@ public:
             const std::lock_guard<std::mutex> g (threadsLock);
             threads.insert (std::this_thread::get_id());
         }
-        if (burn > 0)
+        const double burnNow = burn + (blocks++ == slowBlock ? slowMicroseconds : 0.0);
+        if (burnNow > 0)
         {
-            const auto until = juce::Time::getHighResolutionTicks() + juce::Time::secondsToHighResolutionTicks (burn * 1e-6);
+            const auto until = juce::Time::getHighResolutionTicks() + juce::Time::secondsToHighResolutionTicks (burnNow * 1e-6);
             double x = 0;
             while (juce::Time::getHighResolutionTicks() < until)
                 for (int i = 0; i < 64; ++i)
@@ -89,8 +90,12 @@ public:
 
     std::set<std::thread::id> threads;
     std::mutex threadsLock;
+    /** One slow block (as a plugin's bad block): which, and how long it takes. */
+    int slowBlock = -1;
+    double slowMicroseconds = 0;
 
 private:
+    int blocks = 0;
     double burn = 0, phase = 0, step = 0;
     bool gate = false;
     volatile double sink = 0;
@@ -218,6 +223,95 @@ int parallelSelfTest()
     {
         std::cout << "FAIL several cores are not faster" << std::endl;
         return 92;
+    }
+    return 0;
+}
+
+namespace
+{
+/** The device asking for blocks: `blocks` of them, every 10 ms (real time) or as soon as the buffer is full. */
+std::vector<float> device (Engine& engine, int blocks, bool realTime)
+{
+    std::vector<float> out;
+    juce::AudioBuffer<float> buffer (2, kBlock);
+    juce::AudioIODeviceCallbackContext context;
+    auto next = juce::Time::getMillisecondCounterHiRes();
+    for (int b = 0; b < blocks; ++b)
+    {
+        if (realTime)
+        {
+            next += 1000.0 * kBlock / kRate;
+            while (juce::Time::getMillisecondCounterHiRes() < next)
+                juce::Thread::sleep (1);
+        }
+        else
+            juce::Thread::sleep (12);
+        buffer.clear();
+        engine.audioDeviceIOCallbackWithContext (nullptr, 0, buffer.getArrayOfWritePointers(), 2, kBlock, context);
+        out.insert (out.end(), buffer.getReadPointer (0), buffer.getReadPointer (0) + kBlock);
+    }
+    return out;
+}
+} // namespace
+
+int protectionSelfTest()
+{
+    std::cout << "Protection against dropouts (P2)" << std::endl;
+    // 93: with 60 ms of protection the song is the same, after that much silence.
+    std::vector<float> plain, ahead;
+    {
+        Song song (0, 4);
+        plain = device (song.engine, 60, false);
+    }
+    {
+        Song song (0, 4);
+        song.engine.setProtection (60.0);
+        ahead = device (song.engine, 60, false);
+        const double latency = song.engine.latencySeconds();
+        const int silence = (int) std::lround (0.060 * kRate);
+        bool same = true;
+        for (size_t i = 0; i < plain.size() - (size_t) silence; ++i)
+            same = same && ahead[i + (size_t) silence] == plain[i];
+        for (int i = 0; i < silence; ++i)
+            same = same && ahead[(size_t) i] == 0.0f;
+        std::cout << "  60 ms ahead: the same song after 60 ms of silence " << (same ? "yes" : "no") << ", latency " << juce::String (latency * 1000.0, 1) << " ms" << std::endl;
+        if (! same || latency < 0.060)
+        {
+            std::cout << "FAIL the song through the protection's buffer" << std::endl;
+            return 93;
+        }
+    }
+    // 94: a block that takes 35 ms (three and a half times its budget) cuts the sound without
+    // protection, and not with 60 ms.
+    const auto slowRun = [] (double protection) {
+        Song song (0, 2);
+        song.saws[0]->slowBlock = 40;
+        song.saws[0]->slowMicroseconds = 35000;
+        song.engine.setProtection (protection);
+        device (song.engine, 100, true);
+        return song.engine.takeStats();
+    };
+    const auto without = slowRun (0), with = slowRun (60);
+    std::cout << "  a 35 ms block: cuts without protection " << without.overruns << ", with 60 ms " << with.overruns << " (absorbed " << with.absorbed << ", least ahead "
+              << juce::String (with.minAheadMs, 1) << " ms)" << std::endl;
+    if (without.overruns < 1 || with.overruns != 0 || with.absorbed < 1)
+    {
+        std::cout << "FAIL the protection did not absorb a slow block" << std::endl;
+        return 94;
+    }
+    // 95: off again, the device's thread works as before.
+    {
+        Song song (0, 2);
+        song.engine.setProtection (60);
+        device (song.engine, 10, false);
+        song.engine.setProtection (0);
+        device (song.engine, 5, false);
+        if (song.engine.latencySeconds() > 0.001)
+        {
+            std::cout << "FAIL the protection does not turn off" << std::endl;
+            return 95;
+        }
+        std::cout << "  turned off: latency back to " << juce::String (song.engine.latencySeconds() * 1000.0, 1) << " ms" << std::endl;
     }
     return 0;
 }

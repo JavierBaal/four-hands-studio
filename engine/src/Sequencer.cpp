@@ -328,7 +328,8 @@ void Sequencer::feed (juce::int64 now)
     const juce::ScopedLock sl (lock);
     if (! playing || plan == nullptr)
         return;
-    const auto horizon = now + (juce::int64) std::llround (lookahead * rate);
+    // P2: the engine works up to its protection ahead of the device; the plan stays that much further ahead.
+    const auto horizon = now + (juce::int64) std::llround ((lookahead + engine.protectionSeconds()) * rate);
     if (fedAbs >= horizon)
         return;
     stats.batches++;

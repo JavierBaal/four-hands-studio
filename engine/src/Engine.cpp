@@ -1,4 +1,5 @@
 #include "Engine.h"
+#include "ProAudioThread.h"
 #include "SoundFontSynth.h"
 
 #include <algorithm>
@@ -26,6 +27,24 @@ public:
 };
 } // namespace
 
+// P2 (docs/audio-engine.md, 13): the thread that works ahead of the device.
+class Engine::Ahead : public juce::Thread
+{
+public:
+    explicit Ahead (Engine& e) : juce::Thread ("Four Hands ahead"), engine (e) {}
+    void run() override
+    {
+        fh::joinProAudio();
+        juce::ScopedNoDenormals noDenormals;
+        while (! threadShouldExit())
+            if (! engine.renderAhead())
+                engine.aheadWake.wait (2);
+    }
+
+private:
+    Engine& engine;
+};
+
 Engine::Engine()
 {
 #if JUCE_PLUGINHOST_VST3
@@ -51,6 +70,13 @@ void Engine::ensureScratch (int channels, int samples)
 
 Engine::~Engine()
 {
+    if (ahead != nullptr)
+    {
+        protectRequested.store (0);
+        ahead->signalThreadShouldExit();
+        aheadWake.signal();
+        ahead->stopThread (2000);
+    }
     audioWorkers.stop();
     stopTimer();
     device.removeChangeListener (this);
@@ -127,7 +153,7 @@ void Engine::checkDefaultOutput (bool rescan)
     if (lastDeviceError.isEmpty() && device.getCurrentAudioDevice() != nullptr)
         device.addAudioCallback (this); // no-op if it is already there
     if (deviceChanged)
-        deviceChanged (deviceText(), outputLatencySeconds());
+        deviceChanged (deviceText(), latencySeconds());
 }
 
 juce::String Engine::deviceText() const
@@ -153,6 +179,8 @@ void Engine::audioDeviceAboutToStart (juce::AudioIODevice* d)
     if (exportActive.load())
         return;
     lastBlockStart = 0;
+    // P2: after a new device or an export the buffer starts afresh, at the new block size.
+    protectActive.store (0);
     prepare (d->getCurrentSampleRate(), d->getCurrentBufferSizeSamples());
 }
 
@@ -438,7 +466,20 @@ void Engine::audioDeviceIOCallbackWithContext (const float* const*, int, float* 
     const auto started = juce::Time::getMillisecondCounterHiRes();
     const auto gap = lastBlockStart > 0 ? started - lastBlockStart : 0.0;
     lastBlockStart = started;
-    process (outputs, numOutputs, numSamples);
+    // P2: the protection is switched here, between blocks, by the thread that reads its buffer.
+    if (const int asked = protectRequested.load(); asked != protectActive.load())
+        switchProtection (asked);
+    if (protectActive.load() > 0)
+    {
+        readAhead (outputs, numOutputs, numSamples);
+        aheadWake.signal();
+    }
+    else
+    {
+        process (outputs, numOutputs, numSamples);
+        const auto load = (juce::Time::getMillisecondCounterHiRes() - started) / (1000.0 * numSamples / sampleRate);
+        accountBlock (load, load > 1.0);
+    }
     {
         float peak = 0.0f;
         for (int c = 0; c < numOutputs; ++c)
@@ -451,19 +492,25 @@ void Engine::audioDeviceIOCallbackWithContext (const float* const*, int, float* 
             quietSamples.store (0);
     }
     const auto budget = 1000.0 * numSamples / sampleRate;
-    const auto load = (juce::Time::getMillisecondCounterHiRes() - started) / budget;
+    const juce::SpinLock::ScopedLockType sl (statsLock);
+    // The device did not ask in time (the system held the audio thread): the engine was not slow, it was not called.
+    stats.gapMax = juce::jmax (stats.gapMax, gap);
+    if (gap > 2.0 * budget)
+        stats.gaps++;
+}
+
+void Engine::accountBlock (double load, bool cut)
+{
     const int n = used.load();
     const juce::SpinLock::ScopedLockType sl (statsLock);
     stats.blocks++;
     stats.maxLoad = juce::jmax (stats.maxLoad, load);
     stats.sumLoad += load;
-    if (load > 1.0)
+    if (cut)
         stats.overruns++;
-    stats.budgetMs = budget;
-    // The device did not ask in time (the system held the audio thread): the engine was not slow, it was not called.
-    stats.gapMax = juce::jmax (stats.gapMax, gap);
-    if (gap > 2.0 * budget)
-        stats.gaps++;
+    else if (load > 1.0)
+        stats.absorbed++;
+    stats.budgetMs = 1000.0 * blockSize / sampleRate;
     stats.stripsSeen = juce::jmax (stats.stripsSeen, n);
     for (int s = 0; s < n; ++s)
     {
@@ -475,6 +522,100 @@ void Engine::audioDeviceIOCallbackWithContext (const float* const*, int, float* 
     add (stats.soundsSum, stats.soundsMax, blockSounds);
     add (stats.mixSum, stats.mixMax, blockMix);
     add (stats.analysisSum, stats.analysisMax, blockAnalysis);
+}
+
+// -----------------------------------------------------------------------------
+// P2: protection against dropouts (docs/audio-engine.md, 13)
+
+void Engine::setProtection (double milliseconds)
+{
+    const int samples = milliseconds > 0 ? juce::jlimit (1, kRing / 2, (int) std::lround (milliseconds * sampleRate / 1000.0)) : 0;
+    if (samples > 0 && ahead == nullptr)
+    {
+        ahead = std::make_unique<Ahead> (*this);
+        ahead->startRealtimeThread (juce::Thread::RealtimeOptions {}.withPriority (10));
+    }
+    protectRequested.store (samples);
+    aheadWake.signal();
+}
+
+double Engine::protectionSeconds() const
+{
+    const int samples = protectRequested.load();
+    return samples > 0 && sampleRate > 0 ? (samples + 0.5 * blockSize) / sampleRate : 0.0;
+}
+
+void Engine::switchProtection (int samples)
+{
+    // The buffer starts afresh; a block the other thread is rendering for the old one is dropped.
+    const juce::SpinLock::ScopedLockType sl (ringLock);
+    ringEpoch.fetch_add (1);
+    if (samples > 0)
+    {
+        // That much silence first: the sound stops for a moment once, while the engine gets ahead.
+        const int fill = juce::jmin (samples, kRing / 2);
+        std::fill (ringL.begin(), ringL.begin() + fill, 0.0f);
+        std::fill (ringR.begin(), ringR.begin() + fill, 0.0f);
+        ringRead.store (0);
+        ringWritten.store (fill);
+    }
+    protectActive.store (samples);
+}
+
+bool Engine::renderAhead()
+{
+    const int target = protectActive.load();
+    if (target <= 0 || exportActive.load())
+        return false;
+    const int n = juce::jmin (blockSize, aheadBuffer.getNumSamples());
+    if (ringWritten.load() - ringRead.load() >= target + n)
+        return false;
+    const auto epoch = ringEpoch.load();
+    const auto started = juce::Time::getMillisecondCounterHiRes();
+    float* ptrs[2] = { aheadBuffer.getWritePointer (0), aheadBuffer.getWritePointer (1) };
+    process (ptrs, 2, n);
+    const auto load = (juce::Time::getMillisecondCounterHiRes() - started) / (1000.0 * n / sampleRate);
+    {
+        const juce::SpinLock::ScopedLockType sl (ringLock);
+        if (ringEpoch.load() != epoch || protectActive.load() <= 0)
+            return true;
+        const auto w = ringWritten.load();
+        for (int i = 0; i < n; ++i)
+        {
+            const auto at = (size_t) ((w + i) & (kRing - 1));
+            ringL[at] = ptrs[0][i];
+            ringR[at] = ptrs[1][i];
+        }
+        ringWritten.store (w + n);
+    }
+    accountBlock (load, false);
+    return true;
+}
+
+void Engine::readAhead (float* const* outputs, int numOutputs, int numSamples)
+{
+    const auto r = ringRead.load();
+    const auto held = ringWritten.load() - r;
+    const int n = (int) juce::jlimit<juce::int64> (0, numSamples, held);
+    for (int c = 0; c < numOutputs; ++c)
+    {
+        if (outputs[c] == nullptr)
+            continue;
+        for (int i = 0; i < n; ++i)
+        {
+            const auto at = (size_t) ((r + i) & (kRing - 1));
+            outputs[c][i] = numOutputs == 1 ? 0.5f * (ringL[at] + ringR[at]) : (c == 0 ? ringL[at] : c == 1 ? ringR[at] : 0.0f);
+        }
+        if (n < numSamples)
+            juce::FloatVectorOperations::clear (outputs[c] + n, numSamples - n);
+    }
+    ringRead.store (r + n);
+    const juce::SpinLock::ScopedLockType sl (statsLock);
+    const auto heldMs = 1000.0 * (double) held / sampleRate;
+    stats.minAheadMs = stats.minAheadMs < 0 ? heldMs : juce::jmin (stats.minAheadMs, heldMs);
+    // The buffer ran dry: that is a cut, now.
+    if (n < numSamples)
+        stats.overruns++;
 }
 
 namespace
