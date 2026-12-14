@@ -2,6 +2,7 @@
 //
 //   --selftest also runs parallelSelfTest() (codes 90 to 92); alone, --parallel-test.
 //   --parallel-bench [tracks] [microseconds per block]: how long a block takes on 1 core and on all.
+#include <algorithm>
 #include "ParallelTest.h"
 
 #include "Engine.h"
@@ -299,11 +300,32 @@ int protectionSelfTest()
         std::cout << "FAIL the protection did not absorb a slow block" << std::endl;
         return 94;
     }
-    // 95: off again, the device's thread works as before.
+    // 95: an export while the protection works (the protection's thread keeps out of it), then off
+    // again: the device's thread works as before.
     {
         Song song (0, 2);
         song.engine.setProtection (60);
         device (song.engine, 10, false);
+        if (const auto e = song.engine.beginExport (48000.0); e.isNotEmpty())
+        {
+            std::cout << "FAIL beginExport with protection: " << e << std::endl;
+            return 95;
+        }
+        Engine::ExportSpec spec;
+        spec.file = juce::File::createTempFile (".wav");
+        spec.seconds = 1.0;
+        spec.maxTail = 0.5;
+        const auto exported = song.engine.renderExport (spec, nullptr);
+        song.engine.endExport();
+        const auto after = device (song.engine, 20, false);
+        const bool sounds = std::any_of (after.end() - kBlock * 5, after.end(), [] (float v) { return std::abs (v) > 1e-4f; });
+        std::cout << "  an export with the protection on: " << (exported.error.isEmpty() ? "ok" : exported.error) << ", then plays again " << (sounds ? "yes" : "no") << std::endl;
+        spec.file.deleteFile();
+        if (exported.error.isNotEmpty() || ! sounds)
+        {
+            std::cout << "FAIL an export with the protection on" << std::endl;
+            return 95;
+        }
         song.engine.setProtection (0);
         device (song.engine, 5, false);
         if (song.engine.latencySeconds() > 0.001)

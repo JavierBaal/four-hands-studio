@@ -91,6 +91,25 @@ describe("engine host (test S2)", () => {
     await new Promise((r) => setTimeout(r, 300));
   });
 
+  it("works the song ahead as set before anything plays, and changes it while running (P2, protection)", async () => {
+    const { h, statuses, log } = host();
+    let ms = 60;
+    (h as unknown as { options: { protectionMs: () => number } }).options.protectionMs = () => ms;
+    await h.start();
+    // The first ready status already carries the protection's latency: no jump in the cursor.
+    expect(statuses.filter((s) => s.state === "ready")).toHaveLength(1);
+    expect(h.current).toMatchObject({ state: "ready", protection: true, protectionMs: 60, cores: 8, audioThreads: 7 });
+    expect(h.current.latency).toBeCloseTo(0.08);
+    expect(log.find((e) => e.type === "engine_ready")).toMatchObject({ protectionMs: 60, cores: 8 });
+    ms = 0;
+    await h.setProtection(0);
+    expect(h.current.latency).toBeCloseTo(0.02);
+    expect(h.current.protectionMs).toBe(0);
+    expect(log.find((e) => e.type === "engine_protection")).toMatchObject({ ms: 0 });
+    h.stop();
+    await new Promise((r) => setTimeout(r, 300));
+  });
+
   it("survives the engine crashing: the request fails, Four Hands goes on, the next one restarts it", async () => {
     const { h, log } = host();
     await expect(h.request({ type: "load", slot: 0, id: "crash" })).rejects.toThrow(/closed|stopped/);

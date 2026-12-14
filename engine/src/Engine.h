@@ -634,6 +634,12 @@ private:
     juce::WaitableEvent aheadWake;
     /** One block more for the buffer, if it needs it (the protection's thread). False: nothing to do. */
     bool renderAhead();
+    /**
+     * The protection's thread runs `process()` outside the device's callback: before the plugins
+     * are prepared again (new device, export) it must be out of it. Set while it works.
+     */
+    std::atomic<bool> aheadBusy { false };
+    void waitAheadIdle();
     /** The device's thread: from the buffer to the outputs. */
     void readAhead (float* const* outputs, int numOutputs, int numSamples);
     void switchProtection (int samples);

@@ -579,6 +579,14 @@ await page.getByRole("button", { name: "Ajustes", exact: true }).click();
 await page.locator('.setnavb[data-section="sound"]').click();
 await settle();
 check("help card", (await page.locator(".soundshelp a").count()) === 3);
+// P2 (docs/audio-engine.md, 13): protection against dropouts, Media by default; a choice sticks.
+check("protection has four levels, Media chosen", (await page.locator(".protlist .expopt").count()) === 4 && (await page.locator('.protlist [data-protection="medium"][aria-checked="true"]').count()) === 1);
+await page.locator('.protlist [data-protection="high"]').click();
+await settle();
+check("choosing Alta marks it alone", (await page.locator('.protlist [aria-checked="true"]').getAttribute("data-protection")) === "high");
+check("protection texts name no other program", !/Studio One|Reaper|Ableton|Cubase/i.test(await page.locator(".protect").innerText()));
+await page.locator('.protlist [data-protection="medium"]').click();
+await settle();
 await page.keyboard.press("Escape");
 check("help card closes", (await page.locator(".soundshelp").count()) === 0);
 

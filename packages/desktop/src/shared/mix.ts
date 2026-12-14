@@ -263,6 +263,11 @@ export interface EngineCost {
    * least margin any event had then (ms ahead of its sample), and events placed after their sample.
    */
   sequencer?: { batches: number; aheadMinMs: number; placedLate: number };
+  /**
+   * P2 (docs/audio-engine.md, 13): with the protection on, blocks over their budget that nobody
+   * heard (the buffer covered them), and the least the buffer held ahead (ms).
+   */
+  protection?: { absorbed: number; minAheadMs: number };
 }
 
 const STAGES = ["wait", "sounds", "mix", "analysis"] as const;
@@ -292,6 +297,8 @@ export function engineLoad(stats: Record<string, unknown>): EngineLoad {
     for (const row of stats.strips as unknown[]) if (Array.isArray(row)) cost.strips[num(row[0])] = { sum: num(row[1]), max: num(row[2]) };
     const q = stats.sequencer as Record<string, unknown> | undefined;
     if (q && typeof q === "object" && num(q.batches) > 0) cost.sequencer = { batches: num(q.batches), aheadMinMs: num(q.aheadMinMs), placedLate: num(q.placedLate) };
+    // The engine says -1 when the protection was off the whole time.
+    if (typeof stats.minAheadMs === "number" && stats.minAheadMs >= 0) cost.protection = { absorbed: num(stats.absorbed), minAheadMs: stats.minAheadMs };
     load.cost = cost;
   }
   return load;
@@ -315,6 +322,10 @@ export function addCost(total: EngineCost | null, next: EngineCost): EngineCost 
     total.sequencer = was
       ? { batches: was.batches + next.sequencer.batches, aheadMinMs: Math.min(was.aheadMinMs, next.sequencer.aheadMinMs), placedLate: was.placedLate + next.sequencer.placedLate }
       : { ...next.sequencer };
+  }
+  if (next.protection) {
+    const was = total.protection;
+    total.protection = was ? { absorbed: was.absorbed + next.protection.absorbed, minAheadMs: Math.min(was.minAheadMs, next.protection.minAheadMs) } : { ...next.protection };
   }
   return total;
 }
@@ -342,6 +353,7 @@ export function costReport(cost: EngineCost, tracks: ReadonlyArray<{ name: strin
       .sort((a, b) => b.avg - a.avg),
     stages: Object.fromEntries(STAGES.map((k) => [k, { avg: avg(cost.stages[k]), max: share(cost.stages[k].max) }])),
     ...(cost.sequencer ? { sequencer: { batches: cost.sequencer.batches, aheadMinMs: Math.round(cost.sequencer.aheadMinMs * 10) / 10, placedLate: cost.sequencer.placedLate } } : {}),
+    ...(cost.protection ? { protection: { absorbed: cost.protection.absorbed, minAheadMs: Math.round(cost.protection.minAheadMs * 10) / 10 } } : {}),
   };
 }
 

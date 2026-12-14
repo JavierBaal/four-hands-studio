@@ -29,6 +29,8 @@ export interface EngineHostOptions {
   onEvent?: (event: Reply) => void;
   /** P1 (docs/audio-engine.md, 11): where the engine's song is, while its sequencer plays. */
   onPlayhead?: (playhead: Reply) => void;
+  /** P2 (docs/audio-engine.md, 13): ms the engine should work ahead, sent as soon as it is ready. */
+  protectionMs?: () => number;
   /** How long the engine has to say it is ready. */
   startTimeoutMs?: number;
 }
@@ -156,13 +158,25 @@ export class EngineHost {
             this.abortStart = null;
             clearTimeout(timer);
             const device = String(hello.device ?? "");
-            const latency = Number(hello.latency ?? 0);
             const deviceError = hello.deviceError ? String(hello.deviceError) : undefined;
-            this.options.log({ type: "engine_ready", ms: Date.now() - started, device, latency, sampleRate: hello.sampleRate, deviceError, sequencer: hello.sequencer === true, audioThreads: hello.audioThreads });
             // P1 (12/12/2026): an engine with a sequencer plays the song on its own clock.
             const sequencer = hello.sequencer === true;
-            this.setStatus({ state: "ready", device, latency, error: deviceError, generation: this.status.generation + 1, sequencer });
-            resolve();
+            const protection = hello.protection === true;
+            const cores = hello.cores === undefined ? undefined : Number(hello.cores);
+            const audioThreads = hello.audioThreads === undefined ? undefined : Number(hello.audioThreads);
+            const ready = (latency: number, protectionMs: number) => {
+              this.options.log({ type: "engine_ready", ms: Date.now() - started, device, latency, sampleRate: hello.sampleRate, deviceError, sequencer, audioThreads, cores, protectionMs });
+              this.setStatus({ state: "ready", device, latency, error: deviceError, generation: this.status.generation + 1, sequencer, protection, protectionMs, cores, audioThreads });
+              resolve();
+            };
+            // P2: the protection goes on before anything plays, so the first latency is already right.
+            const ms = protection ? (this.options.protectionMs?.() ?? 0) : 0;
+            if (ms > 0)
+              this.ask({ type: "setProtection", ms }).then(
+                (reply) => ready(Number(reply.latency ?? hello.latency ?? 0), ms),
+                () => ready(Number(hello.latency ?? 0), 0),
+              );
+            else ready(Number(hello.latency ?? 0), 0);
           },
           (error: Error & { refused?: boolean }) => (error.refused ? setTimeout(knock, 100) : fail(error.message)),
         );
@@ -330,6 +344,18 @@ export class EngineHost {
     if (this.status.state !== "ready") return;
     this.options.log({ type: "engine_device_changed", device, latency, error });
     this.setStatus({ device, latency, error });
+  }
+
+  /**
+   * P2 (docs/audio-engine.md, 13): how far ahead the running engine works (0: off). Its new latency
+   * comes back with it. Nothing to do when it is not running: it gets it when it starts.
+   */
+  async setProtection(ms: number): Promise<void> {
+    if (this.status.state !== "ready" || !this.status.protection) return;
+    const reply = await this.ask({ type: "setProtection", ms });
+    const latency = Number(reply.latency ?? this.status.latency ?? 0);
+    this.options.log({ type: "engine_protection", ms, latency });
+    this.setStatus({ latency, protectionMs: ms });
   }
 
   /** Closes the engine (the app is quitting). */

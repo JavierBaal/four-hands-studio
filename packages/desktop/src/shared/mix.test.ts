@@ -146,6 +146,13 @@ describe("mute, solo and the master in the engine (F2.2 part B)", () => {
     expect(report.stages.wait).toEqual({ avg: 0.01, max: 0.05 });
     expect(report.avgLoad).toBeCloseTo(0.525, 3);
   });
+
+  it("counts the slow blocks the protection absorbed, and how close its buffer came to empty (P2)", () => {
+    const base = { blocks: 100, budgetMs: 10, strips: [] as unknown[], wait: [0, 0], sounds: [0, 0], mix: [0, 0], analysis: [0, 0] };
+    expect(engineLoad({ ...base, absorbed: 0, minAheadMs: -1 }).cost!.protection).toBeUndefined();
+    const total = addCost(addCost(null, engineLoad({ ...base, absorbed: 3, minAheadMs: 41.27 }).cost!), engineLoad({ ...base, absorbed: 1, minAheadMs: 12.04 }).cost!);
+    expect(costReport(total, []).protection).toEqual({ absorbed: 4, minAheadMs: 12 });
+  });
 });
 
 describe("the levels the engine measured (F2.2)", () => {

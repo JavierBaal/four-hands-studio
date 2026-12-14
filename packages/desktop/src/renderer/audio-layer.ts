@@ -17,7 +17,7 @@ import { exportMessages, exportRange } from "../audio/export-plan.js";
 import { audibleTracks } from "../audio/schedule.js";
 import type { LibraryCard, LibraryCatalog } from "../shared/library-cards.js";
 import { type EffectItem, NO_SOUND_PREFS, type SoundItem, type SoundPrefs, buildCatalog, buildEffectCatalog, withRecent } from "../shared/sound-catalog.js";
-import { ENGINE_OFF, type EnginePlan, type EnginePlay, type EnginePluginList, type EngineScanProgress, type EngineStatus } from "../shared/engine.js";
+import { DEFAULT_PROTECTION, ENGINE_OFF, type ProtectionLevel, type EnginePlan, type EnginePlay, type EnginePluginList, type EngineScanProgress, type EngineStatus } from "../shared/engine.js";
 import type { Bridge } from "./bridge.js";
 import type { SoundBankInfo } from "../shared/protocol.js";
 import { activeTrack } from "./context.js";
@@ -110,6 +110,8 @@ export class AudioLayer {
    */
   outPorts: string[] = [];
   outName: string | null = null;
+  /** P2 (docs/audio-engine.md, 13): Ajustes › Sonido › Protección contra cortes. */
+  protection: ProtectionLevel = DEFAULT_PROTECTION;
   private midiAccess: MIDIAccess | null = null;
   private router: SoundRouter | null = null;
   private outSides = new Map<string, string>();
@@ -261,6 +263,10 @@ export class AudioLayer {
     void this.refreshBanks();
     this.bridge.onSoundsChanged(() => void this.refreshBanks());
     void this.bridge.engineStatus().then((s) => this.engineChanged(s));
+    void this.bridge.protection().then((level) => {
+      this.protection = level;
+      this.changed();
+    });
     this.bridge.onEngineStatus((s) => this.engineChanged(s));
     // P1 (docs/audio-engine.md, 11): where the engine's song is; the cursor follows it.
     this.bridge.onEnginePlayhead((p) => this.player.enginePlayhead(p));
@@ -1227,6 +1233,19 @@ export class AudioLayer {
   get outStatus(): "ready" | "none" | "missing" {
     if (!this.outName) return "none";
     return this.outPort() ? "ready" : "missing";
+  }
+
+  /**
+   * P2: how far ahead the engine works the song. Playback stops first: the engine starts the new
+   * buffer with that much silence and the cursor's latency changes with it.
+   */
+  async chooseProtection(level: ProtectionLevel): Promise<void> {
+    if (level === this.protection) return;
+    this.player.stop();
+    this.protection = level;
+    this.changed();
+    this.protection = await this.bridge.setProtection(level);
+    this.changed();
   }
 
   async chooseOutPort(name: string | null): Promise<void> {

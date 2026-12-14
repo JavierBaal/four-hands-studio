@@ -23,7 +23,25 @@ export interface EngineStatus {
    * says so). An older engine gets the notes from the window, as before.
    */
   sequencer?: boolean | undefined;
+  /**
+   * P2 (14/12/2026, docs/audio-engine.md, 13): the engine can work the song ahead of the device
+   * (Ajustes › Sonido › Protección contra cortes), and how far ahead it does now (0: off). The
+   * latency above already counts it.
+   */
+  protection?: boolean | undefined;
+  protectionMs?: number | undefined;
+  /** P3: the machine's physical cores, and how many threads the engine shares the tracks between. */
+  cores?: number | undefined;
+  audioThreads?: number | undefined;
 }
+
+/** P2: the protection's levels (Ajustes › Sonido), in ms ahead. */
+export const PROTECTION_LEVELS = { off: 0, low: 25, medium: 60, high: 120 } as const;
+export type ProtectionLevel = keyof typeof PROTECTION_LEVELS;
+/** Fran approved the sketch with «Media» as the default (14/12/2026). */
+export const DEFAULT_PROTECTION: ProtectionLevel = "medium";
+export const protectionLevel = (value: unknown): ProtectionLevel =>
+  typeof value === "string" && value in PROTECTION_LEVELS ? (value as ProtectionLevel) : DEFAULT_PROTECTION;
 
 export const ENGINE_OFF: EngineStatus = { state: "off", generation: 0 };
 

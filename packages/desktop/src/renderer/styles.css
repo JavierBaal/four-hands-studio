@@ -463,6 +463,9 @@ input.inline.mixval { height: 16px; padding: 0 2px; font-size: 10px; text-align:
 .expradio { width: 16px; height: 16px; border-radius: 50%; border: 1.5px solid var(--line-on); flex: none; display: grid; place-items: center; box-sizing: border-box; }
 .on > .expradio { border-color: var(--text); }
 .on > .expradio::after { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--text); }
+/* P2: Ajustes › Sonido › Protección contra cortes (docs/design.md). */
+.protect .protlist { display: flex; flex-direction: column; gap: 6px; margin: 4px 12px 8px; }
+.protect .setstatus { margin: 4px 12px 10px; }
 .expcheck { width: 16px; height: 16px; border-radius: 4px; border: 1.5px solid var(--line-on); flex: none; display: grid; place-items: center; box-sizing: border-box; }
 .on > .expcheck, .on > .exptop > .expcheck { background: var(--text); border-color: var(--text); }
 .expcheck svg { width: 11px; height: 11px; stroke: var(--text-on-light); stroke-width: 2.2; fill: none; stroke-linecap: round; stroke-linejoin: round; }

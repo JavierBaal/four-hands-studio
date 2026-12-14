@@ -27,7 +27,7 @@ import { SoundLibrary } from "./sound-library.js";
 import { LibraryCatalogFile } from "./library-catalog.js";
 import { EngineHost } from "./engine/host.js";
 import { type EngineLevels, type EngineLoad, engineLoad } from "../shared/mix.js";
-import type { EngineLoadResult, EngineMidiEvent, EnginePlugin, EngineSoundsResult } from "../shared/engine.js";
+import { PROTECTION_LEVELS, protectionLevel, type EngineLoadResult, type EngineMidiEvent, type EnginePlugin, type EngineSoundsResult, type ProtectionLevel } from "../shared/engine.js";
 import { CATEGORIES, RECENT_MAX, type SoundCategory, type SoundPrefs } from "../shared/sound-catalog.js";
 import { Worker } from "node:worker_threads";
 import { EXPORT_TAIL_SECONDS, type ExportDefaults, type ExportProgress, type ExportRequest, type ExportResult, type StemRequest, type WavQuality, WAV_QUALITIES } from "../shared/export.js";
@@ -106,6 +106,8 @@ interface Settings {
    * something sounds wrong. With no engine built they play in the window either way.
    */
   builtinSounds?: "engine" | "app";
+  /** P2 (14/12/2026, docs/audio-engine.md, 13): how far ahead the engine works the song. */
+  protection?: ProtectionLevel;
   /** Ajustes > Tu nombre (F2.4): the artist written in exported files. */
   userName?: string;
   /** The export window as it was left (F2.4). No folder: the default one. */
@@ -183,6 +185,7 @@ function engineHost(): EngineHost {
     },
     cacheFile: path.join(dataDir(), "motor", "plugins.xml"),
     log: appendLog,
+    protectionMs: () => PROTECTION_LEVELS[protectionLevel(readSettings().protection)],
     onStatus: (status) => {
       // A bank the engine was loading when it stopped will never arrive: say so now, so the
       // window asks the new engine (it waited a minute and gave up on the new one too, 03/11/2026).
@@ -1305,6 +1308,16 @@ function registerIpc(): void {
     }
   });
   ipcMain.handle(CH.builtinSounds, () => (readSettings().builtinSounds === "app" ? "app" : "engine"));
+  // P2: Ajustes › Sonido › Protección contra cortes. A running engine changes at once (its new
+  // latency comes back in the status); one that is not running gets it when it starts.
+  ipcMain.handle(CH.protection, () => protectionLevel(readSettings().protection));
+  ipcMain.handle(CH.protectionSet, async (_e, level: unknown) => {
+    const next = protectionLevel(level);
+    writeSettings({ protection: next });
+    appendLog({ type: "protection", level: next });
+    await engine?.setProtection(PROTECTION_LEVELS[next]).catch(() => {});
+    return next;
+  });
   // Ajustes: folders, test tools and where the engine looks for plugins.
   ipcMain.handle(CH.folders, () => userFolders());
   ipcMain.on(CH.openFolder, (_e, kind: unknown) => {

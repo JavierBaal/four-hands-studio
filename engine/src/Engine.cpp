@@ -179,8 +179,10 @@ void Engine::audioDeviceAboutToStart (juce::AudioIODevice* d)
     if (exportActive.load())
         return;
     lastBlockStart = 0;
-    // P2: after a new device or an export the buffer starts afresh, at the new block size.
+    // P2: after a new device or an export the buffer starts afresh, at the new block size; and the
+    // protection's thread must not be in the middle of a block while the plugins are prepared.
     protectActive.store (0);
+    waitAheadIdle();
     prepare (d->getCurrentSampleRate(), d->getCurrentBufferSizeSamples());
 }
 
@@ -562,8 +564,18 @@ void Engine::switchProtection (int samples)
     protectActive.store (samples);
 }
 
+void Engine::waitAheadIdle()
+{
+    for (int i = 0; aheadBusy.load() && i < 5000; ++i)
+        juce::Thread::sleep (1);
+}
+
 bool Engine::renderAhead()
 {
+    // Busy first, then the checks: whoever stops it (export, a new device) sets its flag first and
+    // then waits for this one, so one of the two always sees the other.
+    aheadBusy.store (true);
+    struct Idle { std::atomic<bool>& busy; ~Idle() { busy.store (false); } } idle { aheadBusy };
     const int target = protectActive.load();
     if (target <= 0 || exportActive.load())
         return false;
@@ -1758,6 +1770,7 @@ juce::String Engine::beginExport (double rate)
     exportCancelled = false;
     rateBeforeExport = sampleRate;
     blockBeforeExport = blockSize;
+    waitAheadIdle(); // P2: the protection's thread sees exportActive and stops
     // The device's callback goes first (removeAudioCallback waits for the block under way); then
     // every plugin is prepared again at the export's rate, as when the output changes, and runs in
     // non-realtime mode: a sampler loads each sample whole instead of streaming it from disk.

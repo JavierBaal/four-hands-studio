@@ -37,7 +37,7 @@ const server = net.createServer((socket) => {
       }
       switch (m.type) {
         case "hello":
-          send({ type: "hello", version: 1, device: "Fake · 48000 Hz", sampleRate: 48000, latency: 0.02, sounds: true, soundsSlot: 512, strips: 512, buses: 128 });
+          send({ type: "hello", version: 1, device: "Fake · 48000 Hz", sampleRate: 48000, latency: 0.02, sounds: true, soundsSlot: 512, strips: 512, buses: 128, protection: true, cores: 8, audioThreads: 7 });
           break;
         case "scan":
           send({ type: "scanning", file: "/vst3/Fake.vst3", progress: 0.5 });
@@ -62,6 +62,10 @@ const server = net.createServer((socket) => {
         case "device":
           // Test only: as if Windows had switched its output.
           send({ type: "event", event: "deviceChanged", device: "Fake · Auriculares · 48000 Hz", latency: 0.015, deviceError: "" });
+          break;
+        case "setProtection":
+          // P2: the device's 20 ms plus the protection.
+          send({ type: "protectionSet", latency: 0.02 + Number(m.ms) / 1000 });
           break;
         case "stats":
           send({ type: "stats", blocks: midi, maxLoad: 0.3, avgLoad: 0.2, late: 0, overruns: 0, xruns: -1 });

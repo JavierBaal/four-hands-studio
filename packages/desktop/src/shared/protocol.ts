@@ -244,6 +244,8 @@ export const CH = {
   enginePlayStop: "fh:engine-play-stop",
   enginePlayhead: "fh:engine-playhead",
   builtinSounds: "fh:builtin-sounds",
+  protection: "fh:protection",
+  protectionSet: "fh:protection-set",
   folders: "fh:folders",
   openFolder: "fh:open-folder",
   openTool: "fh:open-tool",
