@@ -4,8 +4,10 @@
 
 #include <thread>
 
-#if JUCE_WINDOWS
- #include <windows.h>
+#include "ProAudioThread.h"
+
+#if defined(_M_X64) || defined(_M_IX86) || defined(__x86_64__) || defined(__i386__)
+ #include <immintrin.h>
 #endif
 
 namespace
@@ -14,35 +16,12 @@ namespace
 inline void relax()
 {
 #if defined(_M_X64) || defined(_M_IX86) || defined(__x86_64__) || defined(__i386__)
- #if defined(_MSC_VER)
-    YieldProcessor();
- #else
-    __builtin_ia32_pause();
- #endif
+    _mm_pause();
 #else
     std::this_thread::yield();
 #endif
 }
 
-#if JUCE_WINDOWS
-/**
- * Windows gives audio threads their place through MMCSS ("Pro Audio"), as it gives the device's own
- * thread: without it a worker can wait behind ordinary work while a block is due.
- */
-void joinProAudio()
-{
-    using Set = HANDLE (WINAPI*) (LPCWSTR, LPDWORD);
-    static Set set = [] {
-        auto* avrt = LoadLibraryW (L"avrt.dll");
-        return avrt != nullptr ? (Set) GetProcAddress (avrt, "AvSetMmThreadCharacteristicsW") : nullptr;
-    }();
-    if (set != nullptr)
-    {
-        DWORD task = 0;
-        set (L"Pro Audio", &task);
-    }
-}
-#endif
 } // namespace
 
 class AudioWorkers::Worker : public juce::Thread
@@ -52,9 +31,7 @@ public:
 
     void run() override
     {
-#if JUCE_WINDOWS
-        joinProAudio();
-#endif
+        fh::joinProAudio();
         juce::ScopedNoDenormals noDenormals;
         juce::uint32 seen = owner.batch.load (std::memory_order_acquire);
         while (! threadShouldExit())
