@@ -246,6 +246,8 @@ export const CH = {
   builtinSounds: "fh:builtin-sounds",
   protection: "fh:protection",
   protectionSet: "fh:protection-set",
+  outputs: "fh:outputs",
+  outputSet: "fh:output-set",
   folders: "fh:folders",
   openFolder: "fh:open-folder",
   openTool: "fh:open-tool",

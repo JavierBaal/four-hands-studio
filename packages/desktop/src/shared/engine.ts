@@ -35,6 +35,8 @@ export interface EngineStatus {
    * slowest track's instrument and effects, the buses and the master's chain. `latency` counts it.
    */
   pluginLatency?: number | undefined;
+  /** P5 (docs/audio-engine.md, 15): the engine lists its outputs and opens the one chosen. */
+  outputs?: boolean | undefined;
   /** P3: the machine's physical cores, and how many threads the engine shares the tracks between. */
   cores?: number | undefined;
   audioThreads?: number | undefined;
@@ -210,3 +212,97 @@ export interface PluginFolders {
   /** Added by the user; they can be removed. */
   user: string[];
 }
+
+/**
+ * P5 (15/12/2026, docs/audio-engine.md, 15; sketch approved by Fran): the output the engine plays
+ * through. `device` null follows the system's default output; 0 lets the device choose the rate or
+ * the block size (in shared mode Windows always does).
+ */
+export type OutputMode = "shared" | "fast" | "exclusive";
+export interface OutputSetting {
+  mode: OutputMode;
+  device: string | null;
+  rate: number;
+  buffer: number;
+}
+export const DEFAULT_OUTPUT: OutputSetting = { mode: "shared", device: null, rate: 0, buffer: 0 };
+/** The JUCE device type behind each mode on Windows. Elsewhere only "shared" exists (the first type). */
+export const OUTPUT_TYPES: Record<OutputMode, string> = {
+  shared: "Windows Audio",
+  fast: "Windows Audio (Low Latency Mode)",
+  exclusive: "Windows Audio (Exclusive Mode)",
+};
+export const OUTPUT_MODES: readonly OutputMode[] = ["shared", "fast", "exclusive"];
+
+export const outputSetting = (value: unknown): OutputSetting => {
+  const v = (value ?? {}) as Partial<OutputSetting>;
+  const mode = OUTPUT_MODES.includes(v.mode as OutputMode) ? (v.mode as OutputMode) : "shared";
+  const num = (x: unknown) => (typeof x === "number" && Number.isFinite(x) && x > 0 ? Math.round(x) : 0);
+  // Shared mode: Windows sets the rate and the block size.
+  const own = mode !== "shared";
+  return { mode, device: typeof v.device === "string" && v.device ? v.device : null, rate: own ? num(v.rate) : 0, buffer: own ? num(v.buffer) : 0 };
+};
+export const isDefaultOutput = (o: OutputSetting) => o.mode === "shared" && o.device === null;
+
+/** What Ajustes › Sonido › Salida de audio shows: the engine's answer, read for this mode. */
+export interface OutputsInfo {
+  /** The modes this machine has (on Windows all three; elsewhere only "shared"). */
+  modes: OutputMode[];
+  /** The outputs of the chosen mode, and the system's default among them. */
+  devices: string[];
+  systemDevice: string;
+  setting: OutputSetting;
+  /** The open output, and how the engine names it in its status ("Windows Audio · … · Hz · samples"). */
+  device: string;
+  deviceText: string;
+  rate: number;
+  buffer: number;
+  rates: number[];
+  buffers: number[];
+  /** Seconds: the device's own, the protection's, the plugins', and all of it. */
+  outputLatency: number;
+  protection: number;
+  plugins: number;
+  latency: number;
+  /** Why the chosen output did not open (the engine went back to the system's, shared). */
+  problem: string;
+}
+
+/** Reads the engine's `outputs`/`outputSet` answer for a setting. */
+export const outputsInfo = (setting: OutputSetting, reply: Record<string, unknown>): OutputsInfo => {
+  const types = Array.isArray(reply.types) ? (reply.types as Array<{ type?: unknown; devices?: unknown; default?: unknown }>) : [];
+  const names = types.map((t) => String(t.type ?? ""));
+  const windows = names.includes(OUTPUT_TYPES.shared);
+  const modes = windows ? OUTPUT_MODES.filter((m) => names.includes(OUTPUT_TYPES[m])) : (["shared"] as OutputMode[]);
+  const typeName = windows ? OUTPUT_TYPES[setting.mode] : names[0];
+  const type = types.find((t) => String(t.type ?? "") === typeName) ?? types[0];
+  const devices = Array.isArray(type?.devices) ? (type!.devices as unknown[]).map(String) : [];
+  const def = Number(type?.default ?? 0);
+  const current = (reply.current ?? {}) as Record<string, unknown>;
+  const nums = (x: unknown) => (Array.isArray(x) ? x.map(Number).filter((n) => Number.isFinite(n) && n > 0) : []);
+  return {
+    modes,
+    devices,
+    systemDevice: devices[def] ?? devices[0] ?? "",
+    setting,
+    device: String(current.device ?? ""),
+    deviceText: String(current.text ?? ""),
+    rate: Number(current.rate ?? 0),
+    buffer: Number(current.buffer ?? 0),
+    rates: nums(current.rates),
+    buffers: nums(current.buffers),
+    outputLatency: Number(current.outputLatency ?? 0),
+    protection: Number(current.protection ?? 0),
+    plugins: Number(current.plugins ?? 0),
+    latency: Number(current.latency ?? 0),
+    problem: String(reply.problem ?? current.error ?? ""),
+  };
+};
+/** The engine's `setOutput` for a setting, given the device types this machine has. */
+export const outputMessage = (setting: OutputSetting, typeNames: readonly string[]) => ({
+  type: "setOutput",
+  outputType: typeNames.includes(OUTPUT_TYPES.shared) ? OUTPUT_TYPES[setting.mode] : (typeNames[0] ?? ""),
+  device: setting.device ?? "",
+  rate: setting.rate,
+  buffer: setting.buffer,
+});

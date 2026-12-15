@@ -580,12 +580,24 @@ await page.locator('.setnavb[data-section="sound"]').click();
 await settle();
 check("help card", (await page.locator(".soundshelp a").count()) === 3);
 // P2 (docs/audio-engine.md, 13): protection against dropouts, Media by default; a choice sticks.
-check("protection has four levels, Media chosen", (await page.locator(".protlist .expopt").count()) === 4 && (await page.locator('.protlist [data-protection="medium"][aria-checked="true"]').count()) === 1);
+check("protection has four levels, Media chosen", (await page.locator(".protect .protlist .expopt").count()) === 4 && (await page.locator('.protlist [data-protection="medium"][aria-checked="true"]').count()) === 1);
 await page.locator('.protlist [data-protection="high"]').click();
 await settle();
-check("choosing Alta marks it alone", (await page.locator('.protlist [aria-checked="true"]').getAttribute("data-protection")) === "high");
+check("choosing Alta marks it alone", (await page.locator('.protect .protlist [aria-checked="true"]').getAttribute("data-protection")) === "high");
 check("protection texts name no other program", !/Studio One|Reaper|Ableton|Cubase/i.test(await page.locator(".protect").innerText()));
 await page.locator('.protlist [data-protection="medium"]').click();
+await settle();
+// P5 (docs/audio-engine.md, 15): the output, shared by default; exclusive lets you choose block and rate.
+check("output block: the system's output first, then four", (await page.locator("#out-device option").count()) === 5 && (await page.locator("#out-device").inputValue()) === "");
+check("output: shared chosen, block and rate set by Windows", (await page.locator('.outblock [data-output-mode="shared"][aria-checked="true"]').count()) === 1 && (await page.locator("#out-buffer").isDisabled()) && (await page.locator("#out-rate").isDisabled()));
+await page.locator('.outblock [data-output-mode="exclusive"]').click();
+await settle();
+check("exclusive: block and rate to choose", !(await page.locator("#out-buffer").isDisabled()) && !(await page.locator("#out-rate").isDisabled()) && (await page.locator("#out-buffer option").count()) === 5);
+await page.locator("#out-buffer").selectOption("256");
+await settle();
+check("a block of 256 is kept", (await page.locator("#out-buffer").inputValue()) === "256" && /5,3 ms/.test(await page.locator(".outblock").innerText()));
+check("output texts name no other program", !/Studio One|Reaper|Ableton|Cubase|Kontakt/i.test(await page.locator(".outblock").innerText()));
+await page.locator('.outblock [data-output-mode="shared"]').click();
 await settle();
 await page.keyboard.press("Escape");
 check("help card closes", (await page.locator(".soundshelp").count()) === 0);

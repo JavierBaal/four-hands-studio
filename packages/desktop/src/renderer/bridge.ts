@@ -3,7 +3,7 @@
  * stand-in that runs the core directly, for the browser harness and the interface tests.
  */
 import type { EngineBusMix, EngineInsert, EngineLevels, EngineLoad, EngineRouting, EngineStrip } from "../shared/mix.js";
-import { ENGINE_OFF, type EngineLoadResult, type EngineMidiEvent, type EnginePlugin, type EngineTransportPoint, type EngineAutomationLane, type EnginePlan, type EnginePlay, type EnginePlayhead, type EnginePluginList, type EngineScanProgress, type EngineSoundsResult, type EngineStatus, type PluginFolders, DEFAULT_PROTECTION, type ProtectionLevel } from "../shared/engine.js";
+import { ENGINE_OFF, type EngineLoadResult, type EngineMidiEvent, type EnginePlugin, type EngineTransportPoint, type EngineAutomationLane, type EnginePlan, type EnginePlay, type EnginePlayhead, type EnginePluginList, type EngineScanProgress, type EngineSoundsResult, type EngineStatus, type PluginFolders, DEFAULT_PROTECTION, type ProtectionLevel, DEFAULT_OUTPUT, type OutputSetting, type OutputsInfo } from "../shared/engine.js";
 import { NO_SOUND_PREFS, type SoundPrefs } from "../shared/sound-catalog.js";
 import { type LibraryCard, type LibraryCatalog, cleanCard } from "../shared/library-cards.js";
 import { SongDocument, USER, runCommands, type Song } from "@fourhands/core";
@@ -131,6 +131,9 @@ export interface Bridge {
   /** P2 (docs/audio-engine.md, 13): Ajustes › Sonido › Protección contra cortes (ajustes.json, `protection`). */
   protection(): Promise<ProtectionLevel>;
   setProtection(level: ProtectionLevel): Promise<ProtectionLevel>;
+  /** P5 (docs/audio-engine.md, 15): Ajustes › Sonido › Salida de audio (null: no engine). */
+  outputs(): Promise<OutputsInfo | null>;
+  setOutput(setting: OutputSetting): Promise<OutputsInfo | null>;
   /** Ajustes › Carpetas. */
   folders(): Promise<Folders>;
   openFolder(kind: FolderKind): void;
@@ -215,6 +218,7 @@ export function memoryBridge(
   let apply: AiApply = DEFAULT_AI_APPLY;
   let outPort: string | null = null;
   let protection: ProtectionLevel = DEFAULT_PROTECTION;
+  let output: OutputSetting = DEFAULT_OUTPUT;
   const fakePlugins = options.enginePlugins;
   const engineState: EngineStatus = fakePlugins ? { state: "ready", device: "Prueba · 48000 Hz", latency: 0.02, generation: 1 } : { ...ENGINE_OFF, state: "missing" };
   const engine: { loaded: Map<number, string>; midi: EngineMidiEvent[]; shown: number[]; mix: EngineStrip[]; buses: EngineBusMix[]; routing?: EngineRouting; master?: number; meters?: EngineLevels; load?: EngineLoad; inserts: Map<number, EngineInsert[]>; shownInserts: string[]; failPlugin?: string; params: Array<[string, number, number]>; reduction?: number; transport: EngineTransportPoint[]; automation: EngineAutomationLane[] } = { loaded: new Map<number, string>(), midi: [], shown: [], mix: [], buses: [], inserts: new Map(), shownInserts: [], params: [], transport: [], automation: [] };
@@ -356,6 +360,8 @@ const libraryListeners = new Set<(c: LibraryCatalog) => void>();
     builtinSounds: async () => "app",
     protection: async () => protection,
     setProtection: async (level) => (protection = level),
+    outputs: async () => fakeOutputs(output),
+    setOutput: async (setting) => fakeOutputs((output = setting)),
     engineMix: (channels, master, buses) => {
       engine.mix = structuredClone(channels);
       if (master !== undefined) engine.master = master;
@@ -470,5 +476,34 @@ const libraryListeners = new Set<(c: LibraryCatalog) => void>();
     },
     closed,
     exportState,
+  };
+}
+
+/**
+ * P5: the outputs of Fran's machine (registro-app.jsonl, December 2026), for the interface harness.
+ * The shared modes use Windows' rate and block; the exclusive one, the chosen ones.
+ */
+function fakeOutputs(setting: OutputSetting): OutputsInfo {
+  const devices = ["Line (Realphones System-Wide)", "Headphone (Realtek(R) Audio)", "Speaker (Realtek(R) Audio)", "LG TV (NVIDIA High Definition Audio)"];
+  const exclusive = setting.mode === "exclusive";
+  const rate = exclusive ? setting.rate || 48000 : 44100;
+  const buffer = exclusive ? setting.buffer || 480 : setting.mode === "fast" ? setting.buffer || 144 : 441;
+  const outputLatency = buffer / rate;
+  return {
+    modes: ["shared", "fast", "exclusive"],
+    devices,
+    systemDevice: devices[0]!,
+    setting,
+    device: setting.device ?? devices[0]!,
+    deviceText: `Windows Audio · ${setting.device ?? devices[0]!} · ${rate} Hz · ${buffer} samples`,
+    rate,
+    buffer,
+    rates: exclusive ? [44100, 48000, 88200, 96000] : [rate],
+    buffers: exclusive ? [128, 256, 480, 512, 1024] : setting.mode === "fast" ? [48, 96, 144, 192, 441] : [441],
+    outputLatency,
+    protection: 0.065,
+    plugins: 0.015,
+    latency: outputLatency + 0.08,
+    problem: "",
   };
 }

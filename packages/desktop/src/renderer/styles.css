@@ -463,6 +463,14 @@ input.inline.mixval { height: 16px; padding: 0 2px; font-size: 10px; text-align:
 .expradio { width: 16px; height: 16px; border-radius: 50%; border: 1.5px solid var(--line-on); flex: none; display: grid; place-items: center; box-sizing: border-box; }
 .on > .expradio { border-color: var(--text); }
 .on > .expradio::after { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--text); }
+/* P5: Ajustes › Sonido › Salida de audio (docs/design.md): label and select rows, as the MIDI output's. */
+.outblock .outrow { display: flex; align-items: center; gap: 10px; margin: 6px 12px; }
+.outblock .outrow label { color: var(--text-2); width: 72px; flex: none; }
+.outblock .outrow select { flex: 1; min-width: 0; height: 32px; background: var(--bg-control); color: var(--text); border: 1px solid var(--line-control); border-radius: 8px; padding: 0 8px; font: inherit; }
+.outblock .outrow select:disabled { color: var(--text-2); opacity: .8; }
+.outblock .protlist { display: flex; flex-direction: column; gap: 6px; margin: 4px 12px 8px; }
+.outblock .setstatus { margin: 4px 12px 10px; }
+.outblock .dot.bad { background: var(--rec); }
 /* P2: Ajustes › Sonido › Protección contra cortes (docs/design.md). */
 .protect .protlist { display: flex; flex-direction: column; gap: 6px; margin: 4px 12px 8px; }
 .protect .setstatus { margin: 4px 12px 10px; }

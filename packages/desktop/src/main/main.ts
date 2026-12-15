@@ -27,7 +27,7 @@ import { SoundLibrary } from "./sound-library.js";
 import { LibraryCatalogFile } from "./library-catalog.js";
 import { EngineHost } from "./engine/host.js";
 import { type EngineLevels, type EngineLoad, engineLoad } from "../shared/mix.js";
-import { PROTECTION_LEVELS, protectionLevel, type EngineLoadResult, type EngineMidiEvent, type EnginePlugin, type EngineSoundsResult, type ProtectionLevel } from "../shared/engine.js";
+import { PROTECTION_LEVELS, outputSetting, protectionLevel, type OutputSetting, type EngineLoadResult, type EngineMidiEvent, type EnginePlugin, type EngineSoundsResult, type ProtectionLevel } from "../shared/engine.js";
 import { CATEGORIES, RECENT_MAX, type SoundCategory, type SoundPrefs } from "../shared/sound-catalog.js";
 import { Worker } from "node:worker_threads";
 import { EXPORT_TAIL_SECONDS, type ExportDefaults, type ExportProgress, type ExportRequest, type ExportResult, type StemRequest, type WavQuality, WAV_QUALITIES } from "../shared/export.js";
@@ -108,6 +108,8 @@ interface Settings {
   builtinSounds?: "engine" | "app";
   /** P2 (14/12/2026, docs/audio-engine.md, 13): how far ahead the engine works the song. */
   protection?: ProtectionLevel;
+  /** P5 (15/12/2026, docs/audio-engine.md, 15): the output the engine plays through. */
+  output?: OutputSetting;
   /** Ajustes > Tu nombre (F2.4): the artist written in exported files. */
   userName?: string;
   /** The export window as it was left (F2.4). No folder: the default one. */
@@ -186,6 +188,7 @@ function engineHost(): EngineHost {
     cacheFile: path.join(dataDir(), "motor", "plugins.xml"),
     log: appendLog,
     protectionMs: () => PROTECTION_LEVELS[protectionLevel(readSettings().protection)],
+    output: () => outputSetting(readSettings().output),
     onStatus: (status) => {
       // A bank the engine was loading when it stopped will never arrive: say so now, so the
       // window asks the new engine (it waited a minute and gave up on the new one too, 03/11/2026).
@@ -1314,6 +1317,15 @@ function registerIpc(): void {
   ipcMain.handle(CH.builtinSounds, () => (readSettings().builtinSounds === "app" ? "app" : "engine"));
   // P2: Ajustes › Sonido › Protección contra cortes. A running engine changes at once (its new
   // latency comes back in the status); one that is not running gets it when it starts.
+  // P5: Ajustes › Sonido › Salida de audio. The setting stays even if that output fails now (the
+  // engine goes back to the system's and says why): unplugged headphones work again next time.
+  ipcMain.handle(CH.outputs, async () => (await engine?.outputs(outputSetting(readSettings().output)).catch(() => null)) ?? null);
+  ipcMain.handle(CH.outputSet, async (_e, value: unknown) => {
+    const next = outputSetting(value);
+    writeSettings({ output: next });
+    appendLog({ type: "output", ...next });
+    return (await engine?.setOutput(next).catch(() => null)) ?? null;
+  });
   ipcMain.handle(CH.protection, () => protectionLevel(readSettings().protection));
   ipcMain.handle(CH.protectionSet, async (_e, level: unknown) => {
     const next = protectionLevel(level);

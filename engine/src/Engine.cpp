@@ -259,6 +259,7 @@ juce::var Engine::describeOutputs()
     now->setProperty ("plugins", pluginLatencySeconds());
     now->setProperty ("latency", latencySeconds());
     now->setProperty ("error", lastDeviceError);
+    now->setProperty ("text", deviceText());
     auto* all = new juce::DynamicObject();
     all->setProperty ("types", list);
     all->setProperty ("current", juce::var (now));

@@ -269,7 +269,7 @@ juce::var Link::handle (const juce::var& m, Connection& from)
                       // P1 (12/12/2026): it plays the song by itself ("play", "planUpdate", "playStop").
                       { "sequencer", true }, { "audioThreads", engine.audioWorkerCount() + 1 },
                       { "cores", juce::SystemStats::getNumPhysicalCpus() }, { "protection", true },
-                      { "pluginLatency", engine.pluginLatencySeconds() } });
+                      { "pluginLatency", engine.pluginLatencySeconds() }, { "outputs", true } });
 
     if (type == "plugins")
         return pluginList();

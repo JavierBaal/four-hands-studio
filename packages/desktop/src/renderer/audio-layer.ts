@@ -17,7 +17,7 @@ import { exportMessages, exportRange } from "../audio/export-plan.js";
 import { audibleTracks } from "../audio/schedule.js";
 import type { LibraryCard, LibraryCatalog } from "../shared/library-cards.js";
 import { type EffectItem, NO_SOUND_PREFS, type SoundItem, type SoundPrefs, buildCatalog, buildEffectCatalog, withRecent } from "../shared/sound-catalog.js";
-import { DEFAULT_PROTECTION, ENGINE_OFF, type ProtectionLevel, type EnginePlan, type EnginePlay, type EnginePluginList, type EngineScanProgress, type EngineStatus } from "../shared/engine.js";
+import { DEFAULT_PROTECTION, ENGINE_OFF, type OutputSetting, type OutputsInfo, type ProtectionLevel, type EnginePlan, type EnginePlay, type EnginePluginList, type EngineScanProgress, type EngineStatus } from "../shared/engine.js";
 import type { Bridge } from "./bridge.js";
 import type { SoundBankInfo } from "../shared/protocol.js";
 import { activeTrack } from "./context.js";
@@ -112,6 +112,10 @@ export class AudioLayer {
   outName: string | null = null;
   /** P2 (docs/audio-engine.md, 13): Ajustes › Sonido › Protección contra cortes. */
   protection: ProtectionLevel = DEFAULT_PROTECTION;
+  /** P5 (docs/audio-engine.md, 15): Ajustes › Sonido › Salida de audio, read while it is open. */
+  outputs: OutputsInfo | null = null;
+  outputsBusy = false;
+  private outputsWatched = false;
   private midiAccess: MIDIAccess | null = null;
   private router: SoundRouter | null = null;
   private outSides = new Map<string, string>();
@@ -361,8 +365,11 @@ export class AudioLayer {
     if (status.generation !== this.engineStatus.generation || status.state !== "ready") this.engineLoaded.clear();
     const hadSounds = this.soundsInEngine();
     const was = this.engineStatus.state;
+    // P5: another output, latency or engine: what Ajustes shows is read again.
+    const outputMoved = status.device !== this.engineStatus.device || status.latency !== this.engineStatus.latency || status.generation !== this.engineStatus.generation;
     this.engineStatus = status;
     this.watchLoad();
+    if (outputMoved && this.outputsWatched && !this.outputsBusy) void this.refreshOutputs();
     // Its sounds went with it: the window plays them again, with the song's programs.
     if (hadSounds && !this.soundsInEngine()) {
       this.bridge.log({ type: "builtin_sounds", where: "app", reason: status.state });
@@ -1239,6 +1246,38 @@ export class AudioLayer {
    * P2: how far ahead the engine works the song. Playback stops first: the engine starts the new
    * buffer with that much silence and the cursor's latency changes with it.
    */
+  /** P5: Ajustes › Sonido is open (true) or closed: while open, what it shows follows the engine. */
+  watchOutputs(on: boolean): void {
+    this.outputsWatched = on;
+    if (on) void this.refreshOutputs();
+  }
+
+  async refreshOutputs(): Promise<void> {
+    const info = await this.bridge.outputs();
+    // A choice on its way wins over an older reading.
+    if (this.outputsBusy) return;
+    this.outputs = info;
+    this.changed();
+  }
+
+  /**
+   * P5: plays through another output, mode, block or rate. Playback stops first: the device
+   * closes and opens again, and the plugins are prepared again at its rate and block.
+   */
+  async chooseOutput(setting: OutputSetting): Promise<void> {
+    this.player.stop();
+    this.outputsBusy = true;
+    if (this.outputs) this.outputs = { ...this.outputs, setting };
+    this.changed();
+    try {
+      const info = await this.bridge.setOutput(setting);
+      this.outputs = info ?? (await this.bridge.outputs());
+    } finally {
+      this.outputsBusy = false;
+      this.changed();
+    }
+  }
+
   async chooseProtection(level: ProtectionLevel): Promise<void> {
     if (level === this.protection) return;
     this.player.stop();
