@@ -177,6 +177,7 @@ Claude Desktop asks for permission the first time each tool is used. "Allow alwa
 - **The native audio engine** ([audio-engine.md](audio-engine.md)) plays everything when it is available: VST3 instruments, the built-in SoundFont sounds (TinySoundFont, with voices modelled on SpessaSynth), effects, buses and the master, on WASAPI on Windows.
 - **The window keeps a SoundFont synthesizer** (SpessaSynth, Apache-2.0) inside its own AudioWorklet, with a queue of events stamped in samples. It is the fallback when the engine is not there.
 - **Scheduling:** the engine plays the song on its own clock (since 12/12/2026, [audio-engine.md](audio-engine.md), 11): when playback starts the window gives it the whole song in its seconds, and the engine's sequencer places each event at its sample 200 ms ahead; the cursor follows where the engine says the song is. Whatever does not sound in the engine (the window's synth, tracks sent to another program by MIDI) the window's player still sends ~200 ms ahead, as all of it was before. Neither depends on the window being busy drawing.
+- **Steady under load** (December 2026, [audio-engine.md](audio-engine.md), 12–15): the tracks and buses are shared between the cores; the song is worked out a little ahead of the device (Settings › Sound › Protection against dropouts, 60 ms by default), so a plugin's slow block is absorbed instead of heard; every plugin's latency, instruments included, is read again while it plays and the tracks lined up again; and the output can be chosen (the system's or one by name; shared, shared with shorter buffers or exclusive; buffer and rate).
 - **What the AI writes sounds when playback reaches it:** the player reads the song replica every 25 ms; when it changed, the engine gets the song again (at most every 60 ms) and plays the new one from where it is, so a new note ahead of the cursor plays by itself.
 - **The MIDI keyboard always sounds**, recording or not, playing or stopped. When recording, the main process also receives the take.
 - **MIDI output:** any track can send its notes out through a MIDI port instead (for example to a DAW through a virtual port).
@@ -195,7 +196,7 @@ Claude Desktop asks for permission the first time each tool is used. "Allow alwa
 
 ### 7.3 Latency
 
-Two measurements: the latency the audio system declares (`baseLatency` + `outputLatency` in the window; the engine's buffer on WASAPI), and the physical one, recording the key press and the sound together and measuring the gap. As a reference: up to about 20 ms is good for playing; 20–30 ms is fine for an editor but noticeable when playing.
+Two measurements: the latency the audio system declares (`baseLatency` + `outputLatency` in the window; for the engine, the device's buffer plus the protection plus the plugins', which the cursor, the metronome and recording all follow, shown in Settings › Sound), and the physical one, recording the key press and the sound together and measuring the gap. As a reference: up to about 20 ms is good for playing; 20–30 ms is fine for an editor but noticeable when playing.
 
 ### 7.4 The computer keyboard as a piano
 
@@ -276,6 +277,7 @@ TypeScript, React, esbuild, Vitest, Playwright, Electron and `@anthropic-ai/mcpb
 | **F2.4. Export and mixing** | WAV and MP3 export with stems, measuring without playing, a reference track with A/B, automation of the mix (engine, model, the AI's `automate` and lanes in the arrangement) |
 | **Mastering effects** | A true-peak limiter, a multiband compressor, stereo width and saturation of Four Hands' own, and the AI's mastering skill |
 | **Dynamic tools** | Dynamic EQ bands, a fuller compressor (mix, range, hold, RMS), effects that listen to another track's notes |
+| **Real-time engine** | The engine's own sequencer, the tracks on every core, protection against dropouts, latencies kept up to date and the output to choose (P1–P5, [audio-engine.md](audio-engine.md), 11–15) |
 | **Next** | To be decided; DAWproject export (P3) and macOS (P4) later. Listening to another track's sound waits for a real case |
 
 ## 13. Risks
