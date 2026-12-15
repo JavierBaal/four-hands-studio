@@ -69,6 +69,25 @@ public:
     void followDefaultOutput (std::function<void (const juce::String& device, double latency)> onDeviceChanged);
     /** What openDevice said when it failed (empty if the device is open). */
     juce::String deviceError() const { return lastDeviceError; }
+
+    /**
+     * P5 (docs/audio-engine.md, 15): which output the engine plays through. `type` is a JUCE device
+     * type ("Windows Audio", its exclusive and low-latency modes, "ALSA"...); an empty `device`
+     * follows the system's default output; 0 for `rate` or `buffer` lets the device choose.
+     */
+    struct OutputChoice
+    {
+        juce::String type, device;
+        double rate = 0;
+        int buffer = 0;
+    };
+    /**
+     * Opens that output (message thread). If it cannot, goes back to the first type's default
+     * output and returns why; empty when it worked.
+     */
+    juce::String setOutput (const OutputChoice& choice);
+    /** The types, their outputs and which is the default; and the open one, with what it allows. */
+    juce::var describeOutputs();
     /** "Altavoces (Realtek) · 48000 Hz · 480 muestras", or "none". */
     juce::String deviceText() const;
     double outputLatencySeconds() const;
@@ -475,6 +494,9 @@ private:
 
     juce::AudioDeviceManager device;
     juce::String lastDeviceError;
+    /** P5: what Four Hands asked for (an empty device: follow the system's default). */
+    OutputChoice wantedOutput;
+    void releasePluginResources();
     std::atomic<bool> exportActive { false }, exportCancelled { false };
     /** The rate and block the engine had before an export, to go back to them without a device (tests). */
     double rateBeforeExport = 0;

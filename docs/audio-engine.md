@@ -235,3 +235,13 @@ Plugin delay compensation lines every track up with the slowest one (F2.2, part 
 - **The whole of it reaches Four Hands.** `pluginLatency()` is the slowest strip, the buses' delay to the master and the master's chain; `latencySeconds()` counts it, so the cursor, the metronome and what is recorded match what is heard. When it changes the engine sends the event `latencyChanged {latency, plugins, slowest}` (the strip that sets it); the hello carries `pluginLatency`. The app logs `engine_latency` (`pluginsMs`, `slowest`).
 - **Not yet:** an export still starts as late as the plugins make it (the whole song, aligned, a few ms later in the file).
 - **Tests:** `--selftest` runs `latencySelfTest()` (codes 96–98; also after `--parallel-test`): an instrument 100 samples late delays the other track by 100 and Four Hands is told (96); it changes to 300 while playing and is noticed, the other track follows and nothing is told twice (97); removed, nothing waits (98).
+
+## 15. Choosing the output (P5, 15/12/2026)
+
+Until P5 the engine always played through the system's default output in Windows' shared mode (WASAPI, about 10 ms a block, fixed by Windows), and followed it when Windows switched (`ESTUDIO_MOTOR_TIEMPO_REAL.md`, C5).
+
+- **`setOutput (OutputChoice)`** (message thread): a JUCE device type (on Windows "Windows Audio", "Windows Audio (Low Latency Mode)" and "Windows Audio (Exclusive Mode)"), an output by name (empty: the system's default, followed when it changes, as before), a rate and a block size (0: the device's). The callback and the plugins let go first and are prepared again at the new rate and block. If the output does not open, the engine goes back to the first type's default output, so there is always sound, and says why.
+- **`describeOutputs()`**: every type with its outputs and its default, and the open one with the rates and block sizes it allows, its own latency, the protection's and the plugins' (section 14).
+- **Link.** `outputs` answers that description; `setOutput {outputType, device, rate, buffer}` answers `outputSet` with the same description and `problem` (empty when it worked). The change also goes out as the `deviceChanged` event, with the new latency.
+- **ASIO** stays off (`JUCE_ASIO=0`): the Steinberg SDK can now be used under GPLv3, which suits the engine's AGPLv3, but there is no ASIO interface to test it with yet.
+- **Tests (Linux, 15/12/2026):** with two null ALSA outputs, the real engine lists both, plays at 256 samples (its latency halves), opens the second by name at 48 kHz and 480 samples, and asked for one that does not exist, goes back to the default and says so; the audio callback keeps running throughout.

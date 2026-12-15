@@ -120,7 +120,8 @@ void Engine::followDefaultOutput (std::function<void (const juce::String&, doubl
 void Engine::checkDefaultOutput (bool rescan)
 {
     // An export has let go of the device; it is checked again when the export ends (F2.4).
-    if (checkingDevice || exportActive.load())
+    // P5: an output Four Hands chose by name stays; only "the system's" follows it.
+    if (checkingDevice || exportActive.load() || wantedOutput.device.isNotEmpty())
         return;
     auto* type = device.getCurrentDeviceTypeObject();
     if (type == nullptr)
@@ -139,6 +140,18 @@ void Engine::checkDefaultOutput (bool rescan)
     // Same rate and buffer as before when the new output allows it. Our callback goes first (it
     // waits for the audio thread) and the plugins are released, so they are prepared again cleanly.
     device.removeAudioCallback (this);
+    releasePluginResources();
+    setup.outputDeviceName = wanted;
+    const auto error = device.setAudioDeviceSetup (setup, true);
+    lastDeviceError = error.isNotEmpty() ? error : (device.getCurrentAudioDevice() == nullptr ? juce::String ("There is no audio output device") : juce::String());
+    if (lastDeviceError.isEmpty() && device.getCurrentAudioDevice() != nullptr)
+        device.addAudioCallback (this); // no-op if it is already there
+    if (deviceChanged)
+        deviceChanged (deviceText(), latencySeconds());
+}
+
+void Engine::releasePluginResources()
+{
     for (auto& p : slots)
         if (p != nullptr)
             p->releaseResources();
@@ -147,13 +160,109 @@ void Engine::checkDefaultOutput (bool rescan)
             for (auto& x : c->inserts)
                 if (x->plugin != nullptr)
                     x->plugin->releaseResources();
-    setup.outputDeviceName = wanted;
-    const auto error = device.setAudioDeviceSetup (setup, true);
-    lastDeviceError = error.isNotEmpty() ? error : (device.getCurrentAudioDevice() == nullptr ? juce::String ("There is no audio output device") : juce::String());
-    if (lastDeviceError.isEmpty() && device.getCurrentAudioDevice() != nullptr)
-        device.addAudioCallback (this); // no-op if it is already there
+}
+
+juce::String Engine::setOutput (const OutputChoice& choice)
+{
+    if (exportActive.load())
+        return "Exporting";
+    const juce::ScopedValueSetter<bool> busy (checkingDevice, true);
+    const auto& types = device.getAvailableDeviceTypes();
+    if (types.isEmpty())
+        return lastDeviceError = "There is no audio output device";
+    juce::AudioIODeviceType* type = nullptr;
+    for (auto* t : types)
+        if (t->getTypeName() == choice.type)
+            type = t;
+    const auto open = [this] (juce::AudioIODeviceType& t, const juce::String& name, double rate, int buffer) -> juce::String {
+        t.scanForDevices();
+        const auto names = t.getDeviceNames (false);
+        if (names.isEmpty())
+            return "There is no audio output device";
+        auto wanted = name;
+        if (wanted.isEmpty())
+        {
+            const auto index = t.getDefaultDeviceIndex (false);
+            wanted = juce::isPositiveAndBelow (index, names.size()) ? names[index] : names[0];
+        }
+        if (! names.contains (wanted))
+            return "There is no output called " + wanted;
+        device.setCurrentAudioDeviceType (t.getTypeName(), true);
+        auto setup = device.getAudioDeviceSetup();
+        setup.inputDeviceName = {};
+        setup.outputDeviceName = wanted;
+        setup.useDefaultInputChannels = false;
+        setup.inputChannels.clear();
+        setup.useDefaultOutputChannels = true;
+        setup.sampleRate = rate;
+        setup.bufferSize = buffer;
+        const auto error = device.setAudioDeviceSetup (setup, true);
+        if (error.isNotEmpty())
+            return error;
+        return device.getCurrentAudioDevice() == nullptr ? juce::String ("The output did not open") : juce::String();
+    };
+    // Our callback goes first (it waits for the audio thread), then the plugins let go, so they
+    // are prepared again cleanly at the new rate and block (audioDeviceAboutToStart).
+    device.removeAudioCallback (this);
+    releasePluginResources();
+    wantedOutput = choice;
+    auto error = type != nullptr ? open (*type, choice.device, choice.rate, choice.buffer) : "There is no output type " + choice.type;
+    if (error.isNotEmpty())
+    {
+        // Back to the first type (shared Windows Audio on Windows) and its default output, so
+        // there is always sound; the reason goes back to Four Hands (docs/audio-engine.md, 15).
+        wantedOutput = { types[0]->getTypeName(), {}, 0, 0 };
+        if (const auto again = open (*types[0], {}, 0, 0); again.isNotEmpty())
+            error += "; " + again;
+    }
+    lastDeviceError = device.getCurrentAudioDevice() == nullptr ? juce::String ("There is no audio output device") : juce::String();
+    if (lastDeviceError.isEmpty())
+        device.addAudioCallback (this);
     if (deviceChanged)
         deviceChanged (deviceText(), latencySeconds());
+    return error;
+}
+
+juce::var Engine::describeOutputs()
+{
+    juce::Array<juce::var> list;
+    for (auto* t : device.getAvailableDeviceTypes())
+    {
+        t->scanForDevices();
+        auto* o = new juce::DynamicObject();
+        o->setProperty ("type", t->getTypeName());
+        juce::Array<juce::var> names;
+        for (const auto& n : t->getDeviceNames (false))
+            names.add (n);
+        o->setProperty ("devices", names);
+        o->setProperty ("default", t->getDefaultDeviceIndex (false));
+        list.add (juce::var (o));
+    }
+    auto* now = new juce::DynamicObject();
+    now->setProperty ("type", wantedOutput.type.isNotEmpty() ? wantedOutput.type : (device.getCurrentDeviceTypeObject() != nullptr ? device.getCurrentDeviceTypeObject()->getTypeName() : juce::String()));
+    now->setProperty ("follow", wantedOutput.device.isEmpty());
+    if (auto* d = device.getCurrentAudioDevice())
+    {
+        now->setProperty ("device", d->getName());
+        now->setProperty ("rate", d->getCurrentSampleRate());
+        now->setProperty ("buffer", d->getCurrentBufferSizeSamples());
+        juce::Array<juce::var> rates, buffers;
+        for (auto r : d->getAvailableSampleRates())
+            rates.add (r);
+        for (auto b : d->getAvailableBufferSizes())
+            buffers.add (b);
+        now->setProperty ("rates", rates);
+        now->setProperty ("buffers", buffers);
+        now->setProperty ("outputLatency", outputLatencySeconds());
+    }
+    now->setProperty ("protection", protectionSeconds());
+    now->setProperty ("plugins", pluginLatencySeconds());
+    now->setProperty ("latency", latencySeconds());
+    now->setProperty ("error", lastDeviceError);
+    auto* all = new juce::DynamicObject();
+    all->setProperty ("types", list);
+    all->setProperty ("current", juce::var (now));
+    return juce::var (all);
 }
 
 juce::String Engine::deviceText() const

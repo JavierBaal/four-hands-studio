@@ -344,6 +344,27 @@ juce::var Link::handle (const juce::var& m, Connection& from)
         return {};
     }
 
+    // P5 (docs/audio-engine.md, 15): the outputs there are, and the one to play through.
+    if (type == "outputs")
+    {
+        auto reply = engine.describeOutputs();
+        reply.getDynamicObject()->setProperty ("type", "outputs");
+        return reply;
+    }
+    if (type == "setOutput")
+    {
+        Engine::OutputChoice choice;
+        choice.type = m["outputType"].toString();
+        choice.device = m["device"].toString();
+        choice.rate = (double) m["rate"];
+        choice.buffer = (int) m["buffer"];
+        const auto error = engine.setOutput (choice);
+        auto reply = engine.describeOutputs();
+        reply.getDynamicObject()->setProperty ("type", "outputSet");
+        reply.getDynamicObject()->setProperty ("problem", error);
+        return reply;
+    }
+
     if (type == "setProtection")
     {
         // P2 (docs/audio-engine.md, 13): ms ahead (0: off). The latency comes back with it.
