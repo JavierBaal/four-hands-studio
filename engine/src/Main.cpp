@@ -1437,6 +1437,8 @@ int selfTest (const juce::String& folder)
         return par;
     if (const auto pro = fh::protectionSelfTest(); pro != 0)
         return pro;
+    if (const auto lat = fh::latencySelfTest(); lat != 0)
+        return lat;
 
     std::cout << "OK" << std::endl;
     return 0;
@@ -1781,6 +1783,8 @@ public:
             auto code = fh::parallelSelfTest();
             if (code == 0)
                 code = fh::protectionSelfTest();
+            if (code == 0)
+                code = fh::latencySelfTest();
             std::cout << (code == 0 ? "OK" : "FAIL") << std::endl;
             setApplicationReturnValue (code);
             quit();
@@ -1838,6 +1842,17 @@ public:
             o->setProperty ("deviceError", engine->deviceError());
             link->notify (juce::var (o));
         });
+        // P4 (docs/audio-engine.md, 14): a plugin changed its latency; the tracks are lined up again
+        // and Four Hands moves its cursor, its metronome and its recording with it.
+        engine->onLatencyChanged = [this] (double latency, double plugins, int slowest) {
+            auto* o = new juce::DynamicObject();
+            o->setProperty ("type", "event");
+            o->setProperty ("event", "latencyChanged");
+            o->setProperty ("latency", latency);
+            o->setProperty ("plugins", plugins);
+            o->setProperty ("slowest", slowest);
+            link->notify (juce::var (o));
+        };
         startedAt = juce::Time::getMillisecondCounter();
         startTimer (1000);
     }

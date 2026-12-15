@@ -70,7 +70,7 @@ public:
                 gate = true;
                 step = juce::MidiMessage::getMidiNoteInHertz (msg.getNoteNumber()) / kRate;
             }
-            else if (msg.isNoteOff())
+            else if (msg.isNoteOff() || msg.isAllNotesOff())
                 gate = false;
         }
         render (buffer.getNumSamples());
@@ -317,6 +317,8 @@ int protectionSelfTest()
         spec.maxTail = 0.5;
         const auto exported = song.engine.renderExport (spec, nullptr);
         song.engine.endExport();
+        // The export ends with every note off: a new one must sound through the protection.
+        song.engine.schedule (0, 0.0, juce::MidiMessage::noteOn (1, 60, (juce::uint8) 100));
         const auto after = device (song.engine, 20, false);
         const bool sounds = std::any_of (after.end() - kBlock * 5, after.end(), [] (float v) { return std::abs (v) > 1e-4f; });
         std::cout << "  an export with the protection on: " << (exported.error.isEmpty() ? "ok" : exported.error) << ", then plays again " << (sounds ? "yes" : "no") << std::endl;
@@ -328,12 +330,75 @@ int protectionSelfTest()
         }
         song.engine.setProtection (0);
         device (song.engine, 5, false);
-        if (song.engine.latencySeconds() > 0.001)
+        // P4: the plugins' latency stays (that song's effects have some); the protection's goes.
+        if (song.engine.latencySeconds() - song.engine.pluginLatencySeconds() > 0.001)
         {
             std::cout << "FAIL the protection does not turn off" << std::endl;
             return 95;
         }
-        std::cout << "  turned off: latency back to " << juce::String (song.engine.latencySeconds() * 1000.0, 1) << " ms" << std::endl;
+        std::cout << "  turned off: latency back to " << juce::String ((song.engine.latencySeconds() - song.engine.pluginLatencySeconds()) * 1000.0, 1) << " ms besides the plugins'" << std::endl;
+    }
+    return 0;
+}
+
+int latencySelfTest()
+{
+    std::cout << "Latencies kept up to date (P4)" << std::endl;
+    Engine engine;
+    engine.setAudioWorkers (0);
+    engine.prepareOffline (kRate, kBlock);
+    int told = 0;
+    double toldPlugins = -1;
+    engine.onLatencyChanged = [&] (double, double plugins, int) { ++told; toldPlugins = plugins; };
+    engine.loadInstance (0, std::make_unique<Saw>());
+    auto slow = std::make_unique<Saw>();
+    auto* slowSaw = slow.get();
+    slowSaw->setLatencySamples (100);
+    // When does track 0's note come out? (Track 1 plays nothing: only its latency counts.)
+    const auto onset = [&engine] {
+        // Silence first, long enough to empty the delay lines.
+        engine.schedule (0, 0.0, juce::MidiMessage::noteOff (1, 60));
+        juce::AudioBuffer<float> out (2, 4096);
+        out.clear();
+        engine.renderOffline (out);
+        engine.schedule (0, 0.0, juce::MidiMessage::noteOn (1, 60, (juce::uint8) 100));
+        out.clear();
+        engine.renderOffline (out);
+        for (int i = 0; i < out.getNumSamples(); ++i)
+            if (std::abs (out.getSample (0, i)) > 1e-4f)
+                return i;
+        return -1;
+    };
+    const int before = onset();
+    // 96: an instrument's own latency lines the other tracks up with it, and Four Hands hears of it.
+    engine.loadInstance (1, std::move (slow));
+    const int withInstrument = onset();
+    std::cout << "  an instrument 100 samples late: track 0 starts at " << withInstrument << " (was " << before << "), plugins "
+              << juce::String (engine.pluginLatency()) << " samples, told " << told << std::endl;
+    if (before != 0 || withInstrument != 100 || engine.stripOwnLatency (1) != 100 || engine.pluginLatency() != 100 || told != 1
+        || std::abs (toldPlugins - 100 / kRate) > 1e-9)
+    {
+        std::cout << "FAIL an instrument's latency" << std::endl;
+        return 96;
+    }
+    // 97: the plugin changes its latency while it plays (a preset, oversampling): read again.
+    slowSaw->setLatencySamples (300);
+    const bool changed = engine.checkLatencies();
+    const int after = onset();
+    std::cout << "  it changes to 300: noticed " << (changed ? "yes" : "no") << ", track 0 starts at " << after << ", told " << told << std::endl;
+    if (! changed || after != 300 || engine.compensation() != 300 || told != 2 || engine.checkLatencies())
+    {
+        std::cout << "FAIL a latency that changes" << std::endl;
+        return 97;
+    }
+    // 98: without it, nothing waits.
+    engine.unload (1);
+    const int gone = onset();
+    std::cout << "  removed: track 0 starts at " << gone << ", plugins " << engine.pluginLatency() << " samples" << std::endl;
+    if (gone != 0 || engine.pluginLatency() != 0 || told != 3)
+    {
+        std::cout << "FAIL the latency stays after the instrument went" << std::endl;
+        return 98;
     }
     return 0;
 }

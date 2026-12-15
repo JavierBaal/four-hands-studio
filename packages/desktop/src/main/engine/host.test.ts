@@ -91,6 +91,20 @@ describe("engine host (test S2)", () => {
     await new Promise((r) => setTimeout(r, 300));
   });
 
+  it("follows a plugin that changes its latency: the cursor's latency and the log (P4)", async () => {
+    const { h, log } = host();
+    (h as unknown as { options: { onEvent: (e: Record<string, unknown>) => void } }).options.onEvent = (e) =>
+      h.latencyChanged(Number(e.latency), Number(e.plugins), Number(e.slowest));
+    await h.start();
+    h.send({ type: "pluginLatency", seconds: 0.0425 });
+    await new Promise((r) => setTimeout(r, 100));
+    expect(h.current.latency).toBeCloseTo(0.0625);
+    expect(h.current.pluginLatency).toBeCloseTo(0.0425);
+    expect(log.find((e) => e.type === "engine_latency")).toMatchObject({ pluginsMs: 42.5, slowest: 3 });
+    h.stop();
+    await new Promise((r) => setTimeout(r, 300));
+  });
+
   it("works the song ahead as set before anything plays, and changes it while running (P2, protection)", async () => {
     const { h, statuses, log } = host();
     let ms = 60;

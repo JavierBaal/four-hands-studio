@@ -63,6 +63,10 @@ const server = net.createServer((socket) => {
           // Test only: as if Windows had switched its output.
           send({ type: "event", event: "deviceChanged", device: "Fake · Auriculares · 48000 Hz", latency: 0.015, deviceError: "" });
           break;
+        case "pluginLatency":
+          // Test only: as if Ozone had turned on a module with look-ahead (P4).
+          send({ type: "event", event: "latencyChanged", latency: 0.02 + Number(m.seconds), plugins: Number(m.seconds), slowest: 3 });
+          break;
         case "setProtection":
           // P2: the device's 20 ms plus the protection.
           send({ type: "protectionSet", latency: 0.02 + Number(m.ms) / 1000 });

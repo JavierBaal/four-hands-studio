@@ -73,7 +73,23 @@ public:
     juce::String deviceText() const;
     double outputLatencySeconds() const;
     /** From a note given to the engine to the speakers: the device's latency and the protection's (P2). */
-    double latencySeconds() const { return outputLatencySeconds() + protectionSeconds(); }
+    double latencySeconds() const { return outputLatencySeconds() + protectionSeconds() + pluginLatencySeconds(); }
+    /**
+     * P4 (docs/audio-engine.md, 14): how late the plugins make the sound, from a note to the output:
+     * the slowest track (its instrument and its effects), the buses on the way and the master's chain.
+     */
+    int pluginLatency() const;
+    double pluginLatencySeconds() const { return sampleRate > 0 ? pluginLatency() / sampleRate : 0.0; }
+    /**
+     * P4: reads every plugin's latency again (they change it: a preset, an oversampling setting) and,
+     * if anything moved, lines the tracks and the buses up again. Message thread. Returns true if it
+     * changed; `notify` tells Four Hands the new latency (`onLatencyChanged`).
+     */
+    bool checkLatencies (bool notify = true);
+    /** P4: the new latency (seconds, the whole of it), the plugins' part, and the slowest track (-1: none). */
+    std::function<void (double, double, int)> onLatencyChanged;
+    /** P4: the latency a track's instrument and effects add, for tests and the log. */
+    int stripOwnLatency (int strip) const { return juce::isPositiveAndBelow (strip, kStrips) ? stripLatency[(size_t) strip].load() : 0; }
 
     /**
      * P2 (14/12/2026, docs/audio-engine.md, 13): protection against dropouts. The engine works this
@@ -696,6 +712,15 @@ private:
     std::array<std::shared_ptr<Chain>, (size_t) kStrips + 1 + kBuses> chains;
     std::vector<DelayLine> delays = std::vector<DelayLine> ((size_t) kStrips);
     std::atomic<int> maxLatency { 0 };
+    /**
+     * P4: each strip's own latency (its instrument's plus its chain's): the audio thread delays the
+     * strip by maxLatency minus this. Written on the message thread (checkLatencies).
+     */
+    std::array<std::atomic<int>, (size_t) kStrips> stripLatency {};
+    int reportedPluginLatency = 0;
+    int slowestStrip = -1;
+    int timerTicks = 0;
+    int instrumentLatency (int strip) const;
 
     std::shared_ptr<Insert> findInsert (const juce::String& id) const;
     void runChain (Chain& chain, float* L, float* R, int n, int worker = 0);

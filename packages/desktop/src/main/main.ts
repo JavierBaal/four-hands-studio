@@ -204,6 +204,10 @@ function engineHost(): EngineHost {
     // P1 (docs/audio-engine.md, 11): straight on to the window, which draws the cursor from it.
     onPlayhead: (m) => win?.webContents.send(CH.enginePlayhead, { id: Number(m.id ?? 0), t: Number(m.t ?? 0), ended: m.ended === true, quiet: Number(m.quiet ?? 0), epoch: Number(m.epoch ?? 0) }),
     onEvent: (event) => {
+      if (event.event === "latencyChanged") {
+        engine?.latencyChanged(Number(event.latency ?? 0), Number(event.plugins ?? 0), Number(event.slowest ?? -1));
+        return;
+      }
       if (event.event === "deviceChanged") {
         engine?.deviceChanged(String(event.device ?? ""), Number(event.latency ?? 0), event.deviceError ? String(event.deviceError) : undefined);
         return;

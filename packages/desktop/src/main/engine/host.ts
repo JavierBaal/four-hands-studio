@@ -164,9 +164,10 @@ export class EngineHost {
             const protection = hello.protection === true;
             const cores = hello.cores === undefined ? undefined : Number(hello.cores);
             const audioThreads = hello.audioThreads === undefined ? undefined : Number(hello.audioThreads);
+            const pluginLatency = hello.pluginLatency === undefined ? undefined : Number(hello.pluginLatency);
             const ready = (latency: number, protectionMs: number) => {
-              this.options.log({ type: "engine_ready", ms: Date.now() - started, device, latency, sampleRate: hello.sampleRate, deviceError, sequencer, audioThreads, cores, protectionMs });
-              this.setStatus({ state: "ready", device, latency, error: deviceError, generation: this.status.generation + 1, sequencer, protection, protectionMs, cores, audioThreads });
+              this.options.log({ type: "engine_ready", ms: Date.now() - started, device, latency, sampleRate: hello.sampleRate, deviceError, sequencer, audioThreads, cores, protectionMs, pluginLatency });
+              this.setStatus({ state: "ready", device, latency, error: deviceError, generation: this.status.generation + 1, sequencer, protection, protectionMs, cores, audioThreads, pluginLatency });
               resolve();
             };
             // P2: the protection goes on before anything plays, so the first latency is already right.
@@ -344,6 +345,17 @@ export class EngineHost {
     if (this.status.state !== "ready") return;
     this.options.log({ type: "engine_device_changed", device, latency, error });
     this.setStatus({ device, latency, error });
+  }
+
+  /**
+   * P4 (docs/audio-engine.md, 14): a plugin changed its latency (a preset, oversampling) or one with
+   * latency came or went. The engine has lined the tracks up again; the cursor, the metronome and
+   * what is recorded follow the new latency. `slowest`: the strip that sets it (-1: none).
+   */
+  latencyChanged(latency: number, plugins: number, slowest: number): void {
+    if (this.status.state !== "ready") return;
+    this.options.log({ type: "engine_latency", latency, pluginsMs: Math.round(plugins * 10000) / 10, slowest });
+    this.setStatus({ latency, pluginLatency: plugins });
   }
 
   /**

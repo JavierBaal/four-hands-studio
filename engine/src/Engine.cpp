@@ -114,7 +114,7 @@ void Engine::followDefaultOutput (std::function<void (const juce::String&, doubl
     // The device manager says when the system's list changes (the default too, with WASAPI); the
     // timer is a second look in case a change does not come through.
     device.addChangeListener (this);
-    startTimer (2000);
+    startTimer (250);
 }
 
 void Engine::checkDefaultOutput (bool rescan)
@@ -306,6 +306,7 @@ juce::String Engine::loadInstance (int slot, std::unique_ptr<juce::AudioPluginIn
     }
     // The old instance (if any) is released here, after the audio thread stopped seeing it.
     slots[(size_t) slot] = std::move (instance);
+    checkLatencies(); // P4: an instrument with latency moves the others
     return {};
 }
 
@@ -319,6 +320,7 @@ void Engine::unload (int slot)
         live[(size_t) slot] = nullptr;
     }
     slots[(size_t) slot].reset();
+    checkLatencies();
 }
 
 juce::String Engine::nameOf (int slot) const
@@ -372,6 +374,7 @@ bool Engine::setState (int slot, const juce::MemoryBlock& data)
     // Not under the audio lock: a sampler may load its library here, which takes long. Plugins
     // must accept state changes while they play (the VST3 rules say so).
     slots[(size_t) slot]->setStateInformation (data.getData(), (int) data.getSize());
+    checkLatencies(); // P4: a preset can bring another latency
     return true;
 }
 
@@ -773,7 +776,7 @@ void Engine::process (float* const* outputs, int numOutputs, int numSamples)
     for (int ch = 0; ch < inUse; ++ch)
     {
         auto* chain = chains[(size_t) ch].get();
-        const int own = chain != nullptr && ! chain->inserts.empty() ? chain->latency : 0;
+        const int own = stripLatency[(size_t) ch].load();
         if ((chain != nullptr && ! chain->inserts.empty()) || comp > own)
             jobStrips[(size_t) jobCount++] = ch;
     }
@@ -1785,6 +1788,8 @@ juce::String Engine::beginExport (double rate)
                     x->plugin->releaseResources();
     setNonRealtime (true);
     prepare (rate, 512);
+    // P4: at the export's rate a plugin may have another latency; the song lines up with it.
+    checkLatencies (false);
     {
         // The song starts at sample 0 with nothing pending and the transport stopped.
         const juce::SpinLock::ScopedLockType sl (lock);
@@ -2087,6 +2092,7 @@ void Engine::endExport()
         device.addAudioCallback (this);
     else if (rateBeforeExport > 0)
         prepare (rateBeforeExport, blockBeforeExport);
+    checkLatencies(); // P4: back at the device's rate, the plugins may say other latencies
 }
 
 // -----------------------------------------------------------------------------
@@ -2223,12 +2229,10 @@ void Engine::chainJob (void* context, int index, int worker)
     float* L = e.stripPtrs[2 * ch];
     float* R = e.stripPtrs[2 * ch + 1];
     auto* chain = e.chains[(size_t) ch].get();
-    int own = 0;
     if (chain != nullptr && ! chain->inserts.empty())
-    {
         e.runChain (*chain, L, R, numSamples, worker);
-        own = chain->latency;
-    }
+    // P4: the instrument's latency counts too (docs/audio-engine.md, 14).
+    const int own = e.stripLatency[(size_t) ch].load();
     if (const int comp = e.maxLatency.load(); comp > own)
     {
         float* lines[3] = { L, R, e.sendPtrs[ch] };
@@ -2394,8 +2398,8 @@ std::vector<std::pair<juce::String, juce::String>> Engine::setChain (int strip, 
     for (int s = 0; s < kStrips; ++s)
     {
         const auto& c = s == index ? next : chains[(size_t) s];
-        if (c != nullptr)
-            most = juce::jmax (most, c->latency);
+        // P4: the instrument's own latency counts as much as its effects'.
+        most = juce::jmax (most, (c != nullptr ? c->latency : 0) + instrumentLatency (s));
     }
     if (index < kStrips)
         touch (index);
@@ -2434,6 +2438,8 @@ std::vector<std::pair<juce::String, juce::String>> Engine::setChain (int strip, 
     // Parte D: a bus's latency, or the tracks', moves the compensation of the buses.
     if (hasRouting)
         rebuildRouting();
+    // P4: each strip's own latency, and Four Hands hears of the new total.
+    checkLatencies();
     // What left the chain is released here, out of the audio lock (its window first).
     return problems;
 }
@@ -2455,6 +2461,10 @@ void Engine::ensureDelays()
 
 void Engine::timerTick()
 {
+    // P4: latencies four times a second; the system's output every two seconds, as before.
+    checkLatencies();
+    if (++timerTicks % 8 != 0)
+        return;
     checkDefaultOutput (true);
     // A track that started to sound after the last chain change gets its delay line here.
     ensureDelays();
@@ -2467,6 +2477,85 @@ int Engine::chainLatency (int strip) const
     if (index >= kBusChain + kBuses || chains[(size_t) index] == nullptr)
         return 0;
     return chains[(size_t) index]->latency;
+}
+
+int Engine::instrumentLatency (int strip) const
+{
+    if (! juce::isPositiveAndBelow (strip, kStrips) || slots[(size_t) strip] == nullptr)
+        return 0;
+    return juce::jmax (0, slots[(size_t) strip]->getLatencySamples());
+}
+
+int Engine::pluginLatency() const
+{
+    int total = maxLatency.load();
+    if (const auto r = routing; r != nullptr)
+        total += r->masterInDelay;
+    return total + chainLatency (-1);
+}
+
+bool Engine::checkLatencies (bool notify)
+{
+    // P4 (docs/audio-engine.md, 14). Plugins say a new latency whenever they like (a preset, an
+    // oversampling setting, Ozone's modules); before this, it was read only when an effect was put in.
+    bool changed = false;
+    for (size_t i = 0; i < chains.size(); ++i)
+    {
+        auto& chain = chains[i];
+        if (chain == nullptr)
+            continue;
+        int sum = 0;
+        for (const auto& x : chain->inserts)
+            sum += x->latency();
+        if (sum != chain->latency)
+        {
+            const juce::SpinLock::ScopedLockType sl (lock);
+            chain->latency = sum;
+            changed = true;
+        }
+    }
+    int most = 0, slowest = -1;
+    for (int s = 0; s < kStrips; ++s)
+    {
+        const auto& chain = chains[(size_t) s];
+        const int own = (chain != nullptr ? chain->latency : 0) + instrumentLatency (s);
+        if (stripLatency[(size_t) s].load() != own)
+        {
+            stripLatency[(size_t) s].store (own);
+            changed = true;
+        }
+        if (own > most)
+        {
+            most = own;
+            slowest = s;
+        }
+    }
+    if (most != maxLatency.load())
+    {
+        std::vector<std::pair<int, DelayLine>> longer;
+        for (int s = 0; s < used.load(); ++s)
+            if (delays[(size_t) s].size() < most + 1)
+            {
+                longer.emplace_back (s, DelayLine());
+                longer.back().second.setSize (most);
+            }
+        const juce::SpinLock::ScopedLockType sl (lock);
+        for (auto& [s, line] : longer)
+            std::swap (delays[(size_t) s], line);
+        maxLatency.store (most);
+        changed = true;
+    }
+    slowestStrip = slowest;
+    if (changed && hasRouting)
+        rebuildRouting();
+    const int total = pluginLatency();
+    if (notify && ! exportActive.load() && total != reportedPluginLatency)
+    {
+        reportedPluginLatency = total;
+        if (onLatencyChanged)
+            onLatencyChanged (latencySeconds(), pluginLatencySeconds(), slowestStrip);
+    }
+    return changed;
 }
 
 std::shared_ptr<Insert> Engine::findInsert (const juce::String& id) const

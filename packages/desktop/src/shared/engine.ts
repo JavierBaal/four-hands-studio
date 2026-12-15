@@ -30,6 +30,11 @@ export interface EngineStatus {
    */
   protection?: boolean | undefined;
   protectionMs?: number | undefined;
+  /**
+   * P4 (15/12/2026, docs/audio-engine.md, 14): how late the plugins make the sound (seconds): the
+   * slowest track's instrument and effects, the buses and the master's chain. `latency` counts it.
+   */
+  pluginLatency?: number | undefined;
   /** P3: the machine's physical cores, and how many threads the engine shares the tracks between. */
   cores?: number | undefined;
   audioThreads?: number | undefined;
