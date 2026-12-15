@@ -5,6 +5,7 @@
 // Four Hands keeps the song; the engine only makes sound.
 #pragma once
 
+#include "AudioWorkers.h"
 #include <map>
 
 #include "Analyzer.h"
@@ -68,9 +69,57 @@ public:
     void followDefaultOutput (std::function<void (const juce::String& device, double latency)> onDeviceChanged);
     /** What openDevice said when it failed (empty if the device is open). */
     juce::String deviceError() const { return lastDeviceError; }
+
+    /**
+     * P5 (docs/audio-engine.md, 15): which output the engine plays through. `type` is a JUCE device
+     * type ("Windows Audio", its exclusive and low-latency modes, "ALSA"...); an empty `device`
+     * follows the system's default output; 0 for `rate` or `buffer` lets the device choose.
+     */
+    struct OutputChoice
+    {
+        juce::String type, device;
+        double rate = 0;
+        int buffer = 0;
+    };
+    /**
+     * Opens that output (message thread). If it cannot, goes back to the first type's default
+     * output and returns why; empty when it worked.
+     */
+    juce::String setOutput (const OutputChoice& choice);
+    /** The types, their outputs and which is the default; and the open one, with what it allows. */
+    juce::var describeOutputs();
     /** "Altavoces (Realtek) · 48000 Hz · 480 muestras", or "none". */
     juce::String deviceText() const;
     double outputLatencySeconds() const;
+    /** From a note given to the engine to the speakers: the device's latency and the protection's (P2). */
+    double latencySeconds() const { return outputLatencySeconds() + protectionSeconds() + pluginLatencySeconds(); }
+    /**
+     * P4 (docs/audio-engine.md, 14): how late the plugins make the sound, from a note to the output:
+     * the slowest track (its instrument and its effects), the buses on the way and the master's chain.
+     */
+    int pluginLatency() const;
+    double pluginLatencySeconds() const { return sampleRate > 0 ? pluginLatency() / sampleRate : 0.0; }
+    /**
+     * P4: reads every plugin's latency again (they change it: a preset, an oversampling setting) and,
+     * if anything moved, lines the tracks and the buses up again. Message thread. Returns true if it
+     * changed; `notify` tells Four Hands the new latency (`onLatencyChanged`).
+     */
+    bool checkLatencies (bool notify = true);
+    /** P4: the new latency (seconds, the whole of it), the plugins' part, and the slowest track (-1: none). */
+    std::function<void (double, double, int)> onLatencyChanged;
+    /** P4: the latency a track's instrument and effects add, for tests and the log. */
+    int stripOwnLatency (int strip) const { return juce::isPositiveAndBelow (strip, kStrips) ? stripLatency[(size_t) strip].load() : 0; }
+
+    /**
+     * P2 (14/12/2026, docs/audio-engine.md, 13): protection against dropouts. The engine works this
+     * many milliseconds ahead of the device in its own thread, into a buffer the device's thread only
+     * copies from: a block that takes longer than its budget no longer cuts the sound, as long as the
+     * buffer holds. 0 turns it off (the device's thread works, as before). It takes effect on the
+     * device's next block (the first time, with that much silence while the buffer fills).
+     */
+    void setProtection (double milliseconds);
+    /** What the protection adds to the latency (the buffer and, on average, half a block). */
+    double protectionSeconds() const;
     double getSampleRate() const { return sampleRate; }
 
     // -------------------------------------------------------------------------
@@ -87,6 +136,8 @@ public:
 
     /** Loads a plugin into a slot (replacing what was there). Returns an error, or an empty string. */
     juce::String load (int slot, const juce::PluginDescription& description);
+    /** Puts a made instrument into a slot (what `load` does once the plugin exists; tests use it too). */
+    juce::String loadInstance (int slot, std::unique_ptr<juce::AudioPluginInstance> instance);
     void unload (int slot);
     juce::String nameOf (int slot) const;
     /** Opens (or brings to front) the plugin's own window. False if it has none. */
@@ -240,6 +291,8 @@ public:
      * jumped). A point at the same sample as one already queued replaces it. Any thread.
      */
     void automate (const AutomationTarget& target, bool db, const std::vector<AutomationPoint>& points, bool reset);
+    /** The same with points at exact samples; a reset keeps the lane's value at `resetAt` as its start. */
+    void automateAt (const AutomationTarget& target, bool db, const std::vector<std::pair<juce::int64, double>>& points, bool reset, juce::int64 resetAt);
     /** The lane goes: the parameter is back to its static value (for an own effect, Four Hands sends it again). */
     void clearAutomation (const AutomationTarget& target);
     void clearAllAutomation();
@@ -256,12 +309,25 @@ public:
      * MIDI channel (as before A2). Channel 10 in the message still means drums.
      */
     void schedule (int slot, double delaySeconds, const juce::MidiMessage& message, int strip = -1);
+    /** The same at an exact sample of the engine's own clock (the sequencer, docs/audio-engine.md, 11). */
+    void scheduleAt (juce::int64 at, int slot, const juce::MidiMessage& message, int strip = -1);
+    /** The sample the next block starts at: the engine's clock. */
+    /**
+     * Seconds the output has been silent (under −70 dBFS): a song's reverbs and delays have rung
+     * out (docs/audio-engine.md, 11: the playhead says so, and playback stops then).
+     */
+    double quietSeconds() const { return sampleRate > 0 ? (double) quietSamples.load() / sampleRate : 0.0; }
+    juce::int64 currentPosition() const { return position.load(); }
+    /** P3: how many threads help the device's with the tracks (0: all in one). Not while a block runs. */
+    void setAudioWorkers (int workers);
+    int audioWorkerCount() const { return audioWorkers.workers(); }
     /** All notes off and pedal up in every slot, now. */
     void panic();
 
     /** F2.2 (04/11/2026): a transport point, `delaySeconds` from now, like the notes. */
     struct TransportPoint { bool playing = false; double ppq = 0, bpm = 120; int num = 4, den = 4; double bar = 0; };
     void scheduleTransport (double delaySeconds, const TransportPoint& point);
+    void scheduleTransportAt (juce::int64 at, const TransportPoint& point);
     /** What the plugins read now (tests). */
     juce::AudioPlayHead::PositionInfo transportNow() const { return transport.info; }
     /** Does the plugin in this slot read the engine's transport? (tests) */
@@ -365,6 +431,10 @@ public:
         int late = 0;
         /** Blocks that took longer than their budget (the audio was cut). */
         int overruns = 0;
+        /** P2: blocks over their budget that the protection's buffer absorbed (nothing was cut). */
+        int absorbed = 0;
+        /** P2: the least the buffer held when the device asked, in ms (-1: no protection). */
+        double minAheadMs = -1;
         /** What the driver counted as dropouts since the last call (-1: it does not say). */
         int xruns = -1;
         // Where the time goes (09/11/2026), in ms summed over the blocks, and the worst block.
@@ -424,6 +494,9 @@ private:
 
     juce::AudioDeviceManager device;
     juce::String lastDeviceError;
+    /** P5: what Four Hands asked for (an empty device: follow the system's default). */
+    OutputChoice wantedOutput;
+    void releasePluginResources();
     std::atomic<bool> exportActive { false }, exportCancelled { false };
     /** The rate and block the engine had before an export, to go back to them without a device (tests). */
     double rateBeforeExport = 0;
@@ -443,10 +516,38 @@ private:
     /** DI3: the key per strip, for the strips some effect listens to (made by setChain). */
     std::map<int, KeySource> keys;
     std::atomic<juce::int64> position { 0 };
+    /** Samples the device's output has been silent (under −70 dBFS) for, up to now (14/12/2026). */
+    std::atomic<juce::int64> quietSamples { 0 };
 
     double sampleRate = 48000.0;
     int blockSize = 512;
-    juce::AudioBuffer<float> scratch;
+    /**
+     * P3: a scratch buffer and an empty MIDI buffer for each audio thread (0 is the device's), so
+     * the tracks can run at once (AudioWorkers.h). Each has room for the plugin with the most channels.
+     */
+    std::array<juce::AudioBuffer<float>, AudioWorkers::kMaxWorkers + 1> scratches;
+    std::array<juce::MidiBuffer, AudioWorkers::kMaxWorkers + 1> noMidis;
+    /** Gives every scratch buffer at least `channels` channels and `samples` samples. */
+    void ensureScratch (int channels, int samples);
+    AudioWorkers audioWorkers;
+    /** The strips of this block's jobs, heaviest of the last block first. */
+    std::array<int, kStrips> jobStrips {};
+    std::array<double, kStrips> lastStripCost {};
+    int jobCount = 0;
+    juce::int64 jobStart = 0;
+    int jobSamples = 0;
+    /** The strips' and sends' channels, taken once per block: the jobs never touch the buffers' own state. */
+    float* const* stripPtrs = nullptr;
+    float* const* sendPtrs = nullptr;
+    float* const* busPtrs = nullptr;
+    static void instrumentJob (void* engine, int index, int worker);
+    static void chainJob (void* engine, int index, int worker);
+    /** P3: the buses' effect chains, those of one level at once (none feeds another of its level). */
+    static void busChainJob (void* engine, int index, int worker);
+    std::array<int, kBuses> busLevel {};
+    std::array<int, kBuses> jobBuses {};
+    void sortJobs();
+
     std::array<juce::MidiBuffer, kAllSlots> midi;
     /** The built-in sounds' events of the block, with their strip. */
     std::vector<SynthEvent> soundsEvents;
@@ -515,6 +616,8 @@ private:
     void ensureAnalysisTaps();
     void analyse (int inUse, int numSamples);
     void mixLegacy (int inUse, int numSamples);
+    void busLevelRest (Routing& r, int level, int numSamples);
+    void finishMix (Routing& r, int numSamples);
     void mixRouted (Routing& r, int inUse, int numSamples);
     struct BusMix { double gain = 1, pan = 0; bool on = true; };
     std::vector<BusMix> busMix = std::vector<BusMix> ((size_t) kBuses);
@@ -551,6 +654,35 @@ private:
     std::array<double, kStrips> blockStrip {};
     double blockWait = 0, blockSounds = 0, blockMix = 0, blockAnalysis = 0;
     double lastBlockStart = 0;
+
+    // P2: the protection against dropouts (setProtection).
+    class Ahead;
+    std::unique_ptr<Ahead> ahead;
+    /** Samples ahead asked for, and those the device's thread works with (it switches between blocks). */
+    std::atomic<int> protectRequested { 0 }, protectActive { 0 };
+    /** The buffer: one writer (the protection's thread), one reader (the device's). */
+    static constexpr int kRing = 1 << 15;
+    std::vector<float> ringL = std::vector<float> ((size_t) kRing), ringR = std::vector<float> ((size_t) kRing);
+    std::atomic<juce::int64> ringWritten { 0 }, ringRead { 0 };
+    /** Changes when the buffer starts afresh: a block rendered for the old one is dropped. */
+    std::atomic<juce::uint32> ringEpoch { 0 };
+    juce::SpinLock ringLock;
+    /** Never resized (the protection's thread uses it outside the engine's lock): room for any block. */
+    juce::AudioBuffer<float> aheadBuffer { 2, 8192 };
+    juce::WaitableEvent aheadWake;
+    /** One block more for the buffer, if it needs it (the protection's thread). False: nothing to do. */
+    bool renderAhead();
+    /**
+     * The protection's thread runs `process()` outside the device's callback: before the plugins
+     * are prepared again (new device, export) it must be out of it. Set while it works.
+     */
+    std::atomic<bool> aheadBusy { false };
+    void waitAheadIdle();
+    /** The device's thread: from the buffer to the outputs. */
+    void readAhead (float* const* outputs, int numOutputs, int numSamples);
+    void switchProtection (int samples);
+    /** The block just processed, into the stats (its load; `cut`: the sound was cut). */
+    void accountBlock (double load, bool cut);
     /** Under `lock`: the MIDI channels each slot has been sent something on since the last panic (09/11/2026). */
     std::array<juce::uint16, kAllSlots> channelsSent {};
 
@@ -602,9 +734,18 @@ private:
     std::array<std::shared_ptr<Chain>, (size_t) kStrips + 1 + kBuses> chains;
     std::vector<DelayLine> delays = std::vector<DelayLine> ((size_t) kStrips);
     std::atomic<int> maxLatency { 0 };
-    juce::MidiBuffer noMidi;
+    /**
+     * P4: each strip's own latency (its instrument's plus its chain's): the audio thread delays the
+     * strip by maxLatency minus this. Written on the message thread (checkLatencies).
+     */
+    std::array<std::atomic<int>, (size_t) kStrips> stripLatency {};
+    int reportedPluginLatency = 0;
+    int slowestStrip = -1;
+    int timerTicks = 0;
+    int instrumentLatency (int strip) const;
+
     std::shared_ptr<Insert> findInsert (const juce::String& id) const;
-    void runChain (Chain& chain, float* L, float* R, int n);
+    void runChain (Chain& chain, float* L, float* R, int n, int worker = 0);
     /** Delay lines long enough for the compensation, for every strip in use (message thread). */
     void ensureDelays();
     void timerTick();

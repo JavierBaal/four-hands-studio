@@ -56,6 +56,7 @@ export function App({ audio, onEditor }: AppProps) {
     editor.audition = (pitch, velocity) => audio.audition(pitch, velocity);
     audio.onDraft = (notes) => editor.showDraft(notes);
     audio.onToStart = () => view.animate({ startTick: 0 }, 260);
+    editor.onPlaceStart = (tick) => audio.placeStart(tick);
     onEditor?.(editor);
   }, [editor]);
   const song = useSong();

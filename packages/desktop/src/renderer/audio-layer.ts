@@ -17,7 +17,7 @@ import { exportMessages, exportRange } from "../audio/export-plan.js";
 import { audibleTracks } from "../audio/schedule.js";
 import type { LibraryCard, LibraryCatalog } from "../shared/library-cards.js";
 import { type EffectItem, NO_SOUND_PREFS, type SoundItem, type SoundPrefs, buildCatalog, buildEffectCatalog, withRecent } from "../shared/sound-catalog.js";
-import { ENGINE_OFF, type EnginePluginList, type EngineScanProgress, type EngineStatus } from "../shared/engine.js";
+import { DEFAULT_PROTECTION, ENGINE_OFF, type OutputSetting, type OutputsInfo, type ProtectionLevel, type EnginePlan, type EnginePlay, type EnginePluginList, type EngineScanProgress, type EngineStatus } from "../shared/engine.js";
 import type { Bridge } from "./bridge.js";
 import type { SoundBankInfo } from "../shared/protocol.js";
 import { activeTrack } from "./context.js";
@@ -110,6 +110,12 @@ export class AudioLayer {
    */
   outPorts: string[] = [];
   outName: string | null = null;
+  /** P2 (docs/audio-engine.md, 13): Ajustes › Sonido › Protección contra cortes. */
+  protection: ProtectionLevel = DEFAULT_PROTECTION;
+  /** P5 (docs/audio-engine.md, 15): Ajustes › Sonido › Salida de audio, read while it is open. */
+  outputs: OutputsInfo | null = null;
+  outputsBusy = false;
+  private outputsWatched = false;
   private midiAccess: MIDIAccess | null = null;
   private router: SoundRouter | null = null;
   private outSides = new Map<string, string>();
@@ -179,6 +185,8 @@ export class AudioLayer {
     this.player.onStop = () => {
       this.finishTake();
       if (this.status === "ready") this.bridge.log({ type: "playback_stats", ...this.stats });
+      // P1: what the songs given to the engine's sequencer cost to build, and how many edits went.
+      if (this.player.planReport) this.bridge.log({ type: "engine_plan", ...this.player.planReport });
       if (this.playCost && this.playCost.blocks > 0) {
         const tracks = this.replica.song.trackOrder.map((id) => this.replica.song.tracks[id]!).filter(Boolean);
         this.bridge.log({ type: "engine_cost", ...costReport(this.playCost, tracks.map((t) => ({ name: t.name, strip: this.stripOf(t) }))) });
@@ -259,7 +267,13 @@ export class AudioLayer {
     void this.refreshBanks();
     this.bridge.onSoundsChanged(() => void this.refreshBanks());
     void this.bridge.engineStatus().then((s) => this.engineChanged(s));
+    void this.bridge.protection().then((level) => {
+      this.protection = level;
+      this.changed();
+    });
     this.bridge.onEngineStatus((s) => this.engineChanged(s));
+    // P1 (docs/audio-engine.md, 11): where the engine's song is; the cursor follows it.
+    this.bridge.onEnginePlayhead((p) => this.player.enginePlayhead(p));
     // Another song: its plugins load again, each with what it had loaded in that song (F2.1).
     this.bridge.onReload(() => {
       this.engineLoaded.clear();
@@ -351,8 +365,11 @@ export class AudioLayer {
     if (status.generation !== this.engineStatus.generation || status.state !== "ready") this.engineLoaded.clear();
     const hadSounds = this.soundsInEngine();
     const was = this.engineStatus.state;
+    // P5: another output, latency or engine: what Ajustes shows is read again.
+    const outputMoved = status.device !== this.engineStatus.device || status.latency !== this.engineStatus.latency || status.generation !== this.engineStatus.generation;
     this.engineStatus = status;
     this.watchLoad();
+    if (outputMoved && this.outputsWatched && !this.outputsBusy) void this.refreshOutputs();
     // Its sounds went with it: the window plays them again, with the song's programs.
     if (hadSounds && !this.soundsInEngine()) {
       this.bridge.log({ type: "builtin_sounds", where: "app", reason: status.state });
@@ -716,6 +733,14 @@ export class AudioLayer {
       automation: (lanes) => this.bridge.engineAutomation(lanes),
       panic: () => this.bridge.enginePanic(),
       latency: () => this.engineStatus.latency ?? 0,
+      // P1 (12/12/2026): an engine with a sequencer plays the song on its own clock.
+      ...(this.engineStatus.sequencer
+        ? {
+            play: (message: EnginePlay) => this.bridge.enginePlay(message),
+            planUpdate: (plan: EnginePlan) => this.bridge.enginePlanUpdate(plan),
+            playStop: () => this.bridge.enginePlayStop(),
+          }
+        : {}),
     };
   }
 
@@ -787,12 +812,25 @@ export class AudioLayer {
   private heard(): Song {
     const song = this.replica.song;
     const p = currentProposal(this.replica.undo.proposals);
-    if (p && !p.stale && this.proposalListen === "with") {
-      const withIt = songWithProposal(song, p);
-      if (withIt) return { ...withIt, context: song.context };
-    }
-    return this.compare === "without" && this.before ? { ...this.before.song, context: song.context } : song;
+    const withIt = !!p && !p.stale && this.proposalListen === "with";
+    const without = this.compare === "without" && !!this.before;
+    if (!withIt && !without) return song;
+    // The same song while nothing changes (P1: the player sends the engine a new song when this
+    // one changes, and the player asks every 25 ms).
+    const key = [song, p, withIt, without, this.before?.song];
+    const cached = this.heardCache;
+    if (cached && cached.key.every((v, i) => Object.is(v, key[i]))) return cached.song;
+    let out = song;
+    if (withIt) {
+      const proposed = songWithProposal(song, p!);
+      if (proposed) out = { ...proposed, context: song.context };
+      else if (without) out = { ...this.before!.song, context: song.context };
+    } else out = { ...this.before!.song, context: song.context };
+    this.heardCache = { key, song: out };
+    return out;
   }
+
+  private heardCache: { key: unknown[]; song: Song } | null = null;
 
   /** The proposal bar's Con / Sin (and B while it shows). */
   setProposalListen(mode: "with" | "without"): void {
@@ -980,6 +1018,18 @@ export class AudioLayer {
     void this.replica.setContext({ cursor: 0 });
     if (playing) this.player.play(0);
     this.onToStart();
+  }
+
+  /**
+   * The start point (the cursor), placed by hand on a ruler (13/12/2026): stopped, playback will
+   * start there; playing, it goes on from there at once, as in Studio One. A take keeps its place.
+   */
+  placeStart(tick: number): void {
+    const at = Math.max(0, Math.round(tick));
+    void this.replica.setContext({ cursor: at });
+    if (!this.player.playing || this.take) return;
+    this.player.stop();
+    this.player.play(at);
   }
 
   /** The window brings the start into view (set by App). */
@@ -1190,6 +1240,51 @@ export class AudioLayer {
   get outStatus(): "ready" | "none" | "missing" {
     if (!this.outName) return "none";
     return this.outPort() ? "ready" : "missing";
+  }
+
+  /**
+   * P2: how far ahead the engine works the song. Playback stops first: the engine starts the new
+   * buffer with that much silence and the cursor's latency changes with it.
+   */
+  /** P5: Ajustes › Sonido is open (true) or closed: while open, what it shows follows the engine. */
+  watchOutputs(on: boolean): void {
+    this.outputsWatched = on;
+    if (on) void this.refreshOutputs();
+  }
+
+  async refreshOutputs(): Promise<void> {
+    const info = await this.bridge.outputs();
+    // A choice on its way wins over an older reading.
+    if (this.outputsBusy) return;
+    this.outputs = info;
+    this.changed();
+  }
+
+  /**
+   * P5: plays through another output, mode, block or rate. Playback stops first: the device
+   * closes and opens again, and the plugins are prepared again at its rate and block.
+   */
+  async chooseOutput(setting: OutputSetting): Promise<void> {
+    this.player.stop();
+    this.outputsBusy = true;
+    if (this.outputs) this.outputs = { ...this.outputs, setting };
+    this.changed();
+    try {
+      const info = await this.bridge.setOutput(setting);
+      this.outputs = info ?? (await this.bridge.outputs());
+    } finally {
+      this.outputsBusy = false;
+      this.changed();
+    }
+  }
+
+  async chooseProtection(level: ProtectionLevel): Promise<void> {
+    if (level === this.protection) return;
+    this.player.stop();
+    this.protection = level;
+    this.changed();
+    this.protection = await this.bridge.setProtection(level);
+    this.changed();
   }
 
   async chooseOutPort(name: string | null): Promise<void> {

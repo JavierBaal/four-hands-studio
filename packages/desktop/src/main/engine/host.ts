@@ -8,7 +8,7 @@ import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
-import { ENGINE_OFF, type EngineStatus } from "../../shared/engine.js";
+import { ENGINE_OFF, isDefaultOutput, outputMessage, outputsInfo, type EngineStatus, type OutputSetting, type OutputsInfo } from "../../shared/engine.js";
 import { FrameReader, frame } from "./framing.js";
 
 export type Reply = Record<string, unknown> & { type: string };
@@ -27,6 +27,12 @@ export interface EngineHostOptions {
    * `{ type: "event", event: "soundsLoaded", id, offset, ok, error, presets, ms }`).
    */
   onEvent?: (event: Reply) => void;
+  /** P1 (docs/audio-engine.md, 11): where the engine's song is, while its sequencer plays. */
+  onPlayhead?: (playhead: Reply) => void;
+  /** P5 (docs/audio-engine.md, 15): the output to play through, sent as soon as the engine is ready. */
+  output?: () => OutputSetting;
+  /** P2 (docs/audio-engine.md, 13): ms the engine should work ahead, sent as soon as it is ready. */
+  protectionMs?: () => number;
   /** How long the engine has to say it is ready. */
   startTimeoutMs?: number;
 }
@@ -154,11 +160,43 @@ export class EngineHost {
             this.abortStart = null;
             clearTimeout(timer);
             const device = String(hello.device ?? "");
-            const latency = Number(hello.latency ?? 0);
             const deviceError = hello.deviceError ? String(hello.deviceError) : undefined;
-            this.options.log({ type: "engine_ready", ms: Date.now() - started, device, latency, sampleRate: hello.sampleRate, deviceError });
-            this.setStatus({ state: "ready", device, latency, error: deviceError, generation: this.status.generation + 1 });
-            resolve();
+            // P1 (12/12/2026): an engine with a sequencer plays the song on its own clock.
+            const sequencer = hello.sequencer === true;
+            const protection = hello.protection === true;
+            const cores = hello.cores === undefined ? undefined : Number(hello.cores);
+            const audioThreads = hello.audioThreads === undefined ? undefined : Number(hello.audioThreads);
+            const pluginLatency = hello.pluginLatency === undefined ? undefined : Number(hello.pluginLatency);
+            const outputs = hello.outputs === true;
+            const ready = (latency: number, protectionMs: number, device: string) => {
+              this.options.log({ type: "engine_ready", ms: Date.now() - started, device, latency, sampleRate: hello.sampleRate, deviceError, sequencer, audioThreads, cores, protectionMs, pluginLatency });
+              this.setStatus({ state: "ready", device, latency, error: deviceError, generation: this.status.generation + 1, sequencer, protection, protectionMs, cores, audioThreads, pluginLatency, outputs });
+              resolve();
+            };
+            // P5 and P2: the chosen output and the protection go on before anything plays, so the
+            // first latency is already right.
+            void (async () => {
+              let latency = Number(hello.latency ?? 0);
+              let opened = device;
+              let ms = 0;
+              const output = this.options.output?.();
+              if (outputs && output && !isDefaultOutput(output)) {
+                const info = await this.openOutput(output).catch(() => null);
+                if (info) {
+                  latency = info.latency;
+                  opened = info.deviceText || device;
+                }
+              }
+              const wanted = protection ? (this.options.protectionMs?.() ?? 0) : 0;
+              if (wanted > 0) {
+                const reply = await this.ask({ type: "setProtection", ms: wanted }).catch(() => null);
+                if (reply) {
+                  latency = Number(reply.latency ?? latency);
+                  ms = wanted;
+                }
+              }
+              ready(latency, ms, opened);
+            })();
           },
           (error: Error & { refused?: boolean }) => (error.refused ? setTimeout(knock, 100) : fail(error.message)),
         );
@@ -214,6 +252,11 @@ export class EngineHost {
   private received(m: Reply): void {
     if (m.type === "scanning") {
       this.options.onScanning?.(String(m.file ?? ""), Number(m.progress ?? 0));
+      return;
+    }
+    // Not a reply: it comes by itself, about 30 times a second, and must never answer a request.
+    if (m.type === "playhead") {
+      this.options.onPlayhead?.(m);
       return;
     }
     if (m.type === "event") {
@@ -321,6 +364,56 @@ export class EngineHost {
     if (this.status.state !== "ready") return;
     this.options.log({ type: "engine_device_changed", device, latency, error });
     this.setStatus({ device, latency, error });
+  }
+
+  /** P5: asks the engine for its outputs and opens the one in `setting`; the answer, read for it. */
+  private async openOutput(setting: OutputSetting): Promise<OutputsInfo> {
+    const list = await this.ask({ type: "outputs" });
+    const names = Array.isArray(list.types) ? (list.types as Array<{ type?: unknown }>).map((t) => String(t.type ?? "")) : [];
+    const info = outputsInfo(setting, await this.ask(outputMessage(setting, names)));
+    this.options.log({ type: "engine_output", ...setting, opened: info.device, rateNow: info.rate, bufferNow: info.buffer, latency: info.latency, problem: info.problem || undefined });
+    return info;
+  }
+
+  /**
+   * P5 (docs/audio-engine.md, 15): Ajustes › Sonido › Salida de audio. Opens the output and answers
+   * what it opened; if it could not, the engine went back to the system's, shared, and `problem`
+   * says why. Nothing to do when the engine is not running: it gets it when it starts.
+   */
+  async setOutput(setting: OutputSetting): Promise<OutputsInfo | null> {
+    if (this.status.state !== "ready" || !this.status.outputs) return null;
+    const info = await this.openOutput(setting);
+    this.setStatus({ latency: info.latency, ...(info.deviceText ? { device: info.deviceText } : {}) });
+    return info;
+  }
+
+  /** P5: what the engine has and what is open, read for a setting (null: no engine). */
+  async outputs(setting: OutputSetting): Promise<OutputsInfo | null> {
+    if (this.status.state !== "ready" || !this.status.outputs) return null;
+    return outputsInfo(setting, await this.ask({ type: "outputs" }));
+  }
+
+  /**
+   * P4 (docs/audio-engine.md, 14): a plugin changed its latency (a preset, oversampling) or one with
+   * latency came or went. The engine has lined the tracks up again; the cursor, the metronome and
+   * what is recorded follow the new latency. `slowest`: the strip that sets it (-1: none).
+   */
+  latencyChanged(latency: number, plugins: number, slowest: number): void {
+    if (this.status.state !== "ready") return;
+    this.options.log({ type: "engine_latency", latency, pluginsMs: Math.round(plugins * 10000) / 10, slowest });
+    this.setStatus({ latency, pluginLatency: plugins });
+  }
+
+  /**
+   * P2 (docs/audio-engine.md, 13): how far ahead the running engine works (0: off). Its new latency
+   * comes back with it. Nothing to do when it is not running: it gets it when it starts.
+   */
+  async setProtection(ms: number): Promise<void> {
+    if (this.status.state !== "ready" || !this.status.protection) return;
+    const reply = await this.ask({ type: "setProtection", ms });
+    const latency = Number(reply.latency ?? this.status.latency ?? 0);
+    this.options.log({ type: "engine_protection", ms, latency });
+    this.setStatus({ latency, protectionMs: ms });
   }
 
   /** Closes the engine (the app is quitting). */

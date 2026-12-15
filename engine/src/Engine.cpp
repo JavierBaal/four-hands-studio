@@ -1,4 +1,5 @@
 #include "Engine.h"
+#include "ProAudioThread.h"
 #include "SoundFontSynth.h"
 
 #include <algorithm>
@@ -26,15 +27,57 @@ public:
 };
 } // namespace
 
+// P2 (docs/audio-engine.md, 13): the thread that works ahead of the device.
+class Engine::Ahead : public juce::Thread
+{
+public:
+    explicit Ahead (Engine& e) : juce::Thread ("Four Hands ahead"), engine (e) {}
+    void run() override
+    {
+        fh::joinProAudio();
+        juce::ScopedNoDenormals noDenormals;
+        while (! threadShouldExit())
+            if (! engine.renderAhead())
+                engine.aheadWake.wait (2);
+    }
+
+private:
+    Engine& engine;
+};
+
 Engine::Engine()
 {
 #if JUCE_PLUGINHOST_VST3
     formatManager.addFormat (std::make_unique<juce::VST3PluginFormat>());
 #endif
+    // P3: the tracks on all the physical cores but one (FH_AUDIO_THREADS sets how many helpers).
+    const auto forced = juce::SystemStats::getEnvironmentVariable ("FH_AUDIO_THREADS", {});
+    audioWorkers.start (forced.isNotEmpty() ? forced.getIntValue() : AudioWorkers::defaultWorkers());
+}
+
+void Engine::setAudioWorkers (int workers)
+{
+    const juce::SpinLock::ScopedLockType sl (lock);
+    audioWorkers.start (workers);
+}
+
+void Engine::ensureScratch (int channels, int samples)
+{
+    for (auto& s : scratches)
+        if (s.getNumChannels() < channels || s.getNumSamples() < samples)
+            s.setSize (juce::jmax (channels, s.getNumChannels()), juce::jmax (samples, s.getNumSamples()), false, true, true);
 }
 
 Engine::~Engine()
 {
+    if (ahead != nullptr)
+    {
+        protectRequested.store (0);
+        ahead->signalThreadShouldExit();
+        aheadWake.signal();
+        ahead->stopThread (2000);
+    }
+    audioWorkers.stop();
     stopTimer();
     device.removeChangeListener (this);
     device.removeAudioCallback (this);
@@ -71,13 +114,14 @@ void Engine::followDefaultOutput (std::function<void (const juce::String&, doubl
     // The device manager says when the system's list changes (the default too, with WASAPI); the
     // timer is a second look in case a change does not come through.
     device.addChangeListener (this);
-    startTimer (2000);
+    startTimer (250);
 }
 
 void Engine::checkDefaultOutput (bool rescan)
 {
     // An export has let go of the device; it is checked again when the export ends (F2.4).
-    if (checkingDevice || exportActive.load())
+    // P5: an output Four Hands chose by name stays; only "the system's" follows it.
+    if (checkingDevice || exportActive.load() || wantedOutput.device.isNotEmpty())
         return;
     auto* type = device.getCurrentDeviceTypeObject();
     if (type == nullptr)
@@ -96,6 +140,18 @@ void Engine::checkDefaultOutput (bool rescan)
     // Same rate and buffer as before when the new output allows it. Our callback goes first (it
     // waits for the audio thread) and the plugins are released, so they are prepared again cleanly.
     device.removeAudioCallback (this);
+    releasePluginResources();
+    setup.outputDeviceName = wanted;
+    const auto error = device.setAudioDeviceSetup (setup, true);
+    lastDeviceError = error.isNotEmpty() ? error : (device.getCurrentAudioDevice() == nullptr ? juce::String ("There is no audio output device") : juce::String());
+    if (lastDeviceError.isEmpty() && device.getCurrentAudioDevice() != nullptr)
+        device.addAudioCallback (this); // no-op if it is already there
+    if (deviceChanged)
+        deviceChanged (deviceText(), latencySeconds());
+}
+
+void Engine::releasePluginResources()
+{
     for (auto& p : slots)
         if (p != nullptr)
             p->releaseResources();
@@ -104,13 +160,110 @@ void Engine::checkDefaultOutput (bool rescan)
             for (auto& x : c->inserts)
                 if (x->plugin != nullptr)
                     x->plugin->releaseResources();
-    setup.outputDeviceName = wanted;
-    const auto error = device.setAudioDeviceSetup (setup, true);
-    lastDeviceError = error.isNotEmpty() ? error : (device.getCurrentAudioDevice() == nullptr ? juce::String ("There is no audio output device") : juce::String());
-    if (lastDeviceError.isEmpty() && device.getCurrentAudioDevice() != nullptr)
-        device.addAudioCallback (this); // no-op if it is already there
+}
+
+juce::String Engine::setOutput (const OutputChoice& choice)
+{
+    if (exportActive.load())
+        return "Exporting";
+    const juce::ScopedValueSetter<bool> busy (checkingDevice, true);
+    const auto& types = device.getAvailableDeviceTypes();
+    if (types.isEmpty())
+        return lastDeviceError = "There is no audio output device";
+    juce::AudioIODeviceType* type = nullptr;
+    for (auto* t : types)
+        if (t->getTypeName() == choice.type)
+            type = t;
+    const auto open = [this] (juce::AudioIODeviceType& t, const juce::String& name, double rate, int buffer) -> juce::String {
+        t.scanForDevices();
+        const auto names = t.getDeviceNames (false);
+        if (names.isEmpty())
+            return "There is no audio output device";
+        auto wanted = name;
+        if (wanted.isEmpty())
+        {
+            const auto index = t.getDefaultDeviceIndex (false);
+            wanted = juce::isPositiveAndBelow (index, names.size()) ? names[index] : names[0];
+        }
+        if (! names.contains (wanted))
+            return "There is no output called " + wanted;
+        device.setCurrentAudioDeviceType (t.getTypeName(), true);
+        auto setup = device.getAudioDeviceSetup();
+        setup.inputDeviceName = {};
+        setup.outputDeviceName = wanted;
+        setup.useDefaultInputChannels = false;
+        setup.inputChannels.clear();
+        setup.useDefaultOutputChannels = true;
+        setup.sampleRate = rate;
+        setup.bufferSize = buffer;
+        const auto error = device.setAudioDeviceSetup (setup, true);
+        if (error.isNotEmpty())
+            return error;
+        return device.getCurrentAudioDevice() == nullptr ? juce::String ("The output did not open") : juce::String();
+    };
+    // Our callback goes first (it waits for the audio thread), then the plugins let go, so they
+    // are prepared again cleanly at the new rate and block (audioDeviceAboutToStart).
+    device.removeAudioCallback (this);
+    releasePluginResources();
+    wantedOutput = choice;
+    auto error = type != nullptr ? open (*type, choice.device, choice.rate, choice.buffer) : "There is no output type " + choice.type;
+    if (error.isNotEmpty())
+    {
+        // Back to the first type (shared Windows Audio on Windows) and its default output, so
+        // there is always sound; the reason goes back to Four Hands (docs/audio-engine.md, 15).
+        wantedOutput = { types[0]->getTypeName(), {}, 0, 0 };
+        if (const auto again = open (*types[0], {}, 0, 0); again.isNotEmpty())
+            error += "; " + again;
+    }
+    lastDeviceError = device.getCurrentAudioDevice() == nullptr ? juce::String ("There is no audio output device") : juce::String();
+    if (lastDeviceError.isEmpty())
+        device.addAudioCallback (this);
     if (deviceChanged)
-        deviceChanged (deviceText(), outputLatencySeconds());
+        deviceChanged (deviceText(), latencySeconds());
+    return error;
+}
+
+juce::var Engine::describeOutputs()
+{
+    juce::Array<juce::var> list;
+    for (auto* t : device.getAvailableDeviceTypes())
+    {
+        t->scanForDevices();
+        auto* o = new juce::DynamicObject();
+        o->setProperty ("type", t->getTypeName());
+        juce::Array<juce::var> names;
+        for (const auto& n : t->getDeviceNames (false))
+            names.add (n);
+        o->setProperty ("devices", names);
+        o->setProperty ("default", t->getDefaultDeviceIndex (false));
+        list.add (juce::var (o));
+    }
+    auto* now = new juce::DynamicObject();
+    now->setProperty ("type", wantedOutput.type.isNotEmpty() ? wantedOutput.type : (device.getCurrentDeviceTypeObject() != nullptr ? device.getCurrentDeviceTypeObject()->getTypeName() : juce::String()));
+    now->setProperty ("follow", wantedOutput.device.isEmpty());
+    if (auto* d = device.getCurrentAudioDevice())
+    {
+        now->setProperty ("device", d->getName());
+        now->setProperty ("rate", d->getCurrentSampleRate());
+        now->setProperty ("buffer", d->getCurrentBufferSizeSamples());
+        juce::Array<juce::var> rates, buffers;
+        for (auto r : d->getAvailableSampleRates())
+            rates.add (r);
+        for (auto b : d->getAvailableBufferSizes())
+            buffers.add (b);
+        now->setProperty ("rates", rates);
+        now->setProperty ("buffers", buffers);
+        now->setProperty ("outputLatency", outputLatencySeconds());
+    }
+    now->setProperty ("protection", protectionSeconds());
+    now->setProperty ("plugins", pluginLatencySeconds());
+    now->setProperty ("latency", latencySeconds());
+    now->setProperty ("error", lastDeviceError);
+    now->setProperty ("text", deviceText());
+    auto* all = new juce::DynamicObject();
+    all->setProperty ("types", list);
+    all->setProperty ("current", juce::var (now));
+    return juce::var (all);
 }
 
 juce::String Engine::deviceText() const
@@ -136,6 +289,10 @@ void Engine::audioDeviceAboutToStart (juce::AudioIODevice* d)
     if (exportActive.load())
         return;
     lastBlockStart = 0;
+    // P2: after a new device or an export the buffer starts afresh, at the new block size; and the
+    // protection's thread must not be in the middle of a block while the plugins are prepared.
+    protectActive.store (0);
+    waitAheadIdle();
     prepare (d->getCurrentSampleRate(), d->getCurrentBufferSizeSamples());
 }
 
@@ -159,7 +316,7 @@ void Engine::prepare (double rate, int block)
                 channels = juce::jmax (channels, p->getTotalNumInputChannels(), p->getTotalNumOutputChannels());
                 plugins.push_back (p);
             }
-        scratch.setSize (channels, block, false, true, true);
+        ensureScratch (channels, block);
         for (auto& m : midi)
             m.ensureSize (2048);
         strips.setSize (2 * kStrips, block, false, true, true);
@@ -199,7 +356,8 @@ void Engine::prepare (double rate, int block)
                 if (x->plugin != nullptr)
                     x->plugin->prepareToPlay (rate, block);
             }
-    noMidi.ensureSize (16);
+    for (auto& m : noMidis)
+        m.ensureSize (16);
 }
 
 // -----------------------------------------------------------------------------
@@ -238,6 +396,13 @@ juce::String Engine::load (int slot, const juce::PluginDescription& description)
     auto instance = formatManager.createPluginInstance (description, sampleRate, blockSize, error);
     if (instance == nullptr)
         return error.isNotEmpty() ? error : "The plugin could not be created";
+    return loadInstance (slot, std::move (instance));
+}
+
+juce::String Engine::loadInstance (int slot, std::unique_ptr<juce::AudioPluginInstance> instance)
+{
+    if (slot < 0 || slot >= kSlots || instance == nullptr)
+        return "Invalid slot";
     instance->enableAllBuses();
     instance->setPlayHead (&transport);
     instance->prepareToPlay (sampleRate, blockSize);
@@ -247,11 +412,11 @@ juce::String Engine::load (int slot, const juce::PluginDescription& description)
         live[(size_t) slot] = instance.get();
         touch (slot);
         const auto channels = juce::jmax (2, instance->getTotalNumInputChannels(), instance->getTotalNumOutputChannels());
-        if (scratch.getNumChannels() < channels)
-            scratch.setSize (channels, blockSize, false, true, true);
+        ensureScratch (channels, blockSize);
     }
     // The old instance (if any) is released here, after the audio thread stopped seeing it.
     slots[(size_t) slot] = std::move (instance);
+    checkLatencies(); // P4: an instrument with latency moves the others
     return {};
 }
 
@@ -265,6 +430,7 @@ void Engine::unload (int slot)
         live[(size_t) slot] = nullptr;
     }
     slots[(size_t) slot].reset();
+    checkLatencies();
 }
 
 juce::String Engine::nameOf (int slot) const
@@ -318,6 +484,7 @@ bool Engine::setState (int slot, const juce::MemoryBlock& data)
     // Not under the audio lock: a sampler may load its library here, which takes long. Plugins
     // must accept state changes while they play (the VST3 rules say so).
     slots[(size_t) slot]->setStateInformation (data.getData(), (int) data.getSize());
+    checkLatencies(); // P4: a preset can bring another latency
     return true;
 }
 
@@ -362,9 +529,13 @@ juce::String Engine::loadSoundBank (int offset, const juce::File& file, int& pre
 
 void Engine::schedule (int slot, double delaySeconds, const juce::MidiMessage& message, int strip)
 {
+    scheduleAt (position.load() + (juce::int64) std::llround (juce::jmax (0.0, delaySeconds) * sampleRate), slot, message, strip);
+}
+
+void Engine::scheduleAt (juce::int64 at, int slot, const juce::MidiMessage& message, int strip)
+{
     if (slot < 0 || slot >= kAllSlots || strip >= kStrips)
         return;
-    const auto at = position.load() + (juce::int64) std::llround (juce::jmax (0.0, delaySeconds) * sampleRate);
     const juce::SpinLock::ScopedLockType sl (lock);
     pending.push_back ({ at, slot, message, strip });
 }
@@ -410,21 +581,51 @@ void Engine::audioDeviceIOCallbackWithContext (const float* const*, int, float* 
     const auto started = juce::Time::getMillisecondCounterHiRes();
     const auto gap = lastBlockStart > 0 ? started - lastBlockStart : 0.0;
     lastBlockStart = started;
-    process (outputs, numOutputs, numSamples);
+    // P2: the protection is switched here, between blocks, by the thread that reads its buffer.
+    if (const int asked = protectRequested.load(); asked != protectActive.load())
+        switchProtection (asked);
+    if (protectActive.load() > 0)
+    {
+        readAhead (outputs, numOutputs, numSamples);
+        aheadWake.signal();
+    }
+    else
+    {
+        process (outputs, numOutputs, numSamples);
+        const auto load = (juce::Time::getMillisecondCounterHiRes() - started) / (1000.0 * numSamples / sampleRate);
+        accountBlock (load, load > 1.0);
+    }
+    {
+        float peak = 0.0f;
+        for (int c = 0; c < numOutputs; ++c)
+            if (outputs[c] != nullptr)
+                peak = juce::jmax (peak, juce::FloatVectorOperations::findMaximum (outputs[c], numSamples),
+                                   -juce::FloatVectorOperations::findMinimum (outputs[c], numSamples));
+        if (peak < 3.1623e-4f) // −70 dBFS
+            quietSamples.fetch_add (numSamples);
+        else
+            quietSamples.store (0);
+    }
     const auto budget = 1000.0 * numSamples / sampleRate;
-    const auto load = (juce::Time::getMillisecondCounterHiRes() - started) / budget;
+    const juce::SpinLock::ScopedLockType sl (statsLock);
+    // The device did not ask in time (the system held the audio thread): the engine was not slow, it was not called.
+    stats.gapMax = juce::jmax (stats.gapMax, gap);
+    if (gap > 2.0 * budget)
+        stats.gaps++;
+}
+
+void Engine::accountBlock (double load, bool cut)
+{
     const int n = used.load();
     const juce::SpinLock::ScopedLockType sl (statsLock);
     stats.blocks++;
     stats.maxLoad = juce::jmax (stats.maxLoad, load);
     stats.sumLoad += load;
-    if (load > 1.0)
+    if (cut)
         stats.overruns++;
-    stats.budgetMs = budget;
-    // The device did not ask in time (the system held the audio thread): the engine was not slow, it was not called.
-    stats.gapMax = juce::jmax (stats.gapMax, gap);
-    if (gap > 2.0 * budget)
-        stats.gaps++;
+    else if (load > 1.0)
+        stats.absorbed++;
+    stats.budgetMs = 1000.0 * blockSize / sampleRate;
     stats.stripsSeen = juce::jmax (stats.stripsSeen, n);
     for (int s = 0; s < n; ++s)
     {
@@ -436,6 +637,110 @@ void Engine::audioDeviceIOCallbackWithContext (const float* const*, int, float* 
     add (stats.soundsSum, stats.soundsMax, blockSounds);
     add (stats.mixSum, stats.mixMax, blockMix);
     add (stats.analysisSum, stats.analysisMax, blockAnalysis);
+}
+
+// -----------------------------------------------------------------------------
+// P2: protection against dropouts (docs/audio-engine.md, 13)
+
+void Engine::setProtection (double milliseconds)
+{
+    const int samples = milliseconds > 0 ? juce::jlimit (1, kRing / 2, (int) std::lround (milliseconds * sampleRate / 1000.0)) : 0;
+    if (samples > 0 && ahead == nullptr)
+    {
+        ahead = std::make_unique<Ahead> (*this);
+        ahead->startRealtimeThread (juce::Thread::RealtimeOptions {}.withPriority (10));
+    }
+    protectRequested.store (samples);
+    aheadWake.signal();
+}
+
+double Engine::protectionSeconds() const
+{
+    const int samples = protectRequested.load();
+    return samples > 0 && sampleRate > 0 ? (samples + 0.5 * blockSize) / sampleRate : 0.0;
+}
+
+void Engine::switchProtection (int samples)
+{
+    // The buffer starts afresh; a block the other thread is rendering for the old one is dropped.
+    const juce::SpinLock::ScopedLockType sl (ringLock);
+    ringEpoch.fetch_add (1);
+    if (samples > 0)
+    {
+        // That much silence first: the sound stops for a moment once, while the engine gets ahead.
+        const int fill = juce::jmin (samples, kRing / 2);
+        std::fill (ringL.begin(), ringL.begin() + fill, 0.0f);
+        std::fill (ringR.begin(), ringR.begin() + fill, 0.0f);
+        ringRead.store (0);
+        ringWritten.store (fill);
+    }
+    protectActive.store (samples);
+}
+
+void Engine::waitAheadIdle()
+{
+    for (int i = 0; aheadBusy.load() && i < 5000; ++i)
+        juce::Thread::sleep (1);
+}
+
+bool Engine::renderAhead()
+{
+    // Busy first, then the checks: whoever stops it (export, a new device) sets its flag first and
+    // then waits for this one, so one of the two always sees the other.
+    aheadBusy.store (true);
+    struct Idle { std::atomic<bool>& busy; ~Idle() { busy.store (false); } } idle { aheadBusy };
+    const int target = protectActive.load();
+    if (target <= 0 || exportActive.load())
+        return false;
+    const int n = juce::jmin (blockSize, aheadBuffer.getNumSamples());
+    if (ringWritten.load() - ringRead.load() >= target + n)
+        return false;
+    const auto epoch = ringEpoch.load();
+    const auto started = juce::Time::getMillisecondCounterHiRes();
+    float* ptrs[2] = { aheadBuffer.getWritePointer (0), aheadBuffer.getWritePointer (1) };
+    process (ptrs, 2, n);
+    const auto load = (juce::Time::getMillisecondCounterHiRes() - started) / (1000.0 * n / sampleRate);
+    {
+        const juce::SpinLock::ScopedLockType sl (ringLock);
+        if (ringEpoch.load() != epoch || protectActive.load() <= 0)
+            return true;
+        const auto w = ringWritten.load();
+        for (int i = 0; i < n; ++i)
+        {
+            const auto at = (size_t) ((w + i) & (kRing - 1));
+            ringL[at] = ptrs[0][i];
+            ringR[at] = ptrs[1][i];
+        }
+        ringWritten.store (w + n);
+    }
+    accountBlock (load, false);
+    return true;
+}
+
+void Engine::readAhead (float* const* outputs, int numOutputs, int numSamples)
+{
+    const auto r = ringRead.load();
+    const auto held = ringWritten.load() - r;
+    const int n = (int) juce::jlimit<juce::int64> (0, numSamples, held);
+    for (int c = 0; c < numOutputs; ++c)
+    {
+        if (outputs[c] == nullptr)
+            continue;
+        for (int i = 0; i < n; ++i)
+        {
+            const auto at = (size_t) ((r + i) & (kRing - 1));
+            outputs[c][i] = numOutputs == 1 ? 0.5f * (ringL[at] + ringR[at]) : (c == 0 ? ringL[at] : c == 1 ? ringR[at] : 0.0f);
+        }
+        if (n < numSamples)
+            juce::FloatVectorOperations::clear (outputs[c] + n, numSamples - n);
+    }
+    ringRead.store (r + n);
+    const juce::SpinLock::ScopedLockType sl (statsLock);
+    const auto heldMs = 1000.0 * (double) held / sampleRate;
+    stats.minAheadMs = stats.minAheadMs < 0 ? heldMs : juce::jmin (stats.minAheadMs, heldMs);
+    // The buffer ran dry: that is a cut, now.
+    if (n < numSamples)
+        stats.overruns++;
 }
 
 namespace
@@ -527,8 +832,8 @@ void Engine::process (float* const* outputs, int numOutputs, int numSamples)
         stats.late += late;
     }
 
-    if (scratch.getNumSamples() < numSamples)
-        scratch.setSize (scratch.getNumChannels(), numSamples, false, true, true);
+    if (scratches[0].getNumSamples() < numSamples)
+        ensureScratch (2, numSamples);
     // F2.2: one strip per track (A2: numbered by Four Hands), its reverb send and the master.
     if (strips.getNumSamples() < numSamples)
     {
@@ -556,64 +861,39 @@ void Engine::process (float* const* outputs, int numOutputs, int numSamples)
     master.clear (0, numSamples);
     busIn.clear (0, numSamples);
 
+    // P3 (docs/audio-engine.md, 12): the instruments at once, on several cores, the heaviest of the
+    // last block first (the block lasts as long as its slowest core).
+    jobStart = start;
+    jobSamples = numSamples;
+    stripPtrs = strips.getArrayOfWritePointers();
+    sendPtrs = sends.getArrayOfWritePointers();
+    jobCount = 0;
     for (int s = 0; s < inUse; ++s)
-    {
-        auto* plugin = live[(size_t) s];
-        if (plugin == nullptr)
-            continue;
-        tick = juce::Time::getHighResolutionTicks();
-        const struct Charge
-        {
-            double& to;
-            juce::int64 from;
-            ~Charge() { to += msSince (from); }
-        } charge { blockStrip[(size_t) s], tick };
-        const auto channels = juce::jmax (plugin->getTotalNumInputChannels(), plugin->getTotalNumOutputChannels());
-        juce::AudioBuffer<float> buffer (scratch.getArrayOfWritePointers(), juce::jmin (channels, scratch.getNumChannels()), numSamples);
-        buffer.clear();
-        if (! paramLanes.empty())
-            applyPluginLanes (*plugin, {}, s, start);
-        plugin->processBlock (buffer, midi[(size_t) s]);
-        const auto outChannels = juce::jmin (plugin->getTotalNumOutputChannels(), buffer.getNumChannels());
-        if (outChannels == 0)
-            continue;
-        // The plugin's first pair goes to its track's strip; a mono plugin feeds both sides.
-        for (int c = 0; c < 2; ++c)
-            strips.addFrom (2 * s + c, 0, buffer, juce::jmin (c, outChannels - 1), 0, numSamples);
-    }
+        if (live[(size_t) s] != nullptr)
+            jobStrips[(size_t) jobCount++] = s;
+    sortJobs();
+    audioWorkers.run (jobCount, &Engine::instrumentJob, this);
     tick = juce::Time::getHighResolutionTicks();
     if (auto* sounds = static_cast<SoundFontSynth*> (live[(size_t) kSoundsSlot]))
         sounds->processSplit (soundsEvents, numSamples, strips.getArrayOfWritePointers(), sends.getArrayOfWritePointers(),
                               (r != nullptr ? masterIn : master).getWritePointer (0), (r != nullptr ? masterIn : master).getWritePointer (1));
 
     blockSounds = msSince (tick);
-    // Insert effects (F2.2 part C), then the delay that lines every strip up with the slowest one.
+    // Insert effects (F2.2 part C), then the delay that lines every strip up with the slowest one:
+    // every strip at once too (P3), after the built-in sounds have written theirs.
     const int comp = maxLatency.load();
+    jobCount = 0;
     for (int ch = 0; ch < inUse; ++ch)
     {
-        tick = juce::Time::getHighResolutionTicks();
-        const struct Charge
-        {
-            double& to;
-            juce::int64 from;
-            ~Charge() { to += msSince (from); }
-        } charge { blockStrip[(size_t) ch], tick };
-        float* L = strips.getWritePointer (2 * ch);
-        float* R = strips.getWritePointer (2 * ch + 1);
         auto* chain = chains[(size_t) ch].get();
-        int own = 0;
-        if (chain != nullptr && ! chain->inserts.empty())
-        {
-            runChain (*chain, L, R, numSamples);
-            own = chain->latency;
-        }
-        if (comp > own)
-        {
-            float* lines[3] = { L, R, sends.getWritePointer (ch) };
-            // The built-in sounds' own reverb send is delayed as much as the whole strip.
-            delays[(size_t) ch].process (lines, 3, numSamples, comp - own);
-        }
+        const int own = stripLatency[(size_t) ch].load();
+        if ((chain != nullptr && ! chain->inserts.empty()) || comp > own)
+            jobStrips[(size_t) jobCount++] = ch;
     }
+    sortJobs();
+    audioWorkers.run (jobCount, &Engine::chainJob, this);
+    for (int s = 0; s < inUse; ++s)
+        lastStripCost[(size_t) s] = blockStrip[(size_t) s];
 
     tick = juce::Time::getHighResolutionTicks();
     if (r != nullptr)
@@ -715,8 +995,12 @@ void Engine::playReference (float* const* outputs, int numOutputs, int numSample
 
 void Engine::scheduleTransport (double delaySeconds, const TransportPoint& point)
 {
+    scheduleTransportAt (position.load() + (juce::int64) std::llround (juce::jmax (0.0, delaySeconds) * sampleRate), point);
+}
+
+void Engine::scheduleTransportAt (juce::int64 at, const TransportPoint& point)
+{
     const juce::SpinLock::ScopedLockType sl (lock);
-    const auto at = position.load() + (juce::int64) std::llround (juce::jmax (0.0, delaySeconds) * sampleRate);
     pendingTransport.push_back ({ at, point });
 }
 
@@ -930,14 +1214,57 @@ void Engine::mixRouted (Routing& r, int inUse, int numSamples)
     }
 
     // The buses, each after those that feed it: chain, sends before the fader, fader, the rest.
+    // P3: by levels (a bus is one level past every bus that feeds it); the chains of a level run at
+    // once on the audio threads, then its faders and sends, in order, feed the next levels.
+    int levels = 0;
+    for (int b : r.order)
+        if (b < nb)
+            busLevel[(size_t) b] = 0;
+    for (int b : r.order)
+        if (b < nb)
+            for (const auto& e : r.edges[(size_t) b])
+                if (e.to >= 0 && e.to < nb)
+                {
+                    busLevel[(size_t) e.to] = juce::jmax (busLevel[(size_t) e.to], busLevel[(size_t) b] + 1);
+                    levels = juce::jmax (levels, busLevel[(size_t) e.to]);
+                }
+    busPtrs = busBuffers.getArrayOfWritePointers();
+    for (int level = 0; level <= levels; ++level)
+    {
+        jobCount = 0;
+        for (int b : r.order)
+            if (b < nb && busLevel[(size_t) b] == level)
+                if (auto* chain = chains[(size_t) (kBusChain + b)].get(); chain != nullptr && ! chain->inserts.empty())
+                    jobBuses[(size_t) jobCount++] = b;
+        audioWorkers.run (jobCount, &Engine::busChainJob, this);
+        busLevelRest (r, level, numSamples);
+    }
+    finishMix (r, numSamples);
+}
+
+void Engine::busLevelRest (Routing& r, int level, int numSamples)
+{
+    const int nb = r.busesInUse;
+    auto addTo = [this, numSamples] (int bus, const float* L, const float* R, float lvl) {
+        float* dL = bus >= 0 ? busBuffers.getWritePointer (2 * bus) : masterIn.getWritePointer (0);
+        float* dR = bus >= 0 ? busBuffers.getWritePointer (2 * bus + 1) : masterIn.getWritePointer (1);
+        if (lvl == 1.0f)
+        {
+            juce::FloatVectorOperations::add (dL, L, numSamples);
+            juce::FloatVectorOperations::add (dR, R, numSamples);
+        }
+        else if (lvl > 0.0f)
+        {
+            juce::FloatVectorOperations::addWithMultiply (dL, L, lvl, numSamples);
+            juce::FloatVectorOperations::addWithMultiply (dR, R, lvl, numSamples);
+        }
+    };
     for (int b : r.order)
     {
-        if (b >= nb)
+        if (b >= nb || busLevel[(size_t) b] != level)
             continue;
         float* L = busBuffers.getWritePointer (2 * b);
         float* R = busBuffers.getWritePointer (2 * b + 1);
-        if (auto* chain = chains[(size_t) (kBusChain + b)].get(); chain != nullptr && ! chain->inserts.empty())
-            runChain (*chain, L, R, numSamples);
         const auto& bm = busMix[(size_t) b];
         if (! bm.on)
         {
@@ -979,6 +1306,10 @@ void Engine::mixRouted (Routing& r, int inUse, int numSamples)
             if (! e.pre)
                 edge (e);
     }
+}
+
+void Engine::finishMix (Routing& r, int numSamples)
+{
     master.addFrom (0, 0, masterIn, 0, 0, numSamples);
     master.addFrom (1, 0, masterIn, 1, 0, numSamples);
     if (stemsOn)
@@ -1107,8 +1438,17 @@ void Engine::reindexLanes()
 
 void Engine::automate (const AutomationTarget& target, bool db, const std::vector<AutomationPoint>& points, bool reset)
 {
-    const juce::SpinLock::ScopedLockType sl (lock);
     const auto now = position.load();
+    std::vector<std::pair<juce::int64, double>> at;
+    at.reserve (points.size());
+    for (const auto& p : points)
+        at.push_back ({ now + (juce::int64) std::llround (juce::jmax (0.0, p.delay) * sampleRate), p.value });
+    automateAt (target, db, at, reset, now);
+}
+
+void Engine::automateAt (const AutomationTarget& target, bool db, const std::vector<std::pair<juce::int64, double>>& points, bool reset, juce::int64 resetAt)
+{
+    const juce::SpinLock::ScopedLockType sl (lock);
     int i = findLane (target);
     if (i < 0)
     {
@@ -1126,22 +1466,21 @@ void Engine::automate (const AutomationTarget& target, bool db, const std::vecto
     lane.db = db;
     if (reset)
     {
-        // What it is worth now stays as the line's start: a jump of the cursor glides, never clicks.
+        // What it is worth then stays as the line's start: a jump of the cursor glides, never clicks.
         if (! lane.points.empty() || lane.hasHeld)
         {
-            lane.held = lane.valueAt (now);
+            lane.held = lane.valueAt (resetAt);
             lane.hasHeld = true;
         }
         lane.points.clear();
     }
-    for (const auto& p : points)
+    for (const auto& [at, value] : points)
     {
-        const auto at = now + (juce::int64) std::llround (juce::jmax (0.0, p.delay) * sampleRate);
         auto it = std::lower_bound (lane.points.begin(), lane.points.end(), at, [] (const auto& q, juce::int64 s) { return q.first < s; });
         if (it != lane.points.end() && it->first == at)
-            it->second = p.value;
+            it->second = value;
         else
-            lane.points.insert (it, { at, p.value });
+            lane.points.insert (it, { at, value });
     }
 }
 
@@ -1544,6 +1883,7 @@ juce::String Engine::beginExport (double rate)
     exportCancelled = false;
     rateBeforeExport = sampleRate;
     blockBeforeExport = blockSize;
+    waitAheadIdle(); // P2: the protection's thread sees exportActive and stops
     // The device's callback goes first (removeAudioCallback waits for the block under way); then
     // every plugin is prepared again at the export's rate, as when the output changes, and runs in
     // non-realtime mode: a sampler loads each sample whole instead of streaming it from disk.
@@ -1558,6 +1898,8 @@ juce::String Engine::beginExport (double rate)
                     x->plugin->releaseResources();
     setNonRealtime (true);
     prepare (rate, 512);
+    // P4: at the export's rate a plugin may have another latency; the song lines up with it.
+    checkLatencies (false);
     {
         // The song starts at sample 0 with nothing pending and the transport stopped.
         const juce::SpinLock::ScopedLockType sl (lock);
@@ -1860,6 +2202,7 @@ void Engine::endExport()
         device.addAudioCallback (this);
     else if (rateBeforeExport > 0)
         prepare (rateBeforeExport, blockBeforeExport);
+    checkLatencies(); // P4: back at the device's rate, the plugins may say other latencies
 }
 
 // -----------------------------------------------------------------------------
@@ -1944,8 +2287,83 @@ void Engine::fillKeys (juce::int64 start, int numSamples)
     }
 }
 
-void Engine::runChain (Chain& chain, float* L, float* R, int n)
+void Engine::sortJobs()
 {
+    // Insertion sort, heaviest first: a few dozen strips, and no memory taken.
+    for (int i = 1; i < jobCount; ++i)
+        for (int j = i; j > 0 && lastStripCost[(size_t) jobStrips[(size_t) j - 1]] < lastStripCost[(size_t) jobStrips[(size_t) j]]; --j)
+            std::swap (jobStrips[(size_t) j - 1], jobStrips[(size_t) j]);
+}
+
+namespace
+{
+/** Adds the time it lives to `to` (each strip is charged by one thread at a time). */
+struct Charge
+{
+    double& to;
+    juce::int64 from = juce::Time::getHighResolutionTicks();
+    ~Charge() { to += msSince (from); }
+};
+} // namespace
+
+void Engine::instrumentJob (void* context, int index, int worker)
+{
+    auto& e = *static_cast<Engine*> (context);
+    const int s = e.jobStrips[(size_t) index];
+    auto* plugin = e.live[(size_t) s];
+    if (plugin == nullptr)
+        return;
+    const Charge charge { e.blockStrip[(size_t) s] };
+    const int numSamples = e.jobSamples;
+    auto& scratch = e.scratches[(size_t) worker];
+    const auto channels = juce::jmax (plugin->getTotalNumInputChannels(), plugin->getTotalNumOutputChannels());
+    juce::AudioBuffer<float> buffer (scratch.getArrayOfWritePointers(), juce::jmin (channels, scratch.getNumChannels()), numSamples);
+    buffer.clear();
+    if (! e.paramLanes.empty())
+        e.applyPluginLanes (*plugin, {}, s, e.jobStart);
+    plugin->processBlock (buffer, e.midi[(size_t) s]);
+    const auto outChannels = juce::jmin (plugin->getTotalNumOutputChannels(), buffer.getNumChannels());
+    if (outChannels == 0)
+        return;
+    // The plugin's first pair goes to its track's strip; a mono plugin feeds both sides.
+    for (int c = 0; c < 2; ++c)
+        juce::FloatVectorOperations::add (e.stripPtrs[2 * s + c], buffer.getReadPointer (juce::jmin (c, outChannels - 1)), numSamples);
+}
+
+void Engine::chainJob (void* context, int index, int worker)
+{
+    auto& e = *static_cast<Engine*> (context);
+    const int ch = e.jobStrips[(size_t) index];
+    const Charge charge { e.blockStrip[(size_t) ch] };
+    const int numSamples = e.jobSamples;
+    float* L = e.stripPtrs[2 * ch];
+    float* R = e.stripPtrs[2 * ch + 1];
+    auto* chain = e.chains[(size_t) ch].get();
+    if (chain != nullptr && ! chain->inserts.empty())
+        e.runChain (*chain, L, R, numSamples, worker);
+    // P4: the instrument's latency counts too (docs/audio-engine.md, 14).
+    const int own = e.stripLatency[(size_t) ch].load();
+    if (const int comp = e.maxLatency.load(); comp > own)
+    {
+        float* lines[3] = { L, R, e.sendPtrs[ch] };
+        // The built-in sounds' own reverb send is delayed as much as the whole strip.
+        e.delays[(size_t) ch].process (lines, 3, numSamples, comp - own);
+    }
+}
+
+void Engine::busChainJob (void* context, int index, int worker)
+{
+    auto& e = *static_cast<Engine*> (context);
+    const int b = e.jobBuses[(size_t) index];
+    float* const* ptrs = e.busPtrs;
+    if (auto* chain = e.chains[(size_t) (kBusChain + b)].get(); chain != nullptr && ! chain->inserts.empty())
+        e.runChain (*chain, ptrs[2 * b], ptrs[2 * b + 1], e.jobSamples, worker);
+}
+
+void Engine::runChain (Chain& chain, float* L, float* R, int n, int worker)
+{
+    auto& scratch = scratches[(size_t) worker];
+    auto& noMidi = noMidis[(size_t) worker];
     // The song's tempo, for the delay's note values (120 until Four Hands sends the transport).
     const double bpm = transport.info.getBpm().orFallback (120.0);
     for (auto& x : chain.inserts)
@@ -2090,8 +2508,8 @@ std::vector<std::pair<juce::String, juce::String>> Engine::setChain (int strip, 
     for (int s = 0; s < kStrips; ++s)
     {
         const auto& c = s == index ? next : chains[(size_t) s];
-        if (c != nullptr)
-            most = juce::jmax (most, c->latency);
+        // P4: the instrument's own latency counts as much as its effects'.
+        most = juce::jmax (most, (c != nullptr ? c->latency : 0) + instrumentLatency (s));
     }
     if (index < kStrips)
         touch (index);
@@ -2106,8 +2524,7 @@ std::vector<std::pair<juce::String, juce::String>> Engine::setChain (int strip, 
             }
     {
         const juce::SpinLock::ScopedLockType sl (lock);
-        if (scratch.getNumChannels() < channels)
-            scratch.setSize (channels, blockSize, false, true, true);
+        ensureScratch (channels, blockSize);
         for (auto& [s, line] : longer)
             std::swap (delays[(size_t) s], line);
         chains[(size_t) index] = next->inserts.empty() ? nullptr : next;
@@ -2131,6 +2548,8 @@ std::vector<std::pair<juce::String, juce::String>> Engine::setChain (int strip, 
     // Parte D: a bus's latency, or the tracks', moves the compensation of the buses.
     if (hasRouting)
         rebuildRouting();
+    // P4: each strip's own latency, and Four Hands hears of the new total.
+    checkLatencies();
     // What left the chain is released here, out of the audio lock (its window first).
     return problems;
 }
@@ -2152,6 +2571,10 @@ void Engine::ensureDelays()
 
 void Engine::timerTick()
 {
+    // P4: latencies four times a second; the system's output every two seconds, as before.
+    checkLatencies();
+    if (++timerTicks % 8 != 0)
+        return;
     checkDefaultOutput (true);
     // A track that started to sound after the last chain change gets its delay line here.
     ensureDelays();
@@ -2164,6 +2587,85 @@ int Engine::chainLatency (int strip) const
     if (index >= kBusChain + kBuses || chains[(size_t) index] == nullptr)
         return 0;
     return chains[(size_t) index]->latency;
+}
+
+int Engine::instrumentLatency (int strip) const
+{
+    if (! juce::isPositiveAndBelow (strip, kStrips) || slots[(size_t) strip] == nullptr)
+        return 0;
+    return juce::jmax (0, slots[(size_t) strip]->getLatencySamples());
+}
+
+int Engine::pluginLatency() const
+{
+    int total = maxLatency.load();
+    if (const auto r = routing; r != nullptr)
+        total += r->masterInDelay;
+    return total + chainLatency (-1);
+}
+
+bool Engine::checkLatencies (bool notify)
+{
+    // P4 (docs/audio-engine.md, 14). Plugins say a new latency whenever they like (a preset, an
+    // oversampling setting, Ozone's modules); before this, it was read only when an effect was put in.
+    bool changed = false;
+    for (size_t i = 0; i < chains.size(); ++i)
+    {
+        auto& chain = chains[i];
+        if (chain == nullptr)
+            continue;
+        int sum = 0;
+        for (const auto& x : chain->inserts)
+            sum += x->latency();
+        if (sum != chain->latency)
+        {
+            const juce::SpinLock::ScopedLockType sl (lock);
+            chain->latency = sum;
+            changed = true;
+        }
+    }
+    int most = 0, slowest = -1;
+    for (int s = 0; s < kStrips; ++s)
+    {
+        const auto& chain = chains[(size_t) s];
+        const int own = (chain != nullptr ? chain->latency : 0) + instrumentLatency (s);
+        if (stripLatency[(size_t) s].load() != own)
+        {
+            stripLatency[(size_t) s].store (own);
+            changed = true;
+        }
+        if (own > most)
+        {
+            most = own;
+            slowest = s;
+        }
+    }
+    if (most != maxLatency.load())
+    {
+        std::vector<std::pair<int, DelayLine>> longer;
+        for (int s = 0; s < used.load(); ++s)
+            if (delays[(size_t) s].size() < most + 1)
+            {
+                longer.emplace_back (s, DelayLine());
+                longer.back().second.setSize (most);
+            }
+        const juce::SpinLock::ScopedLockType sl (lock);
+        for (auto& [s, line] : longer)
+            std::swap (delays[(size_t) s], line);
+        maxLatency.store (most);
+        changed = true;
+    }
+    slowestStrip = slowest;
+    if (changed && hasRouting)
+        rebuildRouting();
+    const int total = pluginLatency();
+    if (notify && ! exportActive.load() && total != reportedPluginLatency)
+    {
+        reportedPluginLatency = total;
+        if (onLatencyChanged)
+            onLatencyChanged (latencySeconds(), pluginLatencySeconds(), slowestStrip);
+    }
+    return changed;
 }
 
 std::shared_ptr<Insert> Engine::findInsert (const juce::String& id) const

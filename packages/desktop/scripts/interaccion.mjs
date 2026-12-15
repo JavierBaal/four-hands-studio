@@ -165,6 +165,49 @@ check("loop button on creates one (section under the cursor)", JSON.stringify((a
 await page.locator('.topbar button[aria-label="Loop"]').click();
 await settle();
 
+// 11a. The start point (13/12/2026): its mark on the bar ruler is dragged (to the nearest grid line)
+// without drawing a loop; the arrangement's strip places it with a click and moves it with a drag.
+check("start mark on the bar ruler", (await page.locator(".rrow.bars .startmark").count()) === 1);
+check("start mark on the arrangement strip", (await page.locator(".lanes .startstrip .startmark").count()) === 1);
+{
+  const from = (await song()).context.cursor;
+  await page.mouse.move(X(from) + 2, bars.y + 12);
+  await page.mouse.down();
+  await page.mouse.move(X(5 * BAR + 30), bars.y + 12, { steps: 5 });
+  await page.mouse.up();
+  await settle();
+  check("start mark dragged on the bar ruler", (await song()).context.cursor === 5 * BAR, (await song()).context.cursor);
+  check("dragging the start mark draws no loop", (await song()).context.loop === null, JSON.stringify((await song()).context.loop));
+  const strip = await page.locator(".lanes .startstrip").boundingBox();
+  const startTick0 = await page.evaluate(() => window.fhTest.view.state.startTick);
+  await page.mouse.click(strip.x + strip.width * 0.1, strip.y + strip.height / 2);
+  await settle();
+  const clicked = (await song()).context.cursor;
+  check("click on the arrangement strip places the start point", clicked !== 5 * BAR && clicked % 240 === 0, clicked);
+  await page.mouse.move(strip.x + strip.width * 0.1, strip.y + strip.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(strip.x + strip.width * 0.3, strip.y + strip.height / 2, { steps: 5 });
+  const during = (await song()).context.cursor;
+  await page.mouse.up();
+  await settle();
+  const dragged = (await song()).context.cursor;
+  check("drag on the arrangement strip moves the start point with the mouse", during > clicked && dragged > clicked && dragged % 240 === 0, `${clicked} → ${during} → ${dragged}`);
+  check("the strip does not move the piano roll's view", (await page.evaluate(() => window.fhTest.view.state.startTick)) === startTick0);
+  // Playing, placing the start point goes on playing from there (as in Studio One).
+  await page.evaluate(() => window.fhTest.audio.player.play(0));
+  await page.mouse.click(X(3 * BAR + 10), bars.y + 10);
+  await settle();
+  const jump = await page.evaluate(() => {
+    const p = window.fhTest.audio.player;
+    const r = { playing: p.playing, from: p.startTick };
+    window.fhTest.audio.stop();
+    return r;
+  });
+  check("playing, the start point placed on the ruler plays from there", jump.playing && jump.from === 3 * BAR, JSON.stringify(jump));
+  await page.mouse.click(X(2 * BAR + 500), bars.y + 10); // back where the tests after expect it
+  await settle();
+}
+
 // 11b. Velocity lane: a freehand curve over the organ's bars of bar 1–2 (no selection).
 await page.keyboard.press("Escape");
 await settle();
@@ -536,6 +579,26 @@ await page.getByRole("button", { name: "Ajustes", exact: true }).click();
 await page.locator('.setnavb[data-section="sound"]').click();
 await settle();
 check("help card", (await page.locator(".soundshelp a").count()) === 3);
+// P2 (docs/audio-engine.md, 13): protection against dropouts, Media by default; a choice sticks.
+check("protection has four levels, Media chosen", (await page.locator(".protect .protlist .expopt").count()) === 4 && (await page.locator('.protlist [data-protection="medium"][aria-checked="true"]').count()) === 1);
+await page.locator('.protlist [data-protection="high"]').click();
+await settle();
+check("choosing Alta marks it alone", (await page.locator('.protect .protlist [aria-checked="true"]').getAttribute("data-protection")) === "high");
+check("protection texts name no other program", !/Studio One|Reaper|Ableton|Cubase/i.test(await page.locator(".protect").innerText()));
+await page.locator('.protlist [data-protection="medium"]').click();
+await settle();
+// P5 (docs/audio-engine.md, 15): the output, shared by default; exclusive lets you choose block and rate.
+check("output block: the system's output first, then four", (await page.locator("#out-device option").count()) === 5 && (await page.locator("#out-device").inputValue()) === "");
+check("output: shared chosen, block and rate set by Windows", (await page.locator('.outblock [data-output-mode="shared"][aria-checked="true"]').count()) === 1 && (await page.locator("#out-buffer").isDisabled()) && (await page.locator("#out-rate").isDisabled()));
+await page.locator('.outblock [data-output-mode="exclusive"]').click();
+await settle();
+check("exclusive: block and rate to choose", !(await page.locator("#out-buffer").isDisabled()) && !(await page.locator("#out-rate").isDisabled()) && (await page.locator("#out-buffer option").count()) === 5);
+await page.locator("#out-buffer").selectOption("256");
+await settle();
+check("a block of 256 is kept", (await page.locator("#out-buffer").inputValue()) === "256" && /5,3 ms/.test(await page.locator(".outblock").innerText()));
+check("output texts name no other program", !/Studio One|Reaper|Ableton|Cubase|Kontakt/i.test(await page.locator(".outblock").innerText()));
+await page.locator('.outblock [data-output-mode="shared"]').click();
+await settle();
 await page.keyboard.press("Escape");
 check("help card closes", (await page.locator(".soundshelp").count()) === 0);
 

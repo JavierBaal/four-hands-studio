@@ -176,8 +176,8 @@ Claude Desktop asks for permission the first time each tool is used. "Allow alwa
 
 - **The native audio engine** ([audio-engine.md](audio-engine.md)) plays everything when it is available: VST3 instruments, the built-in SoundFont sounds (TinySoundFont, with voices modelled on SpessaSynth), effects, buses and the master, on WASAPI on Windows.
 - **The window keeps a SoundFont synthesizer** (SpessaSynth, Apache-2.0) inside its own AudioWorklet, with a queue of events stamped in samples. It is the fallback when the engine is not there.
-- **Scheduling:** the window's player sends the notes of the next ~200 ms ahead; the worklet or the engine plays them at the exact sample. The tempo does not depend on the window being busy drawing.
-- **What the AI writes sounds when playback reaches it:** the player reads the song replica at every window, so a new note ahead of the cursor plays by itself.
+- **Scheduling:** the engine plays the song on its own clock (since 12/12/2026, [audio-engine.md](audio-engine.md), 11): when playback starts the window gives it the whole song in its seconds, and the engine's sequencer places each event at its sample 200 ms ahead; the cursor follows where the engine says the song is. Whatever does not sound in the engine (the window's synth, tracks sent to another program by MIDI) the window's player still sends ~200 ms ahead, as all of it was before. Neither depends on the window being busy drawing.
+- **What the AI writes sounds when playback reaches it:** the player reads the song replica every 25 ms; when it changed, the engine gets the song again (at most every 60 ms) and plays the new one from where it is, so a new note ahead of the cursor plays by itself.
 - **The MIDI keyboard always sounds**, recording or not, playing or stopped. When recording, the main process also receives the take.
 - **MIDI output:** any track can send its notes out through a MIDI port instead (for example to a DAW through a virtual port).
 

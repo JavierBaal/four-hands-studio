@@ -467,7 +467,7 @@ export function KeyRuler({ song, v, t }: RulerProps) {
   );
 }
 
-export function BarRuler({ song, v }: Omit<RulerProps, "t">) {
+export function BarRuler({ song, v, t }: RulerProps) {
   const bar = barTicks(song.meter);
   const barPx = bar * v.pxPerTick;
   const every = barPx >= 28 ? 1 : barPx >= 14 ? 2 : barPx >= 7 ? 4 : 8;
@@ -476,6 +476,7 @@ export function BarRuler({ song, v }: Omit<RulerProps, "t">) {
   const labels: number[] = [];
   for (let b = first; b <= last; b++) if ((b - 1) % every === 0) labels.push(b);
   const loop = song.context.loop;
+  const cursorX = tickToX(v, song.context.cursor);
   return (
     <>
       {labels.map((b) => (
@@ -484,6 +485,8 @@ export function BarRuler({ song, v }: Omit<RulerProps, "t">) {
         </span>
       ))}
       {loop && <span className="loopband" style={{ left: tickToX(v, loop.start), width: (loop.end - loop.start) * v.pxPerTick }} />}
+      {/* The start point (13/12/2026): its mark is grabbed and dragged (editor.ts, the bar ruler). */}
+      {cursorX >= 0 && cursorX <= v.width && <span className="startmark" style={{ left: cursorX }} title={t("startMark")} />}
     </>
   );
 }

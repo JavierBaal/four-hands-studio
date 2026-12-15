@@ -5,7 +5,7 @@
  * and splits by track (A2: by the track's strip, `ev.strip`, or its channel without one). Program changes never go out (they would change the preset loaded in the
  * other program); notes, pedal, expression, modulation, volume, pan and reverb send do.
  */
-import { type EngineAutomationLane, type EngineMidiEvent, type EngineTransportPoint, SOUNDS_SLOT } from "../shared/engine.js";
+import { type EngineAutomationLane, type EngineMidiEvent, type EnginePlan, type EnginePlay, type EngineTransportPoint, SOUNDS_SLOT } from "../shared/engine.js";
 import type { SynthEvent } from "../shared/messages.js";
 
 /** What the player plays through: the synth itself, or this router around it. */
@@ -24,6 +24,32 @@ export interface SoundOut {
   transport?(points: TransportAt[]): void;
   /** The mix automation (F2.4); only the engine needs it. */
   automation?(lanes: AutomationAt[]): void;
+  /** P1: the engine's sequencer, when the engine can play the song on its own clock (else null). */
+  sequencer?(): EngineSequencer | null;
+}
+
+/** Where a strip sounds in the engine: through its plugin, in the built-in sounds, or not there. */
+export type EngineSide = "plugin" | "sounds" | null;
+
+/**
+ * P1 (12/12/2026, docs/audio-engine.md, 11): the engine plays the song on its own clock. While it
+ * does, the router leaves out of the window's batches everything the engine plays by itself (its
+ * notes, transport and automation); the rest (another program by MIDI, the window's synth) goes on
+ * as before.
+ */
+export interface EngineSequencer {
+  where(strip: number): EngineSide;
+  play(message: EnginePlay): void;
+  update(plan: EnginePlan): void;
+  /** Stops it and silences the engine (the next panic leaves the engine alone: it is done). */
+  stop(): void;
+  /**
+   * Seconds the engine starts after the window for both to be heard together: the window's synth
+   * leaves the speakers `delayMs` late, the engine `latency` late.
+   */
+  shift(): number;
+  /** Seconds from the engine's position to its speakers. */
+  latency(): number;
 }
 
 /** A MIDI output port (Web MIDI's MIDIOutput has this shape). */
@@ -79,6 +105,10 @@ export interface EnginePort {
   panic(): void;
   /** Seconds from the engine receiving a note to its speakers. */
   latency(): number;
+  /** P1: the engine's sequencer (only when its hello says it has one). */
+  play?(message: EnginePlay): void;
+  planUpdate?(plan: EnginePlan): void;
+  playStop?(): void;
 }
 
 /** Volume, pan and reverb send: the engine's strip does them for a plugin (F2.2, 03/11/2026). */
@@ -139,7 +169,43 @@ export interface RouterOptions {
 type Side = "inner" | "port" | "engine" | "builtin";
 
 export class SoundRouter implements SoundOut {
+  /** P1: the engine's sequencer plays the song now: the window leaves the engine's part out. */
+  private planned = false;
+  /** Its stop already silenced the engine: the panic that follows leaves it alone. */
+  private engineSilenced = false;
+
   constructor(private readonly options: RouterOptions) {}
+
+  /** Where a strip sounds in the engine, decided as `side` decides each event. */
+  private engineSide(strip: number): EngineSide {
+    if (this.options.plugin?.().has(strip)) return "plugin";
+    if (this.options.external().has(strip)) return null;
+    return this.options.builtin?.() ? "sounds" : null;
+  }
+
+  sequencer(): EngineSequencer | null {
+    const engine = this.options.engine?.() ?? this.options.builtin?.() ?? null;
+    if (!engine?.play || !engine.planUpdate || !engine.playStop) return null;
+    return {
+      where: (strip) => this.engineSide(strip),
+      play: (message) => {
+        this.planned = true;
+        this.engineSilenced = false;
+        engine.play!(message);
+      },
+      update: (plan) => {
+        if (this.planned) engine.planUpdate!(plan);
+      },
+      stop: () => {
+        if (!this.planned) return;
+        this.planned = false;
+        this.engineSilenced = true;
+        engine.playStop!();
+      },
+      shift: () => (this.options.delayMs?.() ?? 0) / 1000 - engine.latency(),
+      latency: () => engine.latency(),
+    };
+  }
 
   get ctx(): { readonly currentTime: number } {
     return this.options.inner.ctx;
@@ -186,6 +252,8 @@ export class SoundRouter implements SoundOut {
     const engineShift = delay / 1000 - (engine?.latency() ?? 0);
     for (const e of events) {
       const side = this.side(e.ev);
+      // The engine's sequencer has these already, at their samples.
+      if (this.planned && (side === "engine" || side === "builtin")) continue;
       if (side === "inner") {
         inside.push(e);
         continue;
@@ -213,6 +281,7 @@ export class SoundRouter implements SoundOut {
    * beat 9» exactly when the notes of beat 9 reach it.
    */
   transport(points: TransportAt[]): void {
+    if (this.planned) return;
     const engine = this.options.engine?.() ?? this.options.builtin?.() ?? null;
     if (!engine?.transport || points.length === 0) return;
     const nowSec = this.ctx.currentTime;
@@ -222,6 +291,7 @@ export class SoundRouter implements SoundOut {
 
   /** The automation goes like the transport: with the notes' shift, so a fade starts with its bar. */
   automation(lanes: AutomationAt[]): void {
+    if (this.planned) return;
     const engine = this.options.engine?.() ?? this.options.builtin?.() ?? null;
     if (!engine?.automation || lanes.length === 0) return;
     const nowSec = this.ctx.currentTime;
@@ -233,7 +303,9 @@ export class SoundRouter implements SoundOut {
 
   panic(): void {
     this.options.inner.panic();
-    this.options.engine?.()?.panic();
+    // Sixteen "all notes off" to every Kontakt twice cost a block several times its budget (09/11/2026).
+    if (!this.engineSilenced) this.options.engine?.()?.panic();
+    this.engineSilenced = false;
     const port = this.options.port();
     if (!port) return;
     for (const ch of (this.options.externalChannels ?? this.options.external)()) for (const bytes of silenceBytes(ch)) port.send(bytes);

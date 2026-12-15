@@ -5,6 +5,7 @@ import net from "node:net";
 const arg = (name) => process.argv[process.argv.indexOf(name) + 1];
 const token = arg("--token");
 const MAGIC = 0xf2b49e2c;
+let output = { type: "Windows Audio", device: "", buffer: 441, problem: "" };
 let midi = 0;
 // Plugins talk a lot (Kontakt's memory messages): only the first lines may reach the log.
 for (let i = 0; i < 20; i++) console.log(`plugin noise ${i}`);
@@ -37,7 +38,7 @@ const server = net.createServer((socket) => {
       }
       switch (m.type) {
         case "hello":
-          send({ type: "hello", version: 1, device: "Fake · 48000 Hz", sampleRate: 48000, latency: 0.02, sounds: true, soundsSlot: 512, strips: 512, buses: 128 });
+          send({ type: "hello", version: 1, device: "Fake · 48000 Hz", sampleRate: 48000, latency: 0.02, sounds: true, soundsSlot: 512, strips: 512, buses: 128, protection: true, cores: 8, audioThreads: 7, outputs: true });
           break;
         case "scan":
           send({ type: "scanning", file: "/vst3/Fake.vst3", progress: 0.5 });
@@ -62,6 +63,30 @@ const server = net.createServer((socket) => {
         case "device":
           // Test only: as if Windows had switched its output.
           send({ type: "event", event: "deviceChanged", device: "Fake · Auriculares · 48000 Hz", latency: 0.015, deviceError: "" });
+          break;
+        case "outputs":
+        case "setOutput": {
+          // P5: two modes and two outputs; "Desenchufados" does not open and the shared default comes back.
+          if (m.type === "setOutput") output = m.device === "Desenchufados" ? { type: "Windows Audio", device: "", buffer: 441, problem: "There is no output called Desenchufados" } : { type: m.outputType, device: m.device, buffer: m.buffer || 441, problem: "" };
+          const buffer = output.buffer;
+          send({
+            type: m.type === "outputs" ? "outputs" : "outputSet",
+            problem: m.type === "setOutput" ? output.problem : undefined,
+            types: [
+              { type: "Windows Audio", devices: ["Line (Realphones System-Wide)", "Headphone (Realtek(R) Audio)"], default: 0 },
+              { type: "Windows Audio (Exclusive Mode)", devices: ["Line (Realphones System-Wide)", "Headphone (Realtek(R) Audio)"], default: 0 },
+            ],
+            current: { type: output.type, follow: !output.device, device: output.device || "Line (Realphones System-Wide)", rate: 44100, buffer, rates: [44100, 48000], buffers: [256, 441], outputLatency: buffer / 44100, protection: 0, plugins: 0, latency: buffer / 44100, error: "", text: `${output.type} · ${output.device || "Line (Realphones System-Wide)"} · 44100 Hz · ${buffer} samples` },
+          });
+          break;
+        }
+        case "pluginLatency":
+          // Test only: as if Ozone had turned on a module with look-ahead (P4).
+          send({ type: "event", event: "latencyChanged", latency: 0.02 + Number(m.seconds), plugins: Number(m.seconds), slowest: 3 });
+          break;
+        case "setProtection":
+          // P2: the device's 20 ms plus the protection.
+          send({ type: "protectionSet", latency: 0.02 + Number(m.ms) / 1000 });
           break;
         case "stats":
           send({ type: "stats", blocks: midi, maxLoad: 0.3, avgLoad: 0.2, late: 0, overruns: 0, xruns: -1 });

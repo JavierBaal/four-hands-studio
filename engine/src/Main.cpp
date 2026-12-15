@@ -18,6 +18,8 @@
 #include "Link.h"
 #include "SoundFontSynth.h"
 #include "Effects.h"
+#include "SequencerTest.h"
+#include "ParallelTest.h"
 #include "TruePeak.h"
 
 #include <cmath>
@@ -1429,6 +1431,15 @@ int selfTest (const juce::String& folder)
     }
     exportDir.deleteRecursively();
 
+    if (const auto seq = fh::sequencerSelfTest(); seq != 0)
+        return seq;
+    if (const auto par = fh::parallelSelfTest(); par != 0)
+        return par;
+    if (const auto pro = fh::protectionSelfTest(); pro != 0)
+        return pro;
+    if (const auto lat = fh::latencySelfTest(); lat != 0)
+        return lat;
+
     std::cout << "OK" << std::endl;
     return 0;
 }
@@ -1767,6 +1778,34 @@ public:
             quit();
             return;
         }
+        if (args.contains ("--parallel-test"))
+        {
+            auto code = fh::parallelSelfTest();
+            if (code == 0)
+                code = fh::protectionSelfTest();
+            if (code == 0)
+                code = fh::latencySelfTest();
+            std::cout << (code == 0 ? "OK" : "FAIL") << std::endl;
+            setApplicationReturnValue (code);
+            quit();
+            return;
+        }
+        if (const int i = args.indexOf ("--parallel-bench"); i >= 0)
+        {
+            const int tracks = i + 1 < args.size() ? args[i + 1].unquoted().getIntValue() : 16;
+            const double burn = i + 2 < args.size() ? args[i + 2].unquoted().getDoubleValue() : 500.0;
+            setApplicationReturnValue (fh::parallelBench (tracks > 0 ? tracks : 16, burn > 0 ? burn : 500.0));
+            quit();
+            return;
+        }
+        if (args.contains ("--sequencer-test"))
+        {
+            const auto code = fh::sequencerSelfTest();
+            std::cout << (code == 0 ? "OK" : "FAIL") << std::endl;
+            setApplicationReturnValue (code);
+            quit();
+            return;
+        }
         if (args.contains ("--selftest"))
         {
             const auto code = selfTest (argAfter (args, "--selftest"));
@@ -1803,6 +1842,17 @@ public:
             o->setProperty ("deviceError", engine->deviceError());
             link->notify (juce::var (o));
         });
+        // P4 (docs/audio-engine.md, 14): a plugin changed its latency; the tracks are lined up again
+        // and Four Hands moves its cursor, its metronome and its recording with it.
+        engine->onLatencyChanged = [this] (double latency, double plugins, int slowest) {
+            auto* o = new juce::DynamicObject();
+            o->setProperty ("type", "event");
+            o->setProperty ("event", "latencyChanged");
+            o->setProperty ("latency", latency);
+            o->setProperty ("plugins", plugins);
+            o->setProperty ("slowest", slowest);
+            link->notify (juce::var (o));
+        };
         startedAt = juce::Time::getMillisecondCounter();
         startTimer (1000);
     }

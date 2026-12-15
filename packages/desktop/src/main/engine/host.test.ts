@@ -1,3 +1,4 @@
+import type { OutputSetting } from "../../shared/engine.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -87,6 +88,55 @@ describe("engine host (test S2)", () => {
     expect(h.current).toMatchObject({ state: "ready", device: "Fake · Auriculares · 48000 Hz", latency: 0.015, generation: 1 });
     expect(statuses.at(-1)?.device).toBe("Fake · Auriculares · 48000 Hz");
     expect(log.find((e) => e.type === "engine_device_changed")).toMatchObject({ device: "Fake · Auriculares · 48000 Hz", latency: 0.015 });
+    h.stop();
+    await new Promise((r) => setTimeout(r, 300));
+  });
+
+  it("opens the chosen output before anything plays, and says why one did not open (P5)", async () => {
+    const { h, statuses, log } = host();
+    (h as unknown as { options: { output: () => OutputSetting } }).options.output = () => ({ mode: "exclusive", device: "Headphone (Realtek(R) Audio)", rate: 0, buffer: 256 });
+    await h.start();
+    expect(statuses.filter((s) => s.state === "ready")).toHaveLength(1);
+    expect(h.current.latency).toBeCloseTo(256 / 44100);
+    expect(h.current.device).toBe("Windows Audio (Exclusive Mode) · Headphone (Realtek(R) Audio) · 44100 Hz · 256 samples");
+    expect(log.find((e) => e.type === "engine_output")).toMatchObject({ mode: "exclusive", opened: "Headphone (Realtek(R) Audio)", bufferNow: 256 });
+    const info = await h.setOutput({ mode: "shared", device: "Desenchufados", rate: 0, buffer: 0 });
+    expect(info).toMatchObject({ problem: "There is no output called Desenchufados", device: "Line (Realphones System-Wide)", modes: ["shared", "exclusive"] });
+    expect(info!.devices).toEqual(["Line (Realphones System-Wide)", "Headphone (Realtek(R) Audio)"]);
+    expect(h.current.latency).toBeCloseTo(441 / 44100);
+    h.stop();
+    await new Promise((r) => setTimeout(r, 300));
+  });
+
+  it("follows a plugin that changes its latency: the cursor's latency and the log (P4)", async () => {
+    const { h, log } = host();
+    (h as unknown as { options: { onEvent: (e: Record<string, unknown>) => void } }).options.onEvent = (e) =>
+      h.latencyChanged(Number(e.latency), Number(e.plugins), Number(e.slowest));
+    await h.start();
+    h.send({ type: "pluginLatency", seconds: 0.0425 });
+    await new Promise((r) => setTimeout(r, 100));
+    expect(h.current.latency).toBeCloseTo(0.0625);
+    expect(h.current.pluginLatency).toBeCloseTo(0.0425);
+    expect(log.find((e) => e.type === "engine_latency")).toMatchObject({ pluginsMs: 42.5, slowest: 3 });
+    h.stop();
+    await new Promise((r) => setTimeout(r, 300));
+  });
+
+  it("works the song ahead as set before anything plays, and changes it while running (P2, protection)", async () => {
+    const { h, statuses, log } = host();
+    let ms = 60;
+    (h as unknown as { options: { protectionMs: () => number } }).options.protectionMs = () => ms;
+    await h.start();
+    // The first ready status already carries the protection's latency: no jump in the cursor.
+    expect(statuses.filter((s) => s.state === "ready")).toHaveLength(1);
+    expect(h.current).toMatchObject({ state: "ready", protection: true, protectionMs: 60, cores: 8, audioThreads: 7 });
+    expect(h.current.latency).toBeCloseTo(0.08);
+    expect(log.find((e) => e.type === "engine_ready")).toMatchObject({ protectionMs: 60, cores: 8 });
+    ms = 0;
+    await h.setProtection(0);
+    expect(h.current.latency).toBeCloseTo(0.02);
+    expect(h.current.protectionMs).toBe(0);
+    expect(log.find((e) => e.type === "engine_protection")).toMatchObject({ ms: 0 });
     h.stop();
     await new Promise((r) => setTimeout(r, 300));
   });

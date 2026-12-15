@@ -21,12 +21,13 @@ import { connectClaude, findMcpb } from "./ai/connect.js";
 import { type SessionOptions, SongSession } from "./session.js";
 import { DEMO_FILE, copyDemo } from "./demo.js";
 import { PluginWatch } from "./plugin-watch.js";
+import { LoadedPlugins } from "./loaded-plugins.js";
 import type { PluginStates, Song } from "@fourhands/core";
 import { SoundLibrary } from "./sound-library.js";
 import { LibraryCatalogFile } from "./library-catalog.js";
 import { EngineHost } from "./engine/host.js";
 import { type EngineLevels, type EngineLoad, engineLoad } from "../shared/mix.js";
-import type { EngineLoadResult, EngineMidiEvent, EnginePlugin, EngineSoundsResult } from "../shared/engine.js";
+import { PROTECTION_LEVELS, outputSetting, protectionLevel, type OutputSetting, type EngineLoadResult, type EngineMidiEvent, type EnginePlugin, type EngineSoundsResult, type ProtectionLevel } from "../shared/engine.js";
 import { CATEGORIES, RECENT_MAX, type SoundCategory, type SoundPrefs } from "../shared/sound-catalog.js";
 import { Worker } from "node:worker_threads";
 import { EXPORT_TAIL_SECONDS, type ExportDefaults, type ExportProgress, type ExportRequest, type ExportResult, type StemRequest, type WavQuality, WAV_QUALITIES } from "../shared/export.js";
@@ -105,6 +106,10 @@ interface Settings {
    * something sounds wrong. With no engine built they play in the window either way.
    */
   builtinSounds?: "engine" | "app";
+  /** P2 (14/12/2026, docs/audio-engine.md, 13): how far ahead the engine works the song. */
+  protection?: ProtectionLevel;
+  /** P5 (15/12/2026, docs/audio-engine.md, 15): the output the engine plays through. */
+  output?: OutputSetting;
   /** Ajustes > Tu nombre (F2.4): the artist written in exported files. */
   userName?: string;
   /** The export window as it was left (F2.4). No folder: the default one. */
@@ -182,6 +187,8 @@ function engineHost(): EngineHost {
     },
     cacheFile: path.join(dataDir(), "motor", "plugins.xml"),
     log: appendLog,
+    protectionMs: () => PROTECTION_LEVELS[protectionLevel(readSettings().protection)],
+    output: () => outputSetting(readSettings().output),
     onStatus: (status) => {
       // A bank the engine was loading when it stopped will never arrive: say so now, so the
       // window asks the new engine (it waited a minute and gave up on the new one too, 03/11/2026).
@@ -190,12 +197,20 @@ function engineHost(): EngineHost {
           soundsWaiting.delete(key);
           resolve({ ok: false, error: "The engine stopped" });
         }
+      // An engine that stopped plays nothing any more; a new one has not been told to.
+      if (status.state !== "ready") enginePlaying = false;
       win?.webContents.send(CH.engineStatusChanged, status);
       // F2.4, second part: an engine that started again has no reference loaded.
       if (status.state === "ready") refs?.engineRestarted();
     },
     onScanning: (file, progress) => win?.webContents.send(CH.engineScanning, { file, progress }),
+    // P1 (docs/audio-engine.md, 11): straight on to the window, which draws the cursor from it.
+    onPlayhead: (m) => win?.webContents.send(CH.enginePlayhead, { id: Number(m.id ?? 0), t: Number(m.t ?? 0), ended: m.ended === true, quiet: Number(m.quiet ?? 0), epoch: Number(m.epoch ?? 0) }),
     onEvent: (event) => {
+      if (event.event === "latencyChanged") {
+        engine?.latencyChanged(Number(event.latency ?? 0), Number(event.plugins ?? 0), Number(event.slowest ?? -1));
+        return;
+      }
       if (event.event === "deviceChanged") {
         engine?.deviceChanged(String(event.device ?? ""), Number(event.latency ?? 0), event.deviceError ? String(event.deviceError) : undefined);
         return;
@@ -319,11 +334,15 @@ function appendLog(entry: Record<string, unknown>): void {
 async function collectPluginStates(song: Song, slots?: Set<number>, insertIds?: Set<string>): Promise<PluginStates> {
   const out: PluginStates = {};
   if (!engine || engine.current.state !== "ready") return out;
+  const generation = engine.current.generation;
   for (const id of song.trackOrder) {
     const track = song.tracks[id];
     if (track?.output !== "plugin" || !track.plugin) continue;
     const slot = stripOfTrack(track);
     if ((slots !== undefined || insertIds !== undefined) && !slots?.has(slot)) continue;
+    // Only from a plugin this engine has loaded with what the song had: one just restarted answers
+    // with an empty state, and the song keeps its own (loaded-plugins.ts, 13/12/2026).
+    if (!loadedPlugins.slotHas(slot, track.plugin.id, generation)) continue;
     try {
       const reply = await engine.request({ type: "getState", slot });
       const data = String(reply.data ?? "");
@@ -336,7 +355,8 @@ async function collectPluginStates(song: Song, slots?: Set<number>, insertIds?: 
   // On saving (no filter): every plugin effect loaded in this run. From the watcher: only those asked.
   const watching = slots !== undefined || insertIds !== undefined;
   for (const x of pluginInserts(song)) {
-    if (watching ? !insertIds?.has(x.id) : insertsLoaded.get(x.id) !== x.plugin) continue;
+    if (watching && !insertIds?.has(x.id)) continue;
+    if (!loadedPlugins.insertHas(x.id, x.plugin, generation)) continue;
     try {
       const reply = await engine.request({ type: "getInsertState", id: x.id });
       const data = String(reply.data ?? "");
@@ -353,6 +373,9 @@ function pluginInserts(song: Song): Array<{ id: string; plugin: string }> {
   const chains = [song.masterInserts ?? [], ...song.trackOrder.map((t) => song.tracks[t]?.inserts ?? [])];
   return chains.flat().filter((x) => x.kind === "plugin" && x.plugin).map((x) => ({ id: x.id, plugin: x.plugin!.id }));
 }
+
+/** The plugins this engine holds with what the song had in them: only those are saved back. */
+const loadedPlugins = new LoadedPlugins();
 
 /** F2.2 part C: plugin effects the engine has loaded in this run (id → plugin), to restore their state once. */
 const insertsLoaded = new Map<string, string>();
@@ -804,6 +827,16 @@ async function openSoundTest(): Promise<void> {
 // ---------------------------------------------------------------------------
 // Window and IPC
 
+/** P1: the engine is playing a song the window gave it (docs/audio-engine.md, 11). */
+let enginePlaying = false;
+
+/** Stops the engine's playback, which also silences it (its `playStop` does what `panic` does). */
+function stopEnginePlayback(): void {
+  if (!enginePlaying) return;
+  enginePlaying = false;
+  engine?.send({ type: "playStop" });
+}
+
 async function createWindow(): Promise<void> {
   win = new BrowserWindow({
     width: 1440,
@@ -828,7 +861,13 @@ async function createWindow(): Promise<void> {
     // F12: the developer tools (also in Ajustes › Avanzado; no longer in a menu).
     if (input.type === "keyDown" && input.key === "F12") win?.webContents.toggleDevTools();
   });
-  win.on("closed", () => (win = null));
+  win.on("closed", () => {
+    win = null;
+    stopEnginePlayback();
+  });
+  // A window that reloads or dies cannot stop the song it gave the engine: stop it here.
+  win.webContents.on("did-start-loading", () => stopEnginePlayback());
+  win.webContents.on("render-process-gone", () => stopEnginePlayback());
   // The window title is the song's, not the page's.
   win.on("page-title-updated", (e) => e.preventDefault());
   updateTitle();
@@ -1092,7 +1131,10 @@ function registerIpc(): void {
   });
   ipcMain.handle(CH.engineLoad, async (_e, slot: unknown, id: unknown, trackId: unknown): Promise<EngineLoadResult> => {
     const started = Date.now();
+    // Until the plugin holds what the song had, its state is not read back (loaded-plugins.ts).
+    loadedPlugins.slotGone(Number(slot));
     try {
+      const generation = engineHost().current.generation;
       const reply = await engineHost().request({ type: "load", slot: Number(slot), id: String(id) });
       appendLog({ type: "engine_loaded", slot, plugin: reply.name, ms: Date.now() - started });
       // F2.1: what the plugin had loaded in this song comes back (Kontakt's instrument).
@@ -1101,7 +1143,9 @@ function registerIpc(): void {
         const t0 = Date.now();
         const set = await engineHost().request({ type: "setState", slot: Number(slot), data: state });
         appendLog({ type: "engine_state_restored", slot, plugin: reply.name, bytes: Math.round((state.length * 3) / 4), ok: !!set.ok, ms: Date.now() - t0 });
-      }
+        // A state that did not go back in stays the song's: never replaced by the plugin's empty one.
+        if (set.ok) loadedPlugins.slotReady(Number(slot), String(id), generation);
+      } else loadedPlugins.slotReady(Number(slot), String(id), generation);
       return { ok: true, name: String(reply.name ?? "") };
     } catch (error) {
       appendLog({ type: "engine_load_failed", slot, id, error: (error as Error).message });
@@ -1135,12 +1179,14 @@ function registerIpc(): void {
         if (x.kind !== "plugin" || !x.plugin || errors.some((e) => e.id === x.id)) continue;
         if (insertsLoaded.get(x.id) === x.plugin) continue;
         insertsLoaded.set(x.id, x.plugin);
+        loadedPlugins.insertGone(x.id);
         appendLog({ type: "engine_insert_loaded", id: x.id, plugin: x.plugin, ms: Date.now() - started });
         const state = songs?.pluginState(x.id, x.plugin);
         if (state) {
           const set = await engine.request({ type: "setInsertState", id: x.id, data: state });
           appendLog({ type: "engine_insert_state_restored", id: x.id, ok: !!set.ok });
-        }
+          if (set.ok) loadedPlugins.insertReady(x.id, x.plugin, insertsGeneration);
+        } else loadedPlugins.insertReady(x.id, x.plugin, insertsGeneration);
       }
       for (const e of errors) appendLog({ type: "engine_insert_failed", ...e });
       return { ok: true, errors, latency: Number(reply.latency ?? 0), compensation: Number(reply.compensation ?? 0) };
@@ -1183,6 +1229,18 @@ function registerIpc(): void {
     if (!exportJob && !measuring && Array.isArray(events) && events.length) engine?.send({ type: "midi", events });
   });
   ipcMain.on(CH.enginePanic, () => !exportJob && !measuring && engine?.send({ type: "panic" }));
+  // P1 (12/12/2026, docs/audio-engine.md, 11): the engine plays the song on its own clock; the
+  // window sends it the song (whole) when it plays and again when it changes.
+  ipcMain.on(CH.enginePlay, (_e, message: unknown) => {
+    if (exportJob || measuring || !engine || typeof message !== "object" || message === null) return;
+    enginePlaying = true;
+    engine.send({ ...(message as Record<string, unknown>), type: "play" });
+  });
+  ipcMain.on(CH.enginePlanUpdate, (_e, plan: unknown) => {
+    if (exportJob || measuring || !engine || !enginePlaying || typeof plan !== "object" || plan === null) return;
+    engine.send({ ...(plan as Record<string, unknown>), type: "planUpdate" });
+  });
+  ipcMain.on(CH.enginePlayStop, () => stopEnginePlayback());
   registerExport();
   // F2.1: the built-in sounds in the engine.
   ipcMain.handle(CH.engineSounds, (_e, id: unknown, offset: unknown) => loadEngineSounds(String(id), Number(offset)));
@@ -1257,6 +1315,25 @@ function registerIpc(): void {
     }
   });
   ipcMain.handle(CH.builtinSounds, () => (readSettings().builtinSounds === "app" ? "app" : "engine"));
+  // P2: Ajustes › Sonido › Protección contra cortes. A running engine changes at once (its new
+  // latency comes back in the status); one that is not running gets it when it starts.
+  // P5: Ajustes › Sonido › Salida de audio. The setting stays even if that output fails now (the
+  // engine goes back to the system's and says why): unplugged headphones work again next time.
+  ipcMain.handle(CH.outputs, async () => (await engine?.outputs(outputSetting(readSettings().output)).catch(() => null)) ?? null);
+  ipcMain.handle(CH.outputSet, async (_e, value: unknown) => {
+    const next = outputSetting(value);
+    writeSettings({ output: next });
+    appendLog({ type: "output", ...next });
+    return (await engine?.setOutput(next).catch(() => null)) ?? null;
+  });
+  ipcMain.handle(CH.protection, () => protectionLevel(readSettings().protection));
+  ipcMain.handle(CH.protectionSet, async (_e, level: unknown) => {
+    const next = protectionLevel(level);
+    writeSettings({ protection: next });
+    appendLog({ type: "protection", level: next });
+    await engine?.setProtection(PROTECTION_LEVELS[next]).catch(() => {});
+    return next;
+  });
   // Ajustes: folders, test tools and where the engine looks for plugins.
   ipcMain.handle(CH.folders, () => userFolders());
   ipcMain.on(CH.openFolder, (_e, kind: unknown) => {
