@@ -1006,6 +1006,9 @@ button.expcheck.on { background: var(--text); border-color: var(--text); }
 .alresize:hover { background: var(--line-on); opacity: .6; }
 .autotip { position: absolute; z-index: 3; pointer-events: none; padding: 2px 6px; border-radius: 6px; background: var(--bg-menu); border: 1px solid var(--line-strong); color: var(--text); font-size: 11px; white-space: nowrap; }
 .autotype { position: absolute; z-index: 3; width: 90px; }
+/* Renaming a part (16/12/2026): the field sits on its name band. */
+.autotype.partname { max-width: 320px; }
+.autotype.partname .inline { height: 18px; font-size: 11px; width: 100%; }
 .cpan.automated .fader { pointer-events: none; opacity: .7; }
 .cpan.automated { cursor: pointer; }
 .fader.fpan.automated { pointer-events: none; opacity: .7; }

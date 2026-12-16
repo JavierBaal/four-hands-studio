@@ -608,7 +608,7 @@ await settle();
 await page.keyboard.press("Home");
 await settle();
 check("Home goes back to the start", (await song()).context.cursor === 0);
-check("tools are icon buttons", (await page.locator(".tool.icon svg").count()) === 4 && (await page.getByRole("button", { name: "Goma" }).count()) === 1);
+check("tools are icon buttons", (await page.locator(".tool.icon svg").count()) === 5 && (await page.getByRole("button", { name: "Goma" }).count()) === 1);
 
 // 24. Fluid movement: a dragged note follows the mouse (drift) with its snapped place as target, and
 // lands there after release; the wheel glides to where its steps add up.
@@ -920,6 +920,138 @@ async function dropMidi(selector, x, y, fileName = "frase.mid") {
   // A file that is neither MIDI nor a known type still goes to the sound banks.
   check("a dropped MIDI is not sent to the sound banks", !/bancos/.test(await page.locator(".notice").innerText().catch(() => "")));
   await page.evaluate((id) => window.fhTest.replica.setContext({ activeTrackId: id }), before.context.activeTrackId);
+  await settle();
+}
+
+// Parts in the arrangement (ESTUDIO_EDICION_ARREGLO.md, phase 1, 16/12/2026).
+{
+  await page.keyboard.press("Escape");
+  await page.evaluate(() => window.fhTest.view.set({ tool: "arrow", arrHeight: null, arrZoom: null, partSel: [] }));
+  await settle();
+  const lanesCanvas = page.locator(".lanes canvas:not(.playhead-layer)").first();
+  const geo = async () => {
+    const box = await lanesCanvas.boundingBox();
+    const t0 = Number(await lanesCanvas.getAttribute("data-t0"));
+    const total = Number(await lanesCanvas.getAttribute("data-total"));
+    const rows = await page.locator(".thdr").evaluateAll((els) => els.map((el) => el.getBoundingClientRect().toJSON()));
+    return { box, x: (tick) => box.x + ((tick - t0) / total) * box.width, y: (i) => rows[i].top + rows[i].height / 2 };
+  };
+  const partsOf = (s, trackId) => Object.values(s.parts ?? {}).filter((p) => p.trackId === trackId).sort((a, b) => a.start - b.start);
+  let s0 = await song();
+  const order = s0.trackOrder;
+  // A track (the second) and its first part with notes.
+  const ti = 1;
+  const src = order[ti];
+  const part = partsOf(s0, src).find((p) => Object.values(s0.notes).some((n) => n.trackId === src && n.start >= p.start && n.start < p.end));
+  let g = await geo();
+  const mid = (p) => g.x(p.start + (p.end - p.start) / 2);
+  // Click: selects it and its track becomes the edited one.
+  await page.mouse.click(mid(part), g.y(ti) + 8);
+  await settle();
+  check("a click on a part selects it", (await page.evaluate(() => window.fhTest.view.state.partSel)).join() === part.id);
+  check("…and its track becomes the edited one", (await song()).context.activeTrackId === src);
+  // Drag it one track down: it goes there with its notes, in one step.
+  const notesIn = (s, p, track) => Object.values(s.notes).filter((n) => n.trackId === track && n.start >= p.start && n.start < p.end).map((n) => n.id).sort();
+  const moving = notesIn(s0, part, src);
+  await page.mouse.move(mid(part), g.y(ti) + 8);
+  await page.mouse.down();
+  await page.mouse.move(mid(part) + 2, g.y(ti + 1) + 8, { steps: 6 });
+  await page.mouse.up();
+  await settle();
+  let s1 = await song();
+  check("dragging a part to the next track moves it there", s1.parts[part.id]?.trackId === order[ti + 1], JSON.stringify(s1.parts[part.id]));
+  check("…with its notes", moving.every((id) => s1.notes[id]?.trackId === order[ti + 1]));
+  check("…and its label", /^pasaste «.+» a .+ \(c\. [\d–]+\)$/.test(await lastLabel()), await lastLabel());
+  await page.keyboard.press("Control+z");
+  await settle();
+  s1 = await song();
+  check("Ctrl+Z brings it back, notes and all", s1.parts[part.id]?.trackId === src && moving.every((id) => s1.notes[id]?.trackId === src));
+  // Alt: a copy, and the original stays.
+  g = await geo();
+  await page.mouse.move(mid(part), g.y(ti) + 8);
+  await page.keyboard.down("Alt");
+  await page.mouse.down();
+  await page.mouse.move(mid(part) + 2, g.y(ti + 1) + 8, { steps: 6 });
+  await page.mouse.up();
+  await page.keyboard.up("Alt");
+  await settle();
+  s1 = await song();
+  check("Alt + drag copies the part", s1.parts[part.id]?.trackId === src && /^copiaste/.test(await lastLabel()), await lastLabel());
+  await page.keyboard.press("Control+z");
+  await settle();
+  // The scissors (5): a click inside the part splits it there; no note is cut.
+  const before = Object.keys((await song()).notes).length;
+  await page.keyboard.press("5");
+  await settle();
+  check("5 chooses the scissors", (await page.evaluate(() => window.fhTest.view.state.tool)) === "scissors");
+  await page.mouse.click(mid(part), g.y(ti) + 8);
+  await settle();
+  s1 = await song();
+  const halves = partsOf(s1, src).filter((p) => p.start >= part.start && p.end <= part.end);
+  check("a click with the scissors splits the part in two", halves.length === 2 && halves[0].end === halves[1].start, JSON.stringify(halves));
+  check("…without cutting any note", Object.keys(s1.notes).length === before);
+  check("…and its label", /^dividiste «.+» en el c\. \d+$/.test(await lastLabel()), await lastLabel());
+  await page.keyboard.press("1");
+  // G with both halves selected joins them again.
+  g = await geo();
+  if (halves.length === 2) {
+  await page.mouse.click(g.x(halves[0].start + (halves[0].end - halves[0].start) / 2), g.y(ti) + 8);
+  await page.keyboard.down("Shift");
+  await page.mouse.click(g.x(halves[1].start + (halves[1].end - halves[1].start) / 2), g.y(ti) + 8);
+  await page.keyboard.up("Shift");
+  await settle();
+  check("Shift + click adds a part to the selection", (await page.evaluate(() => window.fhTest.view.state.partSel)).length === 2);
+  await page.keyboard.press("g");
+  await settle();
+  s1 = await song();
+  check("G joins the selected parts", partsOf(s1, src).filter((p) => p.start >= part.start && p.end <= part.end).length === 1 && /^uniste 2 partes/.test(await lastLabel()), await lastLabel());
+  }
+  // Alt + X splits the selected part at the cursor.
+  const at = part.start + Math.round((part.end - part.start) / 2 / 3840) * 3840;
+  await page.evaluate((tick) => window.fhTest.replica.setContext({ cursor: tick }), at);
+  await page.mouse.click(mid(part), g.y(ti) + 8);
+  await page.keyboard.press("Alt+x");
+  await settle();
+  s1 = await song();
+  check("Alt + X splits the selected part at the cursor", partsOf(s1, src).some((p) => p.start === at), JSON.stringify(partsOf(s1, src).map((p) => [p.start, p.end])));
+  await page.keyboard.press("Control+z");
+  await settle();
+  // D duplicates it right after.
+  await page.mouse.click(mid(part), g.y(ti) + 8);
+  await page.keyboard.press("d");
+  await settle();
+  s1 = await song();
+  check("D duplicates the part right after it", partsOf(s1, src).some((p) => p.start === part.end && p.end === 2 * part.end - part.start) || /^duplicaste/.test(await lastLabel()), await lastLabel());
+  await page.keyboard.press("Control+z");
+  await settle();
+  // Supr deletes the selected part with its notes; Ctrl+Z gives them back.
+  await page.mouse.click(mid(part), g.y(ti) + 8);
+  await page.keyboard.press("Delete");
+  await settle();
+  s1 = await song();
+  check("Supr deletes the selected part and its notes", !s1.parts[part.id] && moving.every((id) => !s1.notes[id]));
+  await page.keyboard.press("Control+z");
+  await settle();
+  s1 = await song();
+  check("…and Ctrl+Z gives them back", !!s1.parts[part.id] && moving.every((id) => s1.notes[id]));
+  // Right click: the part's menu, which never deletes by itself.
+  await page.mouse.click(mid(part), g.y(ti) + 8, { button: "right" });
+  await settle();
+  const menuText = await page.locator(".menu, [role=menu]").last().innerText({ timeout: 2000 }).catch(() => "");
+  check("right click opens the part's menu", /Dividir en el cursor/.test(menuText) && /Duplicar/.test(menuText) && /Renombrar/.test(menuText) && !!(await song()).parts[part.id], menuText);
+  await page.getByText("Renombrar").click();
+  await settle();
+  await page.locator(".partname input").fill("Tema");
+  await page.keyboard.press("Enter");
+  await settle();
+  check("Renombrar names the part", (await song()).parts[part.id]?.name === "Tema", (await song()).parts[part.id]?.name);
+  // A click among the notes gives the keys back to them.
+  await page.mouse.click(mid(part), g.y(ti) + 8);
+  const gb = await page.locator(".pgrid canvas:not(.playhead-layer)").boundingBox();
+  await page.mouse.click(gb.x + gb.width - 30, gb.y + 20);
+  await settle();
+  check("a click in the piano roll deselects the parts", (await page.evaluate(() => window.fhTest.view.state.partSel)).length === 0);
+  await page.evaluate((id) => window.fhTest.replica.setContext({ activeTrackId: id, selection: [] }), s0.context.activeTrackId);
   await settle();
 }
 

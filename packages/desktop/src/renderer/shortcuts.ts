@@ -38,6 +38,9 @@ export type Action =
   | "showMix"
   | "zoomRowsIn"
   | "toolZoom"
+  | "toolScissors"
+  | "partDuplicate"
+  | "splitAtCursor"
   | "toolArrow"
   | "toolPencil"
   | "toolEraser"
@@ -97,6 +100,10 @@ export const DEFAULT_SHORTCUTS: Record<Action, Combo[]> = {
   toolPencil: [{ code: "Digit2" }, { code: "Numpad2" }],
   toolEraser: [{ code: "Digit3" }, { code: "Numpad3" }],
   toolZoom: [{ code: "Digit4" }, { code: "Numpad4" }],
+  // Parts in the arrangement (ESTUDIO_EDICION_ARREGLO.md, phase 1): the scissors, D and Alt + X.
+  toolScissors: [{ code: "Digit5" }, { code: "Numpad5" }],
+  partDuplicate: [{ code: "KeyD" }],
+  splitAtCursor: [{ code: "KeyX", alt: true }],
   record: [{ key: "r" }],
   // F2.4, second part: A/B with the reference track.
   referenceAb: [{ key: "r", shift: true }],
@@ -125,6 +132,7 @@ export const PIANO_MODE_ALLOWED: ReadonlySet<Action> = new Set<Action>([
   "toolPencil",
   "toolEraser",
   "toolZoom",
+  "toolScissors",
   "save",
   "exportAudio",
   "settings",

@@ -73,6 +73,14 @@ export const EraserIcon = () => (
     <path d={ERASER_PATH} fill="none" stroke={T.text} strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
   </svg>
 );
+/** Scissors (parts, 16/12/2026): two rings and two blades, line icon like the others. */
+export const ScissorsIcon = () => (
+  <svg {...svg}>
+    <circle cx="4.3" cy="11.6" r="2.1" fill="none" stroke={T.text} strokeWidth="1.4" />
+    <circle cx="11.7" cy="11.6" r="2.1" fill="none" stroke={T.text} strokeWidth="1.4" />
+    <path d="M5.8 10.1L12 2.5M10.2 10.1L4 2.5" fill="none" stroke={T.text} strokeWidth="1.4" strokeLinecap="round" />
+  </svg>
+);
 /** Zoom tool: a magnifying glass (line icon, same stroke as the others). */
 export const ZoomIcon = () => (
   <svg {...svg}>

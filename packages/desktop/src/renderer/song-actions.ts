@@ -36,7 +36,7 @@ import { activeTrack } from "./context.js";
 import type { Editor, MenuItem } from "./editor.js";
 import { PALETTE, type PaletteItem, instrumentName, paletteName } from "../shared/instruments.js";
 import { barRange, keyName } from "./music.js";
-import { MidiFileError, midiFragment } from "@fourhands/core";
+import { MidiFileError, type Part, midiFragment, partAt, trackParts } from "@fourhands/core";
 import { type MidiDropTarget, baseName, isMidiFile, planMidiDrop } from "./midi-drop.js";
 import { gridTicks, snapNearest } from "./roll/geometry.js";
 import type { Replica } from "./replica.js";
@@ -339,6 +339,119 @@ export class SongActions {
       const bar = barTicks(this.song.meter);
       where = { trackId: where.trackId, tick: Math.ceil(plan.last / bar) * bar };
     }
+  }
+
+  // -------------------------------------------------------------------------
+  // Parts in the arrangement (ESTUDIO_EDICION_ARREGLO.md, phase 1). Every gesture is one command,
+  // one undo step; the window keeps the selection (the AI reads it in get_user_context).
+
+  selectParts(ids: string[]): void {
+    const v = this.viewStore;
+    if (!v || v.state.partSel.join() === ids.join()) return;
+    v.set({ partSel: ids });
+  }
+
+  private part(id: string): Part | undefined {
+    return this.song.parts?.[id];
+  }
+
+  private partBars(p: { start: number; end: number }): string {
+    return barRange(this.song.meter, p.start, p.end);
+  }
+
+  /** Moves (or with `copy`, copies) parts by ticks and tracks; selects them where they land. */
+  async moveParts(ids: string[], ticks: number, tracks: number, copy: boolean): Promise<void> {
+    const parts = ids.map((id) => this.part(id)).filter((p): p is Part => !!p);
+    if (!parts.length || (ticks === 0 && tracks === 0 && !copy)) return;
+    const order = this.song.trackOrder;
+    const first = parts[0]!;
+    const dest = this.song.tracks[order[order.indexOf(first.trackId) + tracks] ?? ""];
+    const where = this.partBars({ start: first.start + ticks, end: first.end + ticks });
+    const label =
+      parts.length > 1
+        ? this.h(copy ? "hPartsCopy" : "hPartsMove", { n: parts.length })
+        : tracks !== 0 && dest
+          ? this.h(copy ? "hPartCopyTo" : "hPartMoveTo", { name: first.name, track: dest.name, bars: where })
+          : this.h(copy ? "hPartCopy" : "hPartMove", { name: first.name, bars: where });
+    const reply = await this.run(label, [{ type: "moveParts", ids: parts.map((p) => p.id), by: { ticks, tracks, copy } }]);
+    if (!reply.ok) return this.say(reply.error);
+    this.selectParts(reply.results[0] as string[]);
+    if (dest && dest.id !== this.song.context.activeTrackId) void this.replica.setContext({ activeTrackId: dest.id, selection: [] });
+  }
+
+  /** D: copies right after the selection. */
+  async duplicateParts(ids: string[]): Promise<void> {
+    const parts = ids.map((id) => this.part(id)).filter((p): p is Part => !!p);
+    if (!parts.length) return;
+    const label = parts.length > 1 ? this.h("hPartsDuplicate", { n: parts.length }) : this.h("hPartDuplicate", { name: parts[0]!.name });
+    const reply = await this.run(label, [{ type: "duplicateParts", ids: parts.map((p) => p.id) }]);
+    if (!reply.ok) return this.say(reply.error);
+    this.selectParts(reply.results[0] as string[]);
+  }
+
+  /** Splits at a tick the given parts that contain it (the scissors, Alt + X at the cursor). */
+  async splitParts(ids: string[], at: number): Promise<void> {
+    const parts = ids.map((id) => this.part(id)).filter((p): p is Part => !!p && p.start < at && at < p.end);
+    if (!parts.length) return this.say(this.t("partCursorOutside"));
+    const bar = barAt(this.song.meter, at);
+    const label = parts.length > 1 ? this.h("hPartsSplit", { n: parts.length, bar }) : this.h("hPartSplit", { name: parts[0]!.name, bar });
+    const reply = await this.run(label, parts.map((p) => ({ type: "splitPart" as const, id: p.id, at })));
+    if (!reply.ok) return this.say(reply.error);
+    // The right halves stay selected: the part where the cut was made goes on.
+    this.selectParts(reply.results as string[]);
+  }
+
+  /** G: joins the selected parts of one track. */
+  async mergeParts(ids: string[]): Promise<boolean> {
+    const parts = ids.map((id) => this.part(id)).filter((p): p is Part => !!p);
+    if (parts.length < 2) return false;
+    if (new Set(parts.map((p) => p.trackId)).size > 1) {
+      this.say(this.t("partMergeTracks"));
+      return true;
+    }
+    const track = this.song.tracks[parts[0]!.trackId]!;
+    const reply = await this.run(this.h("hPartMerge", { n: parts.length, track: track.name }), [{ type: "mergeParts", ids: parts.map((p) => p.id) }]);
+    if (!reply.ok) this.say(reply.error);
+    else this.selectParts([reply.results[0] as string]);
+    return true;
+  }
+
+  /** An edge dragged: the window has already stopped it at the notes and the neighbours. */
+  resizePart(id: string, start: number, end: number): void {
+    const p = this.part(id);
+    if (!p || (p.start === start && p.end === end)) return;
+    void this.run(this.h("hPartResize", { name: p.name, bars: this.partBars({ start, end }) }), [{ type: "updatePart", id, changes: { start, end } }]).then((r) => {
+      if (!r.ok) this.say(r.error);
+    });
+  }
+
+  renamePart(id: string, name: string): void {
+    const p = this.part(id);
+    const clean = name.trim();
+    if (!p || !clean || clean === p.name) return;
+    void this.run(this.h("hPartRename", { old: p.name, name: clean }), [{ type: "updatePart", id, changes: { name: clean } }]);
+  }
+
+  removeParts(ids: string[]): void {
+    const parts = ids.map((id) => this.part(id)).filter((p): p is Part => !!p);
+    if (!parts.length) return;
+    const label = parts.length > 1 ? this.h("hPartsDelete", { n: parts.length }) : this.h("hPartDelete", { name: parts[0]!.name, bars: this.partBars(parts[0]!) });
+    void this.run(label, [{ type: "removeParts", ids: parts.map((p) => p.id) }]);
+    this.selectParts([]);
+  }
+
+  /** Double click on an empty place of a track: an empty part of one bar (less if a part is right there). */
+  async addPartAt(trackId: string, tick: number): Promise<void> {
+    const track = this.song.tracks[trackId];
+    if (!track) return;
+    const parts = trackParts(this.song, trackId);
+    if (partAt(parts, tick)) return;
+    const bar = barAt(this.song.meter, tick);
+    const start = Math.max(barStart(this.song.meter, bar), ...parts.filter((p) => p.end <= tick).map((p) => p.end));
+    const end = Math.min(barStart(this.song.meter, bar + 1), ...parts.filter((p) => p.start > tick).map((p) => p.start));
+    if (end <= start) return this.say(this.t("partNoRoom"));
+    const reply = await this.run(this.h("hPartNew", { track: track.name, bar }), [{ type: "addPart", spec: { trackId, start, end } }]);
+    if (reply.ok) this.selectParts([reply.results[0] as string]);
   }
 
   /** Imports skills and says what happened; the panel reloads its list when it sees the new version. */
