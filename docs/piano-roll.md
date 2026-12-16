@@ -192,6 +192,16 @@ For playing and recording without a MIDI keyboard. Technical detail in [architec
 - **It plays and records exactly like a MIDI keyboard** (section 8). The velocity is fixed, the one chosen with C and V; it is touched up later in the velocity lane.
 - **Holding a key sustains the note** until it is released; the system's key repeat is ignored.
 
+### 8.3 Dropping a MIDI phrase
+
+A phrase dragged out of a plugin (which hands it over as a temporary .mid) or a .mid from the file browser lands as notes, as in the DAWs (`midi-drop.ts`). Added on 16/12/2026 at Fran's request.
+
+- **On a track's row in the arrangement:** on that track, where it is let go of. **On a track's header:** on that track, at the cursor. **On the piano roll:** on the edited track, where it is let go of.
+- **Under the tracks:** one new track per track of the file with notes, with the file's instrument and its name (or the file's name).
+- **Elsewhere in the window:** on the edited track, at the cursor.
+- The start snaps to the grid when it is on; the time from the file's start is kept (a pickup stays a pickup), and whole empty bars before the first note are dropped. The file's tempo, meter and key are ignored: the song keeps its own. Its sustain pedal comes too, replacing the track's only inside the dropped stretch.
+- **One undo step** per file, and the notes are the user's (authorship). Several files go one after another, each from the bar after the previous ends. A file is recognised by its extension or, without one, by its header.
+
 ## 9. Windows and macOS
 
 | Windows | macOS |

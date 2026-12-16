@@ -185,6 +185,13 @@ export interface TrackSpec {
   sound?: TrackSound;
   /** Palette index; by default the first colour no other track uses. */
   color?: number;
+  /**
+   * Notes the track arrives with (a dropped MIDI fragment): created in the same command, so the
+   * new track and its notes are one undo step.
+   */
+  notes?: NoteSpec[];
+  /** Sustain pedal the track arrives with, like `notes`. */
+  pedal?: PedalSpan[];
 }
 
 function checkColor(color: number): void {
@@ -242,6 +249,8 @@ export function addTrack(tx: Transaction, spec: TrackSpec): string {
   tx.set(["tracks", id], track);
   tx.set(["trackOrder"], [...tx.song.trackOrder, id]);
   if (spec.sound) updateTrack(tx, id, { sound: spec.sound });
+  if (spec.notes?.length) addNotes(tx, id, spec.notes);
+  if (spec.pedal?.length) setPedal(tx, id, spec.pedal);
   return id;
 }
 

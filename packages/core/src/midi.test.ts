@@ -3,7 +3,7 @@ import type { MidiEvent } from "midi-file";
 import { describe, expect, it } from "vitest";
 import { addNotes, moveNotes, updateNotes } from "./commands.js";
 import { SongDocument } from "./document.js";
-import { MidiFileError, exportMidi, importMidi } from "./midi.js";
+import { MidiFileError, exportMidi, importMidi, midiFragment } from "./midi.js";
 import { USER, barStart, notesOf, orderedSections, orderedTracks } from "./model.js";
 import { DILATACION } from "./test-support/dilatacion.js";
 import { PPQ } from "./time.js";
@@ -281,5 +281,50 @@ describe("importMidi", () => {
     smpte[12] = 0xe7; // -25 frames per second
     smpte[13] = 40;
     expect(() => importMidi(smpte)).toThrow(/SMPTE/);
+  });
+});
+
+describe("midiFragment (a MIDI file dropped onto the song)", () => {
+  it("keeps the notes and pedal of a plugin's phrase, measured from the file's start", () => {
+    const bytes = build(
+      [
+        conductor("Frase", tempo()),
+        [name("Lead"), on(240, 60, 90), off(480, 60), cc(0, 64, 127), on(0, 64, 70), off(960, 64), cc(0, 64, 0), end()],
+      ],
+      480,
+    );
+    const f = midiFragment(bytes);
+    expect(f.parts).toHaveLength(1);
+    expect(f.parts[0]).toMatchObject({ name: "Lead", program: null, percussion: false });
+    // 480 ticks per beat in the file, 960 in the song: a pickup of an eighth stays an eighth.
+    expect(f.parts[0]!.notes).toEqual([
+      { pitch: 60, start: PPQ / 2, duration: PPQ, velocity: 90 },
+      { pitch: 64, start: PPQ * 1.5, duration: PPQ * 2, velocity: 70 },
+    ]);
+    expect(f.parts[0]!.pedal).toEqual([{ start: PPQ * 1.5, end: PPQ * 3.5 }]);
+    expect(f.length).toBe(PPQ * 3.5);
+  });
+
+  it("drops whole empty bars before the first note (a phrase written where it sat in the plugin)", () => {
+    const bar = 4 * 480;
+    const bytes = build([conductor("x", tempo()), [on(bar * 16 + 480, 67), off(480, 67), end()]], 480);
+    const f = midiFragment(bytes);
+    expect(f.parts[0]!.notes[0]!.start).toBe(PPQ);
+    // Without a name in the file: empty, so the new track takes the file's name.
+    expect(f.parts[0]!.name).toBe("");
+  });
+
+  it("keeps only the tracks with notes, percussion on channel 10 included", () => {
+    const bytes = build(
+      [conductor("x", tempo()), [name("Vacía"), end()], [name("Batería"), on(0, 36, 100, 9), off(240, 36, 64, 9), end()]],
+      480,
+    );
+    const f = midiFragment(bytes);
+    expect(f.parts.map((p) => [p.name, p.percussion])).toEqual([["Batería", true]]);
+  });
+
+  it("gives no parts for a file without notes, and refuses what is not MIDI", () => {
+    expect(midiFragment(build([conductor("x", tempo(), end())], 480)).parts).toEqual([]);
+    expect(() => midiFragment(new Uint8Array([1, 2, 3, 4, 5]))).toThrow(MidiFileError);
   });
 });

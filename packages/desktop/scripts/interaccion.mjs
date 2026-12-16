@@ -839,6 +839,66 @@ await settle();
 await page.waitForTimeout(200);
 check("a dropped ZIP becomes a skill and the window says so", (await activeNames()).includes("mi-cuarteto") && /Skill añadida: mi-cuarteto/.test(await page.locator(".notice").innerText()));
 
+// A MIDI phrase dragged out of a plugin (16/12/2026): it lands as notes where it is let go of.
+// A one-note file (C4, a quarter, at 480 ticks per beat) as a plugin writes it to a temporary file.
+async function dropMidi(selector, x, y, fileName = "frase.mid") {
+  await page.evaluate(
+    ({ selector, x, y, fileName }) => {
+      const bytes = new Uint8Array([
+        0x4d, 0x54, 0x68, 0x64, 0, 0, 0, 6, 0, 0, 0, 1, 0x01, 0xe0,
+        0x4d, 0x54, 0x72, 0x6b, 0, 0, 0, 13, 0x00, 0x90, 0x3c, 0x64, 0x83, 0x60, 0x80, 0x3c, 0x40, 0x00, 0xff, 0x2f, 0x00,
+      ]);
+      const dt = new DataTransfer();
+      dt.items.add(new File([bytes], fileName));
+      const el = document.querySelector(selector);
+      const r = el.getBoundingClientRect();
+      const at = { clientX: x ?? r.left + r.width / 2, clientY: y ?? r.bottom - 4 };
+      el.dispatchEvent(new DragEvent("dragover", { dataTransfer: dt, bubbles: true, cancelable: true, ...at }));
+      el.dispatchEvent(new DragEvent("drop", { dataTransfer: dt, bubbles: true, cancelable: true, ...at }));
+    },
+    { selector, x, y, fileName },
+  );
+  await page.waitForTimeout(250);
+}
+{
+  const midiOn = (s, track) => notesOf(s, track).filter((n) => n.pitch === 60 && n.duration === 960);
+  const before = await song();
+  const order = before.trackOrder;
+  const second = order[1];
+  // On the second track's row of the arrangement, half way along.
+  const hdr = await page.locator(".thdr").nth(1).boundingBox();
+  const lanes = await page.locator(".lanes").boundingBox();
+  await dropMidi(".lanes", lanes.x + lanes.width / 2, hdr.y + hdr.height / 2);
+  let s = await song();
+  const landed = midiOn(s, second).filter((n) => !midiOn(before, second).some((m) => m.id === n.id));
+  check("a MIDI dropped on a track's row lands on that track", landed.length === 1 && landed[0].createdBy.by === "user", JSON.stringify(landed));
+  check("…in one step, with its label", /^soltaste una nota de frase en .* \(c\. \d+\)$/.test(await lastLabel()), await lastLabel());
+  check("…and that track becomes the one being edited", s.context.activeTrackId === second);
+  await page.keyboard.press("Control+z");
+  await settle();
+  check("Ctrl+Z takes the dropped phrase away", midiOn(await song(), second).length === midiOn(before, second).length);
+  // On the piano roll: the edited track, where it is let go of, on the grid.
+  const g = await page.locator(".pgrid canvas:not(.playhead-layer)").boundingBox();
+  const v = await page.evaluate(() => ({ startTick: window.fhTest.view.state.startTick, pxPerTick: window.fhTest.view.state.pxPerTick }));
+  await dropMidi(".pgrid", g.x + (2 * BAR + 30 - v.startTick) * v.pxPerTick, g.y + 40);
+  s = await song();
+  check("a MIDI dropped on the piano roll lands on its track, snapped to the grid", midiOn(s, second).some((n) => n.start === 2 * BAR), JSON.stringify(midiOn(s, second).map((n) => n.start)));
+  // Under the tracks: a new track named after the file.
+  await dropMidi(".thdrs", undefined, undefined, "Arpegio.mid");
+  s = await song();
+  const added = s.trackOrder.find((id) => !order.includes(id));
+  check("a MIDI dropped under the tracks makes a new track with it", added && s.tracks[added].name === "Arpegio" && midiOn(s, added).length === 1, JSON.stringify(added && s.tracks[added]));
+  await page.keyboard.press("Control+z");
+  await settle();
+  check("…and one Ctrl+Z takes track and notes away", (await song()).trackOrder.length === order.length);
+  await page.keyboard.press("Control+z");
+  await settle();
+  // A file that is neither MIDI nor a known type still goes to the sound banks.
+  check("a dropped MIDI is not sent to the sound banks", !/bancos/.test(await page.locator(".notice").innerText().catch(() => "")));
+  await page.evaluate((id) => window.fhTest.replica.setContext({ activeTrackId: id }), before.context.activeTrackId);
+  await settle();
+}
+
 // H4 (20/10/2026): expression and modulation lanes: draw a crescendo, a straight line with Shift, erase.
 await page.locator('.vtab [role="tab"]', { hasText: "Expresión" }).click();
 await settle();

@@ -701,3 +701,20 @@ describe("track colours (H3.2)", () => {
     expect(() => doc.transact({ actor: USER, label: "Mal" }, (tx) => addTrack(tx, { name: "X", color: -1 }))).toThrow(CommandError);
   });
 });
+
+describe("a track that arrives with its notes (a dropped MIDI fragment)", () => {
+  it("is created with its notes and pedal, by the user, in one undo step", () => {
+    const doc = new SongDocument(emptySong("Prueba"), { now: () => 1000 });
+    const before = JSON.stringify(doc.song.tracks);
+    const id = doc.transact({ actor: USER, label: "soltaste Frase en una pista nueva" }, (tx) =>
+      addTrack(tx, { name: "Frase", program: 0, notes: [{ pitch: 60, start: 0, duration: PPQ, velocity: 90 }], pedal: [{ start: 0, end: PPQ * 2 }] }),
+    );
+    const notes = notesOf(doc.song, id);
+    expect(notes).toHaveLength(1);
+    expect(notes[0]).toMatchObject({ pitch: 60, createdBy: USER, shapedBy: USER });
+    expect(doc.song.tracks[id]!.pedal).toEqual([{ start: 0, end: PPQ * 2 }]);
+    expect(doc.undo(USER)).toBe(true);
+    expect(JSON.stringify(doc.song.tracks)).toBe(before);
+    expect(notesOf(doc.song)).toHaveLength(0);
+  });
+});

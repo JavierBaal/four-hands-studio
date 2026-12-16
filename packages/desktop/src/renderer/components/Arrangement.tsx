@@ -66,8 +66,26 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
     return row?.kind === "track" ? (song.tracks[row.id] ?? null) : null;
   };
   const dragsSound = (e: React.DragEvent) => e.dataTransfer.types.includes(SOUND_DRAG);
+  // Files dragged in (a MIDI phrase out of a plugin, a .mid from the file browser): MIDI lands
+  // on the track under the mouse; anything else goes on to the window's own handling.
+  const dragsFiles = (e: React.DragEvent) => e.dataTransfer.types.includes("Files");
+  const dropFilesAt = (e: React.DragEvent, trackId: string | null, tick: number) => {
+    const files = [...e.dataTransfer.files];
+    if (!files.length) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setSoundOver(null);
+    void actions.dropFiles(files, { trackId, tick });
+  };
   const soundDrop = (trackId: string | null) => ({
     onDragOver: (e: React.DragEvent) => {
+      if (dragsFiles(e)) {
+        e.preventDefault();
+        e.stopPropagation();
+        e.dataTransfer.dropEffect = "copy";
+        if (soundOver !== (trackId ?? "new")) setSoundOver(trackId ?? "new");
+        return;
+      }
       if (!dragsSound(e)) return;
       e.preventDefault();
       e.stopPropagation();
@@ -76,6 +94,8 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
     },
     onDragLeave: () => setSoundOver(null),
     onDrop: (e: React.DragEvent) => {
+      // On a track's header, MIDI goes to that track at the cursor; under the tracks, new tracks.
+      if (dragsFiles(e)) return dropFilesAt(e, trackId, song.context.cursor);
       if (!dragsSound(e)) return;
       e.preventDefault();
       e.stopPropagation();
@@ -585,7 +605,7 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
         ref={boxRef}
         onWheel={lanesWheel}
         onDragOver={(e) => {
-          if (!dragsSound(e)) return;
+          if (!dragsSound(e) && !dragsFiles(e)) return;
           e.preventDefault();
           e.dataTransfer.dropEffect = "copy";
           const id = laneTrack(e)?.id ?? "new";
@@ -593,6 +613,10 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
         }}
         onDragLeave={() => setSoundOver(null)}
         onDrop={(e) => {
+          if (dragsFiles(e)) {
+            const rect = e.currentTarget.getBoundingClientRect();
+            return dropFilesAt(e, laneTrack(e)?.id ?? null, t0 + ((e.clientX - rect.left) / rect.width) * total);
+          }
           if (!dragsSound(e)) return;
           e.preventDefault();
           setSoundOver(null);

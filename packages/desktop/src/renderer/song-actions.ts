@@ -36,6 +36,9 @@ import { activeTrack } from "./context.js";
 import type { Editor, MenuItem } from "./editor.js";
 import { PALETTE, type PaletteItem, instrumentName, paletteName } from "../shared/instruments.js";
 import { barRange, keyName } from "./music.js";
+import { MidiFileError, midiFragment } from "@fourhands/core";
+import { type MidiDropTarget, baseName, isMidiFile, planMidiDrop } from "./midi-drop.js";
+import { gridTicks, snapNearest } from "./roll/geometry.js";
 import type { Replica } from "./replica.js";
 import { SIZE, TRACK_PALETTE, trackColor, trackColorIndex } from "./theme.js";
 import { dbToVolume, formatDb, parseDb, parsePan, parseReverb, volumeToDb } from "../shared/mix.js";
@@ -269,12 +272,19 @@ export class SongActions {
     this.openSettings(open ? "ai" : null);
   }
 
-  /** Files dropped onto the window: ZIPs are skills, the rest go to the sound banks. */
-  async dropFiles(files: File[]): Promise<void> {
+  /**
+   * Files dropped onto the window: ZIPs are skills, audio files are references, MIDI files are
+   * notes (on the active track, at the cursor) and the rest go to the sound banks.
+   */
+  async dropFiles(files: File[], midiTarget: MidiDropTarget | null = null): Promise<void> {
     const zips = files.filter((f) => /\.zip$/i.test(f.name));
     // F2.4, second part: audio files are references (sound banks are .sf2/.sf3).
     const audio = files.filter((f) => /\.(wav|aiff?|flac|mp3|ogg)$/i.test(f.name));
-    const rest = files.filter((f) => !zips.includes(f) && !audio.includes(f));
+    const others = files.filter((f) => !zips.includes(f) && !audio.includes(f));
+    const midi: File[] = [];
+    for (const f of others) if (await isMidiFile(f)) midi.push(f);
+    const rest = others.filter((f) => !midi.includes(f));
+    if (midi.length) await this.dropMidi(midi, midiTarget);
     if (zips.length) await this.importSkills(() => this.bridge!.importSkills(zips));
     if (audio.length && this.bridge) {
       this.say(this.t("refMeasuring"));
@@ -282,6 +292,53 @@ export class SongActions {
       this.say(added.length ? this.t("refAdded", { names: added.join(", ") }) : this.t("refNotAdded", { error: audio.map((f) => f.name).join(", ") }));
     }
     if (rest.length) await this.dropSounds(rest);
+  }
+
+  /**
+   * MIDI files dropped on the song (a phrase dragged out of a plugin, a file from the file
+   * browser). `target` is where they were let go of: a track and a tick, or a null track for new
+   * tracks. Without one (the drop fell elsewhere in the window), the active track at the cursor.
+   * The start snaps to the piano roll's grid when it is on. Several files go one after another.
+   */
+  async dropMidi(files: File[], target: MidiDropTarget | null): Promise<void> {
+    const v = this.viewStore?.state;
+    const snap = (t: number) => Math.max(0, v?.gridOn ? snapNearest(t, gridTicks(v.grid)) : Math.round(t));
+    let where: MidiDropTarget = target
+      ? { trackId: target.trackId, tick: snap(target.tick) }
+      : { trackId: activeTrack(this.song)?.id ?? null, tick: this.song.context.cursor };
+    for (const file of files) {
+      let fragment;
+      try {
+        fragment = midiFragment(new Uint8Array(await file.arrayBuffer()));
+      } catch (error) {
+        if (!(error instanceof MidiFileError)) throw error;
+        this.say(this.t("midiUnreadable", { name: file.name }));
+        continue;
+      }
+      const plan = planMidiDrop(this.song, fragment, where, file.name, MAX_TRACKS);
+      if (plan.kind === "empty") {
+        this.say(this.t("midiNoNotes", { name: file.name }));
+        continue;
+      }
+      if (plan.kind === "full") {
+        this.say(this.t("midiNoTrack"));
+        return;
+      }
+      const bars = barRange(this.song.meter, plan.first, plan.last);
+      const name = baseName(file.name);
+      if (plan.kind === "notes") {
+        const track = this.song.tracks[plan.trackId]!;
+        const reply = await this.run(this.h(plan.notes === 1 ? "hMidiDropOne" : "hMidiDrop", { n: plan.notes, file: name, track: track.name, bars }), plan.commands);
+        if (reply.ok) void this.replica.setContext({ activeTrackId: plan.trackId, selection: reply.results[0] as string[] });
+      } else {
+        const label = plan.tracks === 1 ? this.h("hMidiDropTrack", { file: name, bars }) : this.h("hMidiDropTracks", { file: name, count: plan.tracks, bars });
+        const reply = await this.run(label, plan.commands);
+        if (reply.ok) void this.replica.setContext({ activeTrackId: reply.results[0] as string, selection: [] });
+      }
+      // The next file goes after this one, from the bar after it ends.
+      const bar = barTicks(this.song.meter);
+      where = { trackId: where.trackId, tick: Math.ceil(plan.last / bar) * bar };
+    }
   }
 
   /** Imports skills and says what happened; the panel reloads its list when it sees the new version. */

@@ -254,7 +254,28 @@ export function RollArea({ v, editor, audio, playhead, onResize, onWheel, onKeyP
       <div className="keys">
         <canvas ref={keysRef} onPointerDown={(e) => onKeyPress(yToPitch(v, local(e).y))} />
       </div>
-      <div className="pgrid" ref={gridRef} aria-label={t("notesOf", { track: track?.name ?? "", from, to })} role="img">
+      <div
+        className="pgrid"
+        ref={gridRef}
+        aria-label={t("notesOf", { track: track?.name ?? "", from, to })}
+        role="img"
+        // A MIDI phrase dragged in (out of a plugin, from the file browser) lands on this track,
+        // where it is let go of (midi-drop.ts); other files go on to the window.
+        onDragOver={(e) => {
+          if (!e.dataTransfer.types.includes("Files")) return;
+          e.preventDefault();
+          e.dataTransfer.dropEffect = "copy";
+        }}
+        onDrop={(e) => {
+          const files = [...e.dataTransfer.files];
+          const canvas = notesRef.current;
+          if (!files.length || !canvas) return;
+          e.preventDefault();
+          e.stopPropagation();
+          const x = e.clientX - canvas.getBoundingClientRect().left;
+          void actionsForNotes.dropFiles(files, { trackId: track?.id ?? null, tick: xToTick(v, x) });
+        }}
+      >
         <canvas
           ref={notesRef}
           style={{ cursor: overlay.cursor }}
