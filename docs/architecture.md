@@ -104,6 +104,7 @@ The project has been developed and tested **on Windows only**, and without a har
 | **Note** | id (`n482`), track, pitch (MIDI number), start and duration in ticks, velocity, **author** (`user` or `ai`, and which AI client) |
 | **Pedal and curves** | sustain pedal spans; expression (CC11) and modulation (CC1) curves per track |
 | **Mix automation** (F2.4) | lanes on tracks, buses (`automation`) and the Master (`masterAutomation`), keyed by parameter (`vol`, `pan`, `send:b2`, `fx:x4:highCutFreq`, `fx:x7:#34`, `inst:#12`): points `{ tick, value }` joined by straight lines, in the parameter's units (dB for volume and sends). A lane overrides the static value; it goes with its effect, send or instrument (core `automation.ts`; to the engine, `shared/automation.ts` and docs/audio-engine.md, 10.4) |
+| **Part** (16/12/2026) | id (`p7`), track, start and end in ticks, name: a frame over a track (4.4) |
 | **Section** | id (`s2`), name, first and last bar |
 | **Harmony** | a chord per bar or per beat (`Am`, `F/A`) |
 | **Annotation** | id (`a4`), range, text, author |
@@ -121,6 +122,17 @@ The project has been developed and tested **on Windows only**, and without a har
 ### 4.3 Identifiers
 
 Short and stable, with one counter per kind (`n`, `t`, `s`, `a`, `p`, `i`, `x`, `b`, and `r` for revisions). They are never reused within a song, so "n482 changed" always means the same note.
+
+### 4.4 Parts
+
+Parts are the phrases the user moves, splits and copies in the arrangement (`ESTUDIO_EDICION_ARREGLO.md`, option B, decided with the council on 16/12/2026). A part is **a frame over a track**, not a container: it stores its track, start, end and name, and the notes keep their own absolute times. A note belongs to the part of its track that contains its start.
+
+- **Every note is in a part.** One step in the core keeps it so when every transaction closes (`parts-normalize.ts`, `wrapLooseNotes`): a note written outside any part, by the user, the AI, a recording, a paste or a dropped MIDI file, lengthens the part right before it (within a bar) or the one its bars reach, or starts a new part in whole bars named after the track. It goes in the same undo step. No other code has to remember the rule.
+- **Parts of a track never overlap.** Moving or copying a part onto another makes room as the DAWs do: the part below is cut back or split, and what was in the stretch goes (`clearStretch`, one undo step).
+- **What travels with a part:** its notes (moved, or copied as the copier's), the sustain pedal spans that start in it and its expression and modulation points.
+- **Splitting cuts no note:** a note that crosses the cut stays whole in the part where it starts. **An edge never passes the part's notes** (the start stops at the first note, the end at the last note's start), so what sounds is always what is in the song: there are no hidden notes.
+- **Songs from before parts** get them when a document opens them (`ensureParts`): one per section where a track has notes, named after the section, as the arrangement's colour blocks were drawn; a MIDI file the same. File format 3 stores them.
+- **The AI** sees each track's parts in `get_song_overview` and the ones the user selected in `get_user_context` ([mcp.md](mcp.md)); it keeps writing notes, and the parts wrap them.
 
 ## 5. The command layer
 

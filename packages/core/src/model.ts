@@ -328,7 +328,7 @@ export interface MidiFileSettings {
 export type IdPrefix = "n" | "t" | "s" | "a" | "p" | "i" | "x" | "b";
 
 /**
- * A part (ESTUDIO_EDICION_ARREGLO.md, option B; docs/architecture.md, 4.6): a frame over a track,
+ * A part (ESTUDIO_EDICION_ARREGLO.md, option B; docs/architecture.md, 4.4): a frame over a track,
  * from `start` to `end`. Notes keep their own absolute times; a note belongs to the part of its
  * track that contains its start. Parts of a track never overlap, and every note is in one
  * (parts-normalize.ts keeps it so).

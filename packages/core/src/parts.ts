@@ -1,5 +1,5 @@
 /**
- * Part commands (ESTUDIO_EDICION_ARREGLO.md, phase 1; docs/architecture.md, 4.6). A part is a
+ * Part commands (ESTUDIO_EDICION_ARREGLO.md, phase 1; docs/architecture.md, 4.4). A part is a
  * frame over a track; its notes are the notes of the track that start inside it. Moving a part
  * moves its notes, its sustain pedal and its expression and modulation points with it, in one
  * transaction (one undo step). Every command checks before it writes.

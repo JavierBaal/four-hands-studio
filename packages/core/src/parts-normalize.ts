@@ -1,5 +1,5 @@
 /**
- * Parts (ESTUDIO_EDICION_ARREGLO.md; docs/architecture.md, 4.6): the rule that every note is in
+ * Parts (ESTUDIO_EDICION_ARREGLO.md; docs/architecture.md, 4.4): the rule that every note is in
  * a part, kept in one place. `SongDocument` runs `wrapLooseNotes` when every transaction closes,
  * so no way of writing notes (the AI, recording, pasting, a dropped MIDI, the piano roll) can
  * forget it; and `ensureParts` gives a song from before parts its parts when it is opened.

@@ -242,10 +242,19 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
     const rect = e.currentTarget.getBoundingClientRect();
     return t0 + ((e.clientX - rect.left) / rect.width) * total;
   };
-  /** The piano roll's grid, as the strip uses it: parts land on it. */
+  /**
+   * Where parts land: the piano roll's grid, but never finer than about 12 px at the arrangement's
+   * zoom (doubling up to a whole bar), so a hand that wobbles while dragging to another track does
+   * not move the phrase by an eighth. Grid off: to the tick.
+   */
   const snapToGrid = (raw: number) => {
     const g = view.state;
-    return Math.max(0, g.gridOn ? snapNearest(raw, gridTicks(g.grid)) : Math.round(raw));
+    if (!g.gridOn) return Math.max(0, Math.round(raw));
+    const bar = barTicks(song.meter);
+    const pxPerTick = (size.width || 1) / total;
+    let step = gridTicks(g.grid);
+    while (step < bar && step * pxPerTick < 12) step = Math.min(bar, step * 2);
+    return Math.max(0, snapNearest(raw, step));
   };
   /** The part under the mouse, and whether the mouse is on one of its edges (5 px). */
   const partHit = (e: { clientX: number; clientY: number; currentTarget: Element }) => {
