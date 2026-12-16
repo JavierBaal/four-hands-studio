@@ -360,6 +360,9 @@ export function importMidi(bytes: ArrayLike<number>, options: { title?: string; 
 
   if (rounded) warnings.push(`Some times were rounded: the file uses ${tpb} ticks per quarter note.`);
   if (zeroLength > 0) warnings.push(`${zeroLength} zero-length notes were skipped.`);
+  // A MIDI file has no parts: the document gives the song its parts from its sections when it
+  // opens it (parts-normalize.ts, `ensureParts`), as for a song from before parts.
+  delete song.parts;
   return { song, warnings };
 }
 

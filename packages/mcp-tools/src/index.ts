@@ -15,7 +15,7 @@
 import { z } from "zod";
 
 /** Bumped whenever a tool, its parameters or its meaning changes. The app refuses other bridges. */
-export const TOOLS_VERSION = 32;
+export const TOOLS_VERSION = 33;
 
 /**
  * Track colours by name (H3.2). The app's palette (desktop/src/shared/track-colors.ts) has the same
@@ -116,7 +116,8 @@ export const TOOLS: readonly ToolDefinition[] = [
     title: "Song overview",
     description:
       "Read the overview of the song open in Four Hands Studio: title, tempo, meter, key, length, form (sections with bars), " +
-      "tracks (id, instrument, sound, mix: volume, pan, mute, output and sends; range, note count, average velocity, share by author), " +
+      "tracks (id, instrument, sound, mix: volume, pan, mute, output and sends; range, note count, average velocity, share by author; " +
+      "its parts: the phrases the user moves, splits and copies in the arrangement, with id, name and bars), " +
       "harmony per bar, annotations and current revision. " +
       "Small on purpose: call it first. Read-only.",
     inputSchema: {},
@@ -126,7 +127,7 @@ export const TOOLS: readonly ToolDefinition[] = [
     name: "get_user_context",
     title: "User context",
     description:
-      "Read what the user is looking at and how they work: selection, loop, cursor, active track, visible bars, " +
+      "Read what the user is looking at and how they work: selection, loop, cursor, active track, parts selected in the arrangement, visible bars, " +
       "note names they read (Do Re Mi or C D E) and the octave of middle C, whether the AI's notes are shown in colour, " +
       "and how your changes reach the song. This is what 'this' and 'here' mean. Read-only.",
     inputSchema: {},

@@ -178,6 +178,8 @@ export interface ViewInfo {
   /** F2.4: the automation lanes the user has open in the arrangement, and the one chosen. */
   lanesOpen?: Array<{ owner: string; key: string }>;
   laneChosen?: { owner: string; key: string } | null;
+  /** Parts selected in the arrangement (ESTUDIO_EDICION_ARREGLO.md, phase 1): what "this phrase" means. */
+  partsSelected?: string[];
 }
 
 /** IPC channel names. */
