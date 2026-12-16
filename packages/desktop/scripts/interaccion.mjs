@@ -877,12 +877,36 @@ async function dropMidi(selector, x, y, fileName = "frase.mid") {
   await page.keyboard.press("Control+z");
   await settle();
   check("Ctrl+Z takes the dropped phrase away", midiOn(await song(), second).length === midiOn(before, second).length);
+  // With the arrangement scrolled (Fran, 16/12/2026: with many tracks the phrase went to a new
+  // track): it still lands on the row under the mouse.
+  await page.evaluate(() => window.fhTest.view.set({ arrHeight: 150 }));
+  await settle();
+  await page.evaluate(() => (document.querySelector(".arr").scrollTop = 60));
+  await settle();
+  const arrBox = await page.locator(".arr").boundingBox();
+  const hdrs = await page.locator(".thdr").evaluateAll((els) => els.map((el) => ({ id: el.dataset.track ?? null, r: el.getBoundingClientRect().toJSON() })));
+  const visible = hdrs.map((h, i) => ({ ...h, i })).filter((h) => h.r.top >= arrBox.y + 30 && h.r.bottom <= arrBox.y + arrBox.height);
+  const target = visible[0];
+  if (!target) check("the scrolled arrangement shows a whole track", false);
+  else {
+    const targetId = order[target.i];
+    const lanes2 = await page.locator(".lanes").boundingBox();
+    const scrolledBefore = midiOn(await song(), targetId).length;
+    await dropMidi(".lanes", lanes2.x + lanes2.width / 2, target.r.top + target.r.height / 2);
+    const s2 = await song();
+    check("with the arrangement scrolled, a MIDI lands on the row under the mouse", midiOn(s2, targetId).length === scrolledBefore + 1 && s2.trackOrder.length === order.length, `${target.i} ${s2.trackOrder.length}`);
+    await page.keyboard.press("Control+z");
+    await settle();
+  }
+  await page.evaluate(() => window.fhTest.view.set({ arrHeight: null }));
+  await settle();
   // On the piano roll: the edited track, where it is let go of, on the grid.
   const g = await page.locator(".pgrid canvas:not(.playhead-layer)").boundingBox();
   const v = await page.evaluate(() => ({ startTick: window.fhTest.view.state.startTick, pxPerTick: window.fhTest.view.state.pxPerTick }));
   await dropMidi(".pgrid", g.x + (2 * BAR + 30 - v.startTick) * v.pxPerTick, g.y + 40);
   s = await song();
-  check("a MIDI dropped on the piano roll lands on its track, snapped to the grid", midiOn(s, second).some((n) => n.start === 2 * BAR), JSON.stringify(midiOn(s, second).map((n) => n.start)));
+  const edited = s.context.activeTrackId;
+  check("a MIDI dropped on the piano roll lands on its track, snapped to the grid", midiOn(s, edited).some((n) => n.start === 2 * BAR), JSON.stringify(midiOn(s, edited).map((n) => n.start)));
   // Under the tracks: a new track named after the file.
   await dropMidi(".thdrs", undefined, undefined, "Arpegio.mid");
   s = await song();

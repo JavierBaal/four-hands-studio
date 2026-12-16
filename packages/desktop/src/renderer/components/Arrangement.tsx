@@ -61,8 +61,10 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
     return key ? (audio?.soundCatalog(lang, t("sndBuiltIn")).find((i) => i.key === key) ?? null) : null;
   };
   const laneTrack = (e: React.DragEvent) => {
+    // `.lanes` scrolls with the arrangement, so its own top already moves with the scroll: no
+    // `scrollTop` here (the canvas, kept in sight with `top: scrollTop`, is what needs it).
     const rect = e.currentTarget.getBoundingClientRect();
-    const row = rowAt(rows, e.clientY - rect.top + scrollTop);
+    const row = rowAt(rows, e.clientY - rect.top);
     return row?.kind === "track" ? (song.tracks[row.id] ?? null) : null;
   };
   const dragsSound = (e: React.DragEvent) => e.dataTransfer.types.includes(SOUND_DRAG);
