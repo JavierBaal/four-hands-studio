@@ -131,7 +131,7 @@ Parts are the phrases the user moves, splits and copies in the arrangement (`EST
 - **Parts of a track never overlap.** Moving or copying a part onto another makes room as the DAWs do: the part below is cut back or split, and what was in the stretch goes (`clearStretch`, one undo step).
 - **What travels with a part:** its notes (moved, or copied as the copier's), the sustain pedal spans that start in it and its expression and modulation points.
 - **Splitting cuts no note:** a note that crosses the cut stays whole in the part where it starts. **An edge never passes the part's notes** (the start stops at the first note, the end at the last note's start), so what sounds is always what is in the song: there are no hidden notes.
-- **Songs from before parts** get them when a document opens them (`ensureParts`): one per section where a track has notes, named after the section, as the arrangement's colour blocks were drawn; a MIDI file the same. File format 3 stores them.
+- **Songs from before parts** get them when a document opens them (`ensureParts`): one per section where a track has notes, named after the section, as the arrangement's colour blocks were drawn; a MIDI file the same. The file stores them in an optional field and keeps format 2, so a version from before parts still opens the song (it drops them, and they come back from the sections).
 - **The AI** sees each track's parts in `get_song_overview` and the ones the user selected in `get_user_context` ([mcp.md](mcp.md)); it keeps writing notes, and the parts wrap them.
 
 ## 5. The command layer

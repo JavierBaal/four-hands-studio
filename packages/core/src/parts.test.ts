@@ -86,18 +86,18 @@ describe("a song from before parts", () => {
     ]);
   });
 
-  it("a version 2 file opens, gets its parts and is saved as version 3", () => {
+  it("a file without parts (from before them) opens with them, and they are saved and read back", () => {
     const { doc, piano } = setup();
     doc.transact({ actor: USER, label: "a" }, (tx) => addNotes(tx, piano, [note(0), note(9 * BAR)]));
     const file = JSON.parse(serializeSong({ song: doc.song, history: [], proposals: [] }));
     delete file.song.parts;
-    file.version = 2;
     const opened = parseSongFile(JSON.stringify(file));
     const reopened = new SongDocument(opened.song);
     expect(trackParts(reopened.song, piano).map((p) => [p.start / BAR, p.end / BAR])).toEqual([[0, 10]]);
-    const again = parseSongFile(serializeSong({ song: reopened.song, history: [], proposals: [] }));
-    expect(JSON.parse(serializeSong({ song: reopened.song, history: [], proposals: [] })).version).toBe(3);
-    expect(again.song.parts).toEqual(reopened.song.parts);
+    const saved = serializeSong({ song: reopened.song, history: [], proposals: [] });
+    // Still format 2: a version from before parts opens it (and drops them).
+    expect(JSON.parse(saved).version).toBe(2);
+    expect(parseSongFile(saved).song.parts).toEqual(reopened.song.parts);
   });
 
   it("a file with overlapping parts is refused as damaged", () => {

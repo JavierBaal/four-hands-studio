@@ -12,7 +12,7 @@ import { type IdPrefix, type Song, idNumber } from "./model.js";
 
 export const FILE_FORMAT = "fourhands";
 /** Bump when the shape changes, and add a migration from the previous version. */
-export const FILE_VERSION = 3;
+export const FILE_VERSION = 2;
 
 export class FourHandsFileError extends Error {
   override name = "FourHandsFileError";
@@ -152,6 +152,9 @@ const song = z.object({
   trackOrder: z.array(z.string()),
   tracks: z.record(z.string(), track),
   notes: z.record(z.string(), note),
+  // Parts (16/12/2026) are optional and the format version stays 2: a version from before them
+  // still opens the song (it drops the parts, and they come back from the sections), and a song
+  // without them gets them when it is opened (parts-normalize.ts, `ensureParts`).
   parts: z.record(z.string(), part).optional(),
   sections: z.record(z.string(), section),
   harmony: z.record(z.string().regex(/^\d+$/), z.string()),
@@ -214,10 +217,6 @@ const MIGRATIONS: Record<number, (data: Record<string, unknown>) => Record<strin
     }
     return data;
   },
-  // Parts (16/12/2026): nothing to change in the file. A song without them gets its parts when
-  // it is opened (parts-normalize.ts, `ensureParts`); version 3 tells older versions not to open
-  // a song whose parts they would lose.
-  2: (data) => data,
 };
 
 // ---------------------------------------------------------------------------
