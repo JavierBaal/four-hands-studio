@@ -317,6 +317,7 @@ export function removeTrack(tx: Transaction, id: string): void {
   // DI3: an effect that listened to this track's notes goes back to its own input.
   for (const x of allInserts(tx.song)) if (x.sidechain?.from === id) updateInsert(tx, x.id, { sidechain: null });
   for (const note of Object.values(tx.song.notes)) if (note.trackId === id) tx.remove(["notes", note.id]);
+  for (const part of Object.values(tx.song.parts ?? {})) if (part.trackId === id) tx.remove(["parts", part.id]);
   tx.set(["trackOrder"], tx.song.trackOrder.filter((t) => t !== id));
   tx.remove(["tracks", id]);
 }

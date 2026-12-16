@@ -12,7 +12,7 @@ import { type IdPrefix, type Song, idNumber } from "./model.js";
 
 export const FILE_FORMAT = "fourhands";
 /** Bump when the shape changes, and add a migration from the previous version. */
-export const FILE_VERSION = 2;
+export const FILE_VERSION = 3;
 
 export class FourHandsFileError extends Error {
   override name = "FourHandsFileError";
@@ -120,6 +120,7 @@ const track = z.object({
   automation,
 });
 
+const part = z.object({ id: z.string().regex(/^p\d+$/), trackId: z.string(), start: int.min(0), end: int.min(1), name: z.string().min(1).max(200) });
 const section = z.object({ id: z.string().regex(/^s\d+$/), name: z.string(), startBar: int.min(1), endBar: int.min(1) });
 
 const annotation = z.object({
@@ -151,6 +152,7 @@ const song = z.object({
   trackOrder: z.array(z.string()),
   tracks: z.record(z.string(), track),
   notes: z.record(z.string(), note),
+  parts: z.record(z.string(), part).optional(),
   sections: z.record(z.string(), section),
   harmony: z.record(z.string().regex(/^\d+$/), z.string()),
   annotations: z.record(z.string(), annotation),
@@ -212,6 +214,10 @@ const MIGRATIONS: Record<number, (data: Record<string, unknown>) => Record<strin
     }
     return data;
   },
+  // Parts (16/12/2026): nothing to change in the file. A song without them gets its parts when
+  // it is opened (parts-normalize.ts, `ensureParts`); version 3 tells older versions not to open
+  // a song whose parts they would lose.
+  2: (data) => data,
 };
 
 // ---------------------------------------------------------------------------
@@ -305,6 +311,14 @@ function checkConsistency(s: Song): void {
   }
   for (const n of Object.values(s.notes)) if (!(n.trackId in s.tracks)) fail(`The song is damaged: note ${n.id} is on a missing track`);
   for (const sec of Object.values(s.sections)) if (sec.endBar < sec.startBar) fail(`The song is damaged: section ${sec.id} ends before it starts`);
+  // Parts: on an existing track, ending after they start, never overlapping on a track.
+  const parts = Object.values(s.parts ?? {});
+  for (const [key, p] of Object.entries(s.parts ?? {})) if (p.id !== key) fail(`The song is damaged at parts.${key}: id ${p.id}`);
+  for (const p of parts) {
+    if (!(p.trackId in s.tracks)) fail(`The song is damaged: part ${p.id} is on a missing track`);
+    if (p.end <= p.start) fail(`The song is damaged: part ${p.id} ends before it starts`);
+    if (parts.some((q) => q !== p && q.trackId === p.trackId && q.start < p.end && p.start < q.end)) fail(`The song is damaged: part ${p.id} overlaps another`);
+  }
 
   // Repair rather than refuse: counters must stay ahead of every id in use.
   const prefixes: [IdPrefix, Record<string, unknown>][] = [
@@ -312,6 +326,7 @@ function checkConsistency(s: Song): void {
     ["t", s.tracks],
     ["s", s.sections],
     ["a", s.annotations],
+    ["p", s.parts ?? {}],
   ];
   for (const [prefix, record] of prefixes) {
     const max = Math.max(0, ...Object.keys(record).map(idNumber));

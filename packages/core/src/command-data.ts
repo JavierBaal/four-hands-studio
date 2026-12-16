@@ -33,6 +33,7 @@ import {
   updateTrack,
 } from "./commands.js";
 import { CommandError, type Transaction } from "./document.js";
+import { type PartChanges, type PartMove, type PartSpec, addPart, duplicateParts, mergeParts, moveParts, removeParts, splitPart, updatePart } from "./parts.js";
 import { type AutomationOwner, setAutomation, shiftAutomation, writeAutomation } from "./automation.js";
 import type { Annotation, AutoPoint, CcPoint, CurveKind, KeyChange, PedalSpan, Section, TempoPoint } from "./model.js";
 
@@ -71,7 +72,14 @@ export type CommandData =
   | { type: "removeSend"; source: string; bus: string }
   | { type: "setAutomation"; owner: AutomationOwner; key: string; points: AutoPoint[]; name?: string }
   | { type: "writeAutomation"; owner: AutomationOwner; key: string; from: number; to: number; values: number[]; base: number; name?: string }
-  | { type: "shiftAutomation"; owner: AutomationOwner; key: string; delta: number };
+  | { type: "shiftAutomation"; owner: AutomationOwner; key: string; delta: number }
+  | { type: "addPart"; spec: PartSpec }
+  | { type: "updatePart"; id: string; changes: PartChanges }
+  | { type: "removeParts"; ids: string[] }
+  | { type: "moveParts"; ids: string[]; by: PartMove }
+  | { type: "duplicateParts"; ids: string[] }
+  | { type: "splitPart"; id: string; at: number }
+  | { type: "mergeParts"; ids: string[] };
 
 /** What each command returns: new ids for the commands that create things, otherwise null. */
 export type CommandResult = string[] | string | null;
@@ -122,6 +130,22 @@ export function runCommand(tx: Transaction, c: CommandData): CommandResult {
     case "shiftAutomation":
       shiftAutomation(tx, c.owner, c.key, c.delta);
       return null;
+    case "addPart":
+      return addPart(tx, c.spec);
+    case "updatePart":
+      updatePart(tx, c.id, c.changes);
+      return null;
+    case "removeParts":
+      removeParts(tx, c.ids);
+      return null;
+    case "moveParts":
+      return moveParts(tx, c.ids, c.by);
+    case "duplicateParts":
+      return duplicateParts(tx, c.ids);
+    case "splitPart":
+      return splitPart(tx, c.id, c.at);
+    case "mergeParts":
+      return mergeParts(tx, c.ids);
     case "setPedal":
       setPedal(tx, c.trackId, c.spans);
       return null;

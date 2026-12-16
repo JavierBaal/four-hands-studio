@@ -240,7 +240,9 @@ describe("patches", () => {
     doc.undo(USER);
     expect(patches.map((p) => p.revision)).toEqual([2, 3]);
     expect(patches[0]!.ops[0]).toMatchObject({ op: "set", path: ["notes", "n1"] });
-    expect(patches[1]!.ops[0]).toEqual({ op: "remove", path: ["notes", "n1"] });
+    // The note's part (parts-normalize.ts) goes with it in the same step.
+    expect(patches[1]!.ops).toContainEqual({ op: "remove", path: ["notes", "n1"] });
+    expect(patches[1]!.ops).toContainEqual({ op: "remove", path: ["parts", "p1"] });
   });
 });
 

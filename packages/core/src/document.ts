@@ -9,6 +9,7 @@
  * - The shared context (selection, loop, cursor…) is not undoable and does not bump the revision.
  */
 import type { Authorship, IdPrefix, SharedContext, Song } from "./model.js";
+import { ensureParts, wrapLooseNotes } from "./parts-normalize.js";
 
 export type Path = readonly string[];
 
@@ -200,6 +201,7 @@ export class SongDocument {
   readonly baseRevision: number;
 
   constructor(song: Song, options: SongDocumentOptions = {}) {
+    ensureParts(song);
     this.song = song;
     this.baseRevision = song.revision;
     this.now = options.now ?? Date.now;
@@ -300,6 +302,9 @@ export class SongDocument {
     let result: T;
     try {
       result = fn(tx);
+      // Every note is in a part (ESTUDIO_EDICION_ARREGLO.md, rule 1): checked here, once, for
+      // every way of writing notes; what it adds is part of the same undo step.
+      wrapLooseNotes(tx.song, { set: (path, value) => tx.set(path, value), nextId: () => tx.nextId("p") });
     } catch (error) {
       tx.rollback();
       throw error;
