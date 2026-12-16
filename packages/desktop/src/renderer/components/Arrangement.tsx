@@ -7,6 +7,7 @@
  * - Headers: double click renames, right click opens the track menu, dragging reorders.
  * - "Añadir pista" under the headers opens the instrument palette.
  */
+import { partsSketch } from "../roll/parts-sketch.js";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { type Song, barStart, barTicks, orderedSections, orderedTracks } from "@fourhands/core";
 import { activeTrack, notesByTrack, trackColors, useActions, useApp, useSize, useSong, useView } from "../context.js";
@@ -173,6 +174,7 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
       colors,
       trackY,
       bottom,
+      sketch: partsSketch(),
     });
     drawAutomationRows(s, song, rows, { totalTicks: total, startTick: t0, colors: autoColors, cursor: song.context.cursor, lang, preview, selected: selPoint });
     drawArrangementViewport(s, { totalTicks: total, startTick: t0, viewport: visible, height: bottom ?? SIZE.arrangeStrip + tracks.length * laneHeight });

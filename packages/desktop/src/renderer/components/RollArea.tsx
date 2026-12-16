@@ -8,9 +8,10 @@ import { activeTrack, notesByTrack, trackColors, useApp, useSize, useSong, useVi
 import { durationName, noteName, scalePitchClasses } from "../music.js";
 import { hitTest } from "../roll/edit.js";
 import { drawCurve, drawGrid, drawKeyboard, drawNotes, drawPedal, drawStroke, drawVelocity, prepare } from "../roll/draw.js";
-import { T } from "../theme.js";
+import { FONT, T } from "../theme.js";
 import { currentProposal, proposalNotes } from "../proposals.js";
-import { type RollView, xToTick, yToPitch } from "../roll/geometry.js";
+import { type RollView, tickToX, xToTick, yToPitch } from "../roll/geometry.js";
+import { partsSketch, sketchParts } from "../roll/parts-sketch.js";
 import { type Editor, modKey } from "../editor.js";
 import type { AudioLayer } from "../audio-layer.js";
 import { AiOverlay } from "./AiPresence.js";
@@ -156,6 +157,41 @@ export function RollArea({ v, editor, audio, playhead, onResize, onWheel, onKeyP
           drift: overlay.drift,
           proposal: proposed,
         });
+        // SKETCH ONLY (bocetos-partes): where each part of the track starts and ends.
+        const sk = partsSketch();
+        if (sk?.roll && track) {
+          const ti = song.trackOrder.indexOf(track.id);
+          const ctx = notes.ctx;
+          const parts = sketchParts(song, track, own, sk, ti);
+          ctx.save();
+          for (const p of parts) {
+            const xa = Math.round(tickToX(v, p.start)) + 0.5;
+            const xb = Math.round(tickToX(v, p.end)) - 0.5;
+            if (xb < 0 || xa > notes.width) continue;
+            ctx.strokeStyle = T.lineOn;
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(xa, 0);
+            ctx.lineTo(xa, notes.height);
+            ctx.moveTo(xb, 0);
+            ctx.lineTo(xb, notes.height);
+            ctx.stroke();
+            ctx.font = `600 11px ${FONT.sans}`;
+            const label = p.name;
+            const lw = ctx.measureText(label).width + 12;
+            const lx = Math.max(xa + 3, 3);
+            ctx.fillStyle = T.bgCard;
+            ctx.strokeStyle = colors.get(track.id) ?? T.text2;
+            ctx.beginPath();
+            ctx.roundRect(lx, 4, lw, 18, 4);
+            ctx.fill();
+            ctx.stroke();
+            ctx.fillStyle = T.text2;
+            ctx.textBaseline = "middle";
+            ctx.fillText(label, lx + 6, 13.5);
+          }
+          ctx.restore();
+        }
         if (overlay.marquee) {
           // Rubber band: dashed, neutral (no token of its own; uses the selected-note ring colour).
           const m = overlay.marquee;

@@ -10,6 +10,7 @@ import { type NoteNames, isBlack, noteName } from "../music.js";
 import { FONT, SIZE, T, velocityOpacity } from "../theme.js";
 import { type RollView, endTick, pitchToY, rowH, rowMetrics, tickToX } from "./geometry.js";
 import { type NoteDrift, curveY } from "./edit.js";
+import { type PartsSketch, drawPart, drawTip, sketchParts } from "./parts-sketch.js";
 
 export interface Surface {
   ctx: CanvasRenderingContext2D;
@@ -352,6 +353,8 @@ export interface ArrangementLayout {
   /** F2.4: where each track's row starts, and where the rows end (lanes and buses under them). */
   trackY?: ReadonlyMap<string, number>;
   bottom?: number;
+  /** SKETCH ONLY (bocetos-partes). */
+  sketch?: PartsSketch | null;
 }
 
 export function arrangementTotal(song: Song): number {
@@ -383,6 +386,27 @@ export function drawArrangement(s: Surface, song: Song, tracks: readonly Track[]
     }
     const range = Math.max(hi - lo, 1);
     const color = layout.colors.get(track.id) ?? T.text2;
+    const sk = layout.sketch;
+    if (sk) {
+      sketchParts(song, track, notes, sk, i).forEach((p, pi) => {
+        const state = sk.sel?.[0] === i && sk.sel[1] === pi ? "selected" : sk.drag && !sk.drag.copy && sk.drag.from[0] === i && sk.drag.from[1] === pi ? "source" : "normal";
+        drawPart(ctx, { x: X(p.start) + 1, w: Math.max(2, (p.end - p.start) * px - 2), y0: y0 + 2, h: layout.laneHeight - 5, name: p.name, color }, notes, { lo, hi, X, from: p.start, to: p.end }, state);
+        if (sk.split && !sk.split.done && sk.split.at[0] === i && sk.split.at[1] === pi) {
+          const cx = Math.round(X(barStart(song.meter, sk.split.bar))) + 0.5;
+          ctx.save();
+          ctx.strokeStyle = T.text;
+          ctx.lineWidth = 1;
+          ctx.setLineDash([3, 2]);
+          ctx.beginPath();
+          ctx.moveTo(cx, y0 + 1);
+          ctx.lineTo(cx, y0 + layout.laneHeight - 2);
+          ctx.stroke();
+          ctx.restore();
+          drawTip(ctx, cx + 8, y0 + layout.laneHeight - 24, `c. ${sk.split.bar}`);
+        }
+      });
+      return;
+    }
     {
       // Colour as a surface (H3.2, option C, 15/10/2026): a tinted block for each section where
       // the track plays, or one block from its first to its last bar when the song has no sections.
@@ -405,6 +429,27 @@ export function drawArrangement(s: Surface, song: Song, tracks: readonly Track[]
       ctx.fillRect(X(n.start), Math.round(y), Math.max(1.5, n.duration * px - 0.5), 2);
     }
   });
+  // SKETCH ONLY: the dragged part, as a silhouette where it would land.
+  const drag = layout.sketch?.drag;
+  if (drag) {
+    const src = tracks[drag.from[0]];
+    const dst = tracks[drag.to];
+    if (src && dst) {
+      const notes = notesByTrack.get(src.id) ?? [];
+      const p = sketchParts(song, src, notes, layout.sketch!, drag.from[0])[drag.from[1]];
+      if (p) {
+        const shift = barStart(song.meter, barAt(song.meter, p.start) + drag.dx) - p.start;
+        const y0 = layout.trackY?.get(dst.id) ?? layout.stripHeight + drag.to * layout.laneHeight;
+        let lo = 127;
+        let hi = 0;
+        for (const n of notes) (lo = Math.min(lo, n.pitch)), (hi = Math.max(hi, n.pitch));
+        const color = layout.colors.get(src.id) ?? T.text2;
+        const x = X(p.start + shift) + 1;
+        drawPart(ctx, { x, w: Math.max(2, (p.end - p.start) * px - 2), y0: y0 + 2, h: layout.laneHeight - 5, name: p.name, color }, notes, { lo, hi, X, from: p.start, to: p.end, shift }, "ghost");
+        drawTip(ctx, x + (p.end - p.start) * px + 6, y0 + 18, `${drag.copy ? "+ " : ""}c. ${barAt(song.meter, p.start + shift)} · ${dst.name}`);
+      }
+    }
+  }
 }
 
 /**
