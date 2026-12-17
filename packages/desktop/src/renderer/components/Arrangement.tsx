@@ -24,7 +24,8 @@ import { InlineEdit } from "./InlineEdit.js";
 import { Fader } from "./Fader.js";
 import { Splitter } from "./Splitter.js";
 import { SoundOriginIcon } from "./SidePanel.js";
-import { PluginWindowIcon } from "./Icons.js";
+import { PluginWindowIcon, WaveIcon } from "./Icons.js";
+import { audioSketch, isAudioTrack } from "../roll/audio-sketch.js";
 import { SOUND_DRAG } from "./SoundsBrowser.js";
 import { LAYOUT_DEFAULTS } from "../view.js";
 import { formatDb, formatPan } from "../../shared/mix.js";
@@ -121,8 +122,11 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
   // F2.4 (AU3): rows with the automation lanes the user opened and the "Buses" group.
   const vs = useView();
   const opened = useMemo(() => new Set(vs.autoOpen), [vs.autoOpen]);
+  // SKETCH (bocetos-audio): room for the new tracks that dropped files would make.
+  const sketchDrop = audioSketch()?.drop;
+  const sketchNew = sketchDrop && sketchDrop.track === null ? sketchDrop.files : [];
   const { rows, bottom } = useMemo(
-    () => arrangementRows(song, SIZE.arrangeStrip, { track: laneHeight, lane: SIZE.autoLane, group: SIZE.autoGroup, bus: SIZE.autoBus, add: SIZE.autoAdd, gap: SIZE.addTrackRow }, opened, vs.busesOpen, compact, vs.laneHeights),
+    () => arrangementRows(song, SIZE.arrangeStrip, { track: laneHeight, lane: SIZE.autoLane, group: SIZE.autoGroup, bus: SIZE.autoBus, add: SIZE.autoAdd, gap: SIZE.addTrackRow + sketchNew.length * laneHeight }, opened, vs.busesOpen, compact, vs.laneHeights),
     [replica.version, opened, vs.busesOpen, compact, laneHeight, vs.laneHeights],
   );
   const trackY = useMemo(() => new Map(rows.filter((r) => r.kind === "track").map((r) => [(r as { id: string }).id, r.y])), [rows]);
@@ -721,7 +725,7 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
                   )}
                   <AutoBadge owner={tr.id} count={Object.keys(lanesOf(song, tr.id)).length} open={opened.has(tr.id)} onToggle={toggleOpen} />
                   <span className="ms">
-                    {tr.output === "plugin" && tr.plugin && audio && (
+                    {tr.output === "plugin" && tr.plugin && audio && !isAudioTrack(audioSketch(), tr.name) && (
                       <PluginButton audio={audio} track={tr} />
                     )}
                     <button
@@ -760,8 +764,17 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
                       actions.openSounds(tr.id);
                     }}
                   >
-                    <SoundOriginIcon origin={actions.soundOrigin(tr)} />
-                    <span>{tr.output === "external" ? t("outputDawChannel", { ch: tr.channel + 1 }) : actions.soundLabel(tr)}</span>
+                    {isAudioTrack(audioSketch(), tr.name) ? (
+                      <>
+                        <WaveIcon />
+                        <span>Audio · {trackParts(song, tr.id).length === 1 ? "1 trozo" : `${trackParts(song, tr.id).length} trozos`}</span>
+                      </>
+                    ) : (
+                      <>
+                        <SoundOriginIcon origin={actions.soundOrigin(tr)} />
+                        <span>{tr.output === "external" ? t("outputDawChannel", { ch: tr.channel + 1 }) : actions.soundLabel(tr)}</span>
+                      </>
+                    )}
                   </button>
                 )}
                 {!compact && <TrackMix track={tr} />}
@@ -771,6 +784,17 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
             </div>
           );
         })}
+        {sketchNew.map((f) => (
+          <div key={f.name} className="lh thdr" style={{ height: laneHeight, opacity: 0.75, borderTop: "1px dashed var(--line-on)" }}>
+            <div className="trow">
+              <span className="tname">{f.name.replace(/\.(wav|mp3)$/i, "")}</span>
+            </div>
+            <span className="tsnd" style={{ pointerEvents: "none" }}>
+              <WaveIcon />
+              <span>Pista de audio nueva</span>
+            </span>
+          </div>
+        ))}
         <div className="addtrack">
           <button
             disabled={!actions.canAddTrack()}

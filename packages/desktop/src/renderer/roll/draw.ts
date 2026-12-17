@@ -8,6 +8,7 @@ import type { ArrangementRow } from "./arrangement-rows.js";
 import { staticValue } from "../../shared/automation.js";
 import { type NoteNames, isBlack, noteName } from "../music.js";
 import { FONT, SIZE, T, velocityOpacity } from "../theme.js";
+import { audioSketch, barTick, barsToTicks, drawGhostClip, drawWave, isAudioTrack, sketchTip } from "./audio-sketch.js";
 import { type RollView, endTick, pitchToY, rowH, rowMetrics, tickToX } from "./geometry.js";
 import { type NoteDrift, curveY } from "./edit.js";
 
@@ -384,6 +385,7 @@ export function drawArrangement(s: Surface, song: Song, tracks: readonly Track[]
   const rowOf = new Map(tracks.map((t, i) => [t.id, layout.trackY?.get(t.id) ?? layout.stripHeight + i * layout.laneHeight]));
   const h = layout.laneHeight - 5;
   const pitchRange = new Map<string, { lo: number; hi: number }>();
+  const ask = audioSketch();
   tracks.forEach((track) => {
     const y0 = rowOf.get(track.id)!;
     if (track.id === layout.activeTrackId) {
@@ -409,6 +411,74 @@ export function drawArrangement(s: Surface, song: Song, tracks: readonly Track[]
       const state = moving ? "source" : pv?.selected.has(p.id) ? "selected" : "normal";
       drawPartFrame(ctx, X(edited.start) + 1, y0 + 2, Math.max(2, (edited.end - edited.start) * px - 2), h, p.name, color, state);
     }
+    // SKETCH (bocetos-audio): an audio track's parts show their waveform instead of notes.
+    if (isAudioTrack(ask, track.name)) {
+      for (const p of trackParts(song, track.id)) {
+        const xa = X(p.start) + 1;
+        const w = Math.max(2, (p.end - p.start) * px - 2);
+        const kind = ask!.kinds?.[p.name] ?? "voice";
+        const trim = ask!.trim?.part === p.name ? ask!.trim : null;
+        const len = p.end - p.start;
+        const after = trim?.after ? barsToTicks(song, trim.after) : 0;
+        const before = trim?.before ? barsToTicks(song, trim.before) : 0;
+        const whole = len + after + before;
+        const prep = ask!.preparing?.[p.name];
+        const wy = y0 + 2 + PART_BAND + 2;
+        const wh = h - PART_BAND - 4;
+        if (prep !== undefined) {
+          drawWave(ctx, xa + 1, wy, (w - 2) * prep, wh, color, kind, p.name, 0, prep, 0.85);
+          ctx.save();
+          ctx.fillStyle = T.bgMenu;
+          ctx.globalAlpha = 0.9;
+          const label = `Preparando… ${Math.round(prep * 100)} %`;
+          ctx.font = `11px ${FONT.sans}`;
+          const lw = ctx.measureText(label).width + 16;
+          const lx = xa + Math.max(6, (w - lw) / 2);
+          ctx.fillRect(lx, wy + wh / 2 - 11, lw, 22);
+          ctx.globalAlpha = 1;
+          ctx.fillStyle = T.text2;
+          ctx.textBaseline = "middle";
+          ctx.fillText(label, lx + 8, wy + wh / 2 + 0.5);
+          ctx.fillStyle = color;
+          ctx.fillRect(xa + 1, y0 + 2 + h - 3, (w - 2) * prep, 2);
+          ctx.restore();
+          continue;
+        }
+        const src = ask!.src?.[p.name];
+        if (src) {
+          drawWave(ctx, xa + 1, wy, w - 2, wh, color, kind, src.file, src.from, src.to);
+          continue;
+        }
+        drawWave(ctx, xa + 1, wy, w - 2, wh, color, kind, p.name, before / whole, (before + len) / whole);
+        // The audio the edge leaves out: still there, faint, and it comes back when the edge goes back.
+        for (const [gx, gw, from, to] of [
+          [X(p.end) + 1, after * px, (before + len) / whole, 1],
+          [X(p.start - before) + 1, before * px, 0, before / whole],
+        ] as const) {
+          if (gw <= 1) continue;
+          ctx.save();
+          ctx.setLineDash([3, 3]);
+          ctx.strokeStyle = T.text2;
+          ctx.globalAlpha = 0.7;
+          ctx.strokeRect(gx + 0.5, y0 + 2.5, gw - 2, h - 1);
+          ctx.restore();
+          drawWave(ctx, gx + 1, wy, gw - 3, wh, color, kind, p.name, from, to, 0.32);
+        }
+        if (trim && after > 0) {
+          const ex = Math.round(X(p.end)) + 0.5;
+          ctx.save();
+          ctx.strokeStyle = T.selectNote;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(ex, y0 + 2);
+          ctx.lineTo(ex, y0 + 2 + h);
+          ctx.stroke();
+          ctx.restore();
+          sketchTip(ctx, X(p.end + after) + 8, y0 + layout.laneHeight - 30, trim.label ?? barLabel(song, p.end));
+        }
+      }
+      return;
+    }
     ctx.fillStyle = color;
     const top = y0 + 2 + PART_BAND + 3;
     const inner = h - PART_BAND - 6;
@@ -431,6 +501,32 @@ export function drawArrangement(s: Surface, song: Song, tracks: readonly Track[]
       drawTip(ctx, cx + 8, y0 + layout.laneHeight - 24, barLabel(song, pv.cut.at));
     }
   });
+  // SKETCH (bocetos-audio): files dragged from the computer over a track, or below the tracks.
+  if (ask?.drop) {
+    const d = ask.drop;
+    const target = d.track === null ? null : tracks.find((t) => t.name === d.track);
+    const last = tracks[tracks.length - 1];
+    const below = (last ? rowOf.get(last.id)! : layout.stripHeight) + layout.laneHeight;
+    let at = barTick(song, d.bar);
+    d.files.forEach((f, i) => {
+      const w = Math.max(2, barsToTicks(song, f.bars) * px - 2);
+      const y0 = target ? rowOf.get(target.id)! : below + i * layout.laneHeight;
+      const color = target ? layout.colors.get(target.id) ?? T.text2 : ["#8fb0a0", "#b49a7c", "#9a8fb8", "#a8b07c"][i % 4]!;
+      const x = X(target ? at : barTick(song, d.bar)) + 1;
+      if (!target) {
+        ctx.save();
+        ctx.fillStyle = T.bgCard;
+        ctx.globalAlpha = 0.7;
+        ctx.fillRect(0, y0, width, layout.laneHeight - 1);
+        ctx.restore();
+      }
+      drawGhostClip(ctx, x, y0 + 2, w, h, color, f.name, f.kind);
+      if (target) at += barsToTicks(song, f.bars);
+    });
+    const y0 = target ? rowOf.get(target.id)! : below;
+    const text = target ? `${d.bar}.1 · ${target.name}` : `${d.bar}.1 · ${d.files.length === 1 ? "pista nueva" : `${d.files.length} pistas nuevas`}`;
+    sketchTip(ctx, Math.min(X(barTick(song, d.bar)) + 8, width - 200), y0 + layout.laneHeight - 24, text);
+  }
   // Parts being dragged: their silhouette where they would land, with their notes.
   const drag = pv?.drag;
   if (drag && (drag.ticks !== 0 || drag.tracks !== 0 || drag.copy)) {

@@ -214,3 +214,10 @@ export const EditorIcon = () => (
     <path d="M4.5 6h3M8.5 8.5h3M5.5 11h4" fill="none" stroke={T.text} strokeWidth="1.6" strokeLinecap="round" />
   </svg>
 );
+
+/** SKETCH (bocetos-audio): an audio track's source. */
+export const WaveIcon = () => (
+  <svg {...svg}>
+    <path d="M2 8h1M4.5 5.5v5M7 3v10M9.5 5v6M12 6.5v3M14 8h0" {...line} />
+  </svg>
+);
