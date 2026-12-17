@@ -160,6 +160,25 @@ describe("reading (route 1: the AI reads the song without the user describing it
     expect(text).toContain(`Parts selected in the arrangement: ${part.id} ${part.name} on ${cello.name} (${cello.id}), c. `);
   });
 
+  it("names an audio track's clips and tells the AI it has no notes (A1)", () => {
+    session.handle({
+      type: "run",
+      label: "añadiste Voz.wav en una pista nueva",
+      commands: [{ type: "addTrack", spec: { name: "Voz guía", kind: "audio", guide: true, clips: { at: 3840 * 8, files: [{ file: "a1b2c3d4e5f60718.wav", name: "Voz.wav", length: 41 }] } } }],
+    });
+    const voz = trackByName("Voz guía");
+    const text = ok("get_song_overview");
+    expect(text).toContain(`${voz.id} Voz guía · audio track (it plays audio files the user added; it has no notes`);
+    expect(text).toMatch(/clips: p\d+ Voz 9–\d+ \(41\.0 s of «Voz\.wav» from 0:00\.0\) · /);
+    expect(text).toContain("shown over the piano roll");
+    const clip = Object.values(session.song.parts!).find((p) => p.trackId === voz.id)!;
+    desk.setWindow({ noteNames: "letters", authorship: true, visible: null, partsSelected: [clip.id] });
+    expect(ok("get_user_context")).toContain("(an audio clip of «Voz.wav»: no notes)");
+    const iv = begin("Probar la pista de audio");
+    expect(fail("add_notes", { intervention_id: iv, track: voz.id, notes: "C4 1.1 1/4" })).toMatch(/audio track/);
+    ok("end_intervention", { intervention_id: iv });
+  });
+
   it("reads a section of some tracks, and pages long reads", () => {
     const cello = trackByName("cello");
     const text = ok("read_notes", { range: "section:Puente", tracks: [cello.name] });

@@ -88,6 +88,13 @@ const CH = {
   referencesChanged: "fh:references-changed",
   referenceAction: "fh:reference-action",
   referenceAddFiles: "fh:reference-add-files",
+  // A1: audio tracks (main/audio-library.ts).
+  audioImport: "fh:audio-import",
+  audioProgress: "fh:audio-progress",
+  audioPick: "fh:audio-pick",
+  audioPeaks: "fh:audio-peaks",
+  audioReveal: "fh:audio-reveal",
+  audioClips: "fh:audio-clips",
   // F2.4: export to WAV and MP3.
   exportDefaults: "fh:export-defaults",
   exportPickFolder: "fh:export-pick-folder",
@@ -199,4 +206,10 @@ contextBridge.exposeInMainWorld("fh", {
   onReferencesChanged: (l: (v: unknown) => void) => listen(CH.referencesChanged, l),
   referenceAction: (action: unknown) => ipcRenderer.invoke(CH.referenceAction, action),
   addReferenceFiles: (files: File[]) => ipcRenderer.invoke(CH.referenceAddFiles, files.map((f) => webUtils.getPathForFile(f))),
+  importAudio: (files: Array<File | string>) => ipcRenderer.invoke(CH.audioImport, files.map((f) => (typeof f === "string" ? f : webUtils.getPathForFile(f)))),
+  onAudioProgress: (l: (v: unknown) => void) => listen(CH.audioProgress, l),
+  pickAudio: () => ipcRenderer.invoke(CH.audioPick),
+  audioPeaks: (file: string) => ipcRenderer.invoke(CH.audioPeaks, file),
+  revealAudio: (file: string) => ipcRenderer.invoke(CH.audioReveal, file),
+  audioClips: (slot: number, files: string[]) => ipcRenderer.send(CH.audioClips, slot, files),
 });

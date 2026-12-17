@@ -12,7 +12,7 @@ import type { ReferencesWindowState } from "../shared/references.js";
 import { harnessReferenceSeed } from "./harness-references.js";
 import type { ReferenceAction } from "./references-store.js";
 import type { ExportDefaults, ExportPlan, ExportProgress, ExportRangeKind, ExportRequest, ExportResult, ExportedStem } from "../shared/export.js";
-import { type AiApply, type AiState, type AiTone, DEFAULT_AI_APPLY, DEFAULT_AI_TONE, type FileState, type FolderKind, type Folders, type MenuAction, type ToolKind, NO_AI, type PatchMessage, type Reply, type Request, type SkillCardInfo, type SkillImportResult, type Snapshot, type SoundBankInfo, type ViewInfo, undoStateOf } from "../shared/protocol.js";
+import { type AddedAudio, type AudioProgress, type AiApply, type AiState, type AiTone, DEFAULT_AI_APPLY, DEFAULT_AI_TONE, type FileState, type FolderKind, type Folders, type MenuAction, type ToolKind, NO_AI, type PatchMessage, type Reply, type Request, type SkillCardInfo, type SkillImportResult, type Snapshot, type SoundBankInfo, type ViewInfo, undoStateOf } from "../shared/protocol.js";
 
 export interface AppInfo {
   soundFont: string | null;
@@ -157,6 +157,17 @@ export interface Bridge {
   onReferencesChanged(listener: (state: ReferencesWindowState) => void): () => void;
   referenceAction(action: ReferenceAction): Promise<{ ok: boolean; error?: string; cancelled?: boolean }>;
   addReferenceFiles(files: File[]): Promise<string[]>;
+  /** A1: adds audio files (dropped, or paths from pickAudio) to the audio folder, in order. */
+  importAudio(files: Array<File | string>): Promise<AddedAudio[]>;
+  onAudioProgress(listener: (p: AudioProgress) => void): () => void;
+  /** The system's dialog to choose audio files; [] if cancelled. */
+  pickAudio(): Promise<string[]>;
+  /** A file's waveform: one byte per 10 ms (null when the file is not in the folder). */
+  audioPeaks(file: string): Promise<Uint8Array | null>;
+  /** Shows a file of the audio folder in the system's file browser. */
+  revealAudio(file: string): Promise<void>;
+  /** The files an audio track's slot plays, by index (the engine's clip player). */
+  audioClips(slot: number, files: string[]): void;
   /** F2.4: export to WAV and MP3. The window's last choices and the default folder. */
   exportDefaults(): Promise<ExportDefaults>;
   /** The system's folder dialog; null if cancelled. */
@@ -229,6 +240,25 @@ export function memoryBridge(
 const refSeed = harnessReferenceSeed();
 const refs = { library: refSeed.library, inSong: refSeed.inSong, active: refSeed.active, listening: refSeed.listening, matched: true };
 const refListeners = new Set<(s: ReferencesWindowState) => void>();
+// A1: the harness's audio files: a name's hash, a waveform made from it, the clips each slot got.
+const audioListeners = new Set<(p: AudioProgress) => void>();
+const harnessClips = new Map<number, string[]>();
+function harnessHash(name: string): string {
+  let h = 2166136261;
+  for (let i = 0; i < name.length; i++) h = Math.imul(h ^ name.charCodeAt(i), 16777619);
+  return (h >>> 0).toString(16).padStart(8, "0").repeat(2);
+}
+function harnessPeaks(file: string): Uint8Array {
+  // 40 s, one byte per 10 ms: phrases with breaths, like a voice.
+  const seed = parseInt(file.slice(0, 6), 16) || 1;
+  const out = new Uint8Array(4000);
+  for (let i = 0; i < out.length; i++) {
+    const phrase = (i / 400) % 1;
+    const syllable = Math.abs(Math.sin((i + seed) / 9));
+    out[i] = phrase > 0.85 ? 4 : Math.round(60 + 170 * syllable * (0.7 + 0.3 * Math.sin(i / 37 + seed)));
+  }
+  return out;
+}
 const refState = (): ReferencesWindowState => ({
   library: refs.library,
   inSong: refs.inSong.map((id) => ({ id, name: refs.library.find((r) => r.id === id)?.name ?? id, known: true })),
@@ -427,6 +457,21 @@ const libraryListeners = new Set<(c: LibraryCatalog) => void>();
       return { ok: true };
     },
     addReferenceFiles: async (files) => files.map((f) => f.name).filter((n) => /\.(wav|aiff?|flac|mp3|ogg)$/i.test(n)),
+    // A1: the harness "adds" audio by name: 40 s per file, and a made-up waveform.
+    importAudio: async (files) => {
+      const out: AddedAudio[] = [];
+      for (const [index, f] of files.entries()) {
+        const name = typeof f === "string" ? f.split(/[\\/]/).pop()! : f.name;
+        for (const l of audioListeners) l({ index, done: 1 });
+        out.push({ ok: true, file: `${harnessHash(name)}.wav`, name, length: 40, rate: 48000, channels: 2 });
+      }
+      return out;
+    },
+    onAudioProgress: (l) => on(audioListeners, l),
+    pickAudio: async () => ["C:\\Audio\\Voz guía.wav"],
+    audioPeaks: async (file) => harnessPeaks(file),
+    revealAudio: async () => {},
+    audioClips: (slot, files) => harnessClips.set(slot, [...files]),
     // F2.4: the harness exports in a few steps, as the engine would (scripts/capturas.mjs).
     exportDefaults: async () => ({ ...exportState.defaults }),
     exportPickFolder: async () => "D:\\Mezclas",

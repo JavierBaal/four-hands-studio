@@ -6,7 +6,7 @@
  * Describes; does not judge.
  */
 import { type Song, barStart, beatTicks, orderedSections, orderedTracks } from "./model.js";
-import { formatDuration, nominalDuration, pitchName } from "./compact.js";
+import { formatDuration, formatPosition, nominalDuration, pitchName } from "./compact.js";
 import { barsLabel, songBars } from "./notation.js";
 
 export interface SummaryOptions {
@@ -88,6 +88,15 @@ export function summaryText(song: Song, options: SummaryOptions = {}): string {
     const nBars = b.to - b.from + 1;
     lines.push("", `${b.name ? `${b.name} ` : ""}${barsLabel(b.from, b.to)} · ${chordsOf(song, start, end)}`);
     for (const t of tracks) {
+      // An audio track has clips, not notes (A1): which ones sound here, and what of their file.
+      if (t.kind === "audio") {
+        const clips = Object.values(song.parts ?? {})
+          .filter((p) => p.trackId === t.id && p.audio && p.start < end && start < p.end)
+          .sort((a, b) => a.start - b.start);
+        const said = clips.map((p) => `«${p.name}» ${formatPosition(song.meter, Math.max(p.start, start))}–${formatPosition(song.meter, Math.min(p.end, end))}`);
+        lines.push(`  ${t.name} (${t.id}): ${said.length ? `audio ${said.join(", ")}` : "silent"}${t.mute ? " · muted" : ""}`);
+        continue;
+      }
       const notes = Object.values(song.notes).filter((n) => n.trackId === t.id && n.start >= start && n.start < end);
       if (!notes.length) {
         lines.push(`  ${t.name} (${t.id}): silent`);

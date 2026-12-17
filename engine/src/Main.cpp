@@ -19,6 +19,7 @@
 #include "SoundFontSynth.h"
 #include "Effects.h"
 #include "SequencerTest.h"
+#include "ClipTest.h"
 #include "ParallelTest.h"
 #include "TruePeak.h"
 
@@ -1439,6 +1440,8 @@ int selfTest (const juce::String& folder)
         return pro;
     if (const auto lat = fh::latencySelfTest(); lat != 0)
         return lat;
+    if (const auto clips = fh::clipSelfTest(); clips != 0)
+        return clips;
 
     std::cout << "OK" << std::endl;
     return 0;
@@ -1795,6 +1798,22 @@ public:
             const int tracks = i + 1 < args.size() ? args[i + 1].unquoted().getIntValue() : 16;
             const double burn = i + 2 < args.size() ? args[i + 2].unquoted().getDoubleValue() : 500.0;
             setApplicationReturnValue (fh::parallelBench (tracks > 0 ? tracks : 16, burn > 0 ? burn : 500.0));
+            quit();
+            return;
+        }
+        if (args.contains ("--clip-test"))
+        {
+            const auto code = fh::clipSelfTest();
+            std::cout << (code == 0 ? "OK" : "FAIL") << std::endl;
+            setApplicationReturnValue (code);
+            quit();
+            return;
+        }
+        if (const int i = args.indexOf ("--play-clips"); i >= 0)
+        {
+            const double seconds = i + 2 < args.size() ? args[i + 2].unquoted().getDoubleValue() : 0.0;
+            const double from = i + 3 < args.size() ? args[i + 3].unquoted().getDoubleValue() : 0.0;
+            setApplicationReturnValue (fh::playClips (juce::File (args[i + 1].unquoted()), seconds > 0 ? seconds : 60.0, juce::jmax (0.0, from)));
             quit();
             return;
         }

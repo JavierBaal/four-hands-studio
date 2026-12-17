@@ -529,8 +529,9 @@ export function exportMidi(song: Song): Uint8Array {
   song.conductorEvents.forEach((e, i) => conductor.push({ tick: e.tick, rank: RANK.conductorOther, order: i, event: e.event }));
   tracks.push(finish(conductor, step));
 
-  // Note tracks.
+  // Note tracks. An audio track has no MIDI (A1): it stays out of the file.
   for (const track of orderedTracks(song)) {
+    if (track.kind === "audio") continue;
     const ch = track.channel;
     const events: OutEvent[] = [{ tick: 0, rank: RANK.name, order: 0, event: { meta: true, type: "trackName", text: track.name } }];
     if (track.program !== null) {

@@ -4,6 +4,7 @@
  * (schedule.ts, router.ts), so the file sounds as Four Hands sounds: only "now" becomes "the start".
  * Tracks sent to another program by MIDI are not in the file.
  */
+import { clipEvents, clipsSoundingAt } from "../shared/clip-events.js";
 import { type Song, PPQ, barAt, barStart, bpmAt, secondsBetween, songEnd } from "@fourhands/core";
 import type { SynthEvent } from "../shared/messages.js";
 import { type EngineAutomationLane, type EngineMidiEvent, type EngineTransportPoint, SOUNDS_SLOT } from "../shared/engine.js";
@@ -74,6 +75,14 @@ export function exportMessages(song: Song, range: ExportRange, routing: ExportRo
   const cutAt = range.from > 0 || range.to < songEnd(song) ? range.to : Infinity;
   const notes = noteEvents(song, range.from, range.to, cutAt, routing.stripOf).sort((a, b) => a.tick - b.tick);
   for (const e of notes) add(at(e.tick), e.ev);
+  // A1: audio clips, the ones already sounding at the start too, cut at the end as notes are.
+  const clipStrip = (id: string) => {
+    const t = song.tracks[id];
+    const strip = t ? routing.stripOf(t) : -1;
+    return t && routing.plugin.has(strip) ? strip : null;
+  };
+  const sounding = clipsSoundingAt(song, clipStrip, range.from, range.to);
+  for (const c of [...sounding.starts, ...sounding.ends, ...clipEvents(song, clipStrip, range.from, range.to, range.to)]) midi.push({ slot: c.strip, delay: at(c.tick), data: c.data });
   // Stable: events at the same moment keep their order (a note-off before the next note-on).
   midi.sort((a, b) => a.delay - b.delay);
 

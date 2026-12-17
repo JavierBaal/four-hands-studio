@@ -6,7 +6,8 @@
  */
 import { addNotes, setCurve, setPedal, updateNotes } from "./commands.js";
 import { CommandError, type Transaction } from "./document.js";
-import { CURVE_KINDS, type CcPoint, type CurveKind, type Note, type Part, type PedalSpan, type Song } from "./model.js";
+import { CURVE_KINDS, type CcPoint, type CurveKind, type Note, type Part, type PedalSpan, type Song, isAudioTrack } from "./model.js";
+import { clipWithin, micro, setSpan } from "./audio-clips.js";
 import { trackParts } from "./parts-normalize.js";
 
 export { ensureParts, partAt, trackParts } from "./parts-normalize.js";
@@ -61,6 +62,7 @@ export interface PartSpec {
 export function addPart(tx: Transaction, spec: PartSpec): string {
   const track = tx.song.tracks[spec.trackId];
   check(!!track, `Unknown track: ${spec.trackId}`);
+  check(!isAudioTrack(track), `«${track.name}» is an audio track: its parts are its audio clips`);
   checkRange(spec.start, spec.end);
   checkFree(tx.song, spec.trackId, spec.start, spec.end);
   const name = spec.name ?? track.name;
@@ -93,8 +95,8 @@ export function updatePart(tx: Transaction, id: string, changes: PartChanges): v
     check(start <= notes[0]!.start, "The start of a part stops at its first note");
     check(end > notes[notes.length - 1]!.start, "The end of a part stops at its last note");
   }
-  if (start !== part.start) tx.set(["parts", id, "start"], start);
-  if (end !== part.end) tx.set(["parts", id, "end"], end);
+  // An audio clip trims without losing audio (A1, decision 4): its edges move within its file.
+  setSpan(tx, id, { start: part.start, end: part.end, audio: part.audio }, start, end);
   if (changes.name !== undefined) {
     const name = changes.name.trim();
     checkName(name);
@@ -163,15 +165,17 @@ function putRiders(tx: Transaction, trackId: string, start: number, end: number,
 function clearStretch(tx: Transaction, trackId: string, start: number, end: number, keep: ReadonlySet<string>): void {
   for (const p of trackParts(tx.song, trackId)) {
     if (p.end <= start || p.start >= end) continue;
+    // `p` is the song's own object: it changes with the sets below, so read it first.
+    const before = { start: p.start, end: p.end, audio: p.audio };
     if (p.start >= start && p.end <= end) tx.remove(["parts", p.id]);
     else if (p.start < start && p.end > end) {
-      // `p` is the song's own object: its end changes with the set below, so read it first.
-      const tail = p.end;
-      tx.set(["parts", p.id, "end"], start);
+      setSpan(tx, p.id, before, before.start, start);
       const id = tx.nextId("p");
-      tx.set(["parts", id], { id, trackId, start: end, end: tail, name: p.name });
-    } else if (p.start < start) tx.set(["parts", p.id, "end"], start);
-    else tx.set(["parts", p.id, "start"], end);
+      const tail: Part = { id, trackId, start: end, end: before.end, name: p.name };
+      if (before.audio) tail.audio = clipWithin(tx.song, before, end, before.end);
+      tx.set(["parts", id], tail);
+    } else if (p.start < start) setSpan(tx, p.id, before, before.start, start);
+    else setSpan(tx, p.id, before, end, before.end);
   }
   for (const n of Object.values(tx.song.notes)) {
     if (n.trackId === trackId && n.start >= start && n.start < end && !keep.has(n.id)) tx.remove(["notes", n.id]);
@@ -213,6 +217,9 @@ export function moveParts(tx: Transaction, ids: readonly string[], by: PartMove)
     const p = getPart(tx.song, id);
     const dest = order[order.indexOf(p.trackId) + shiftTracks];
     check(dest !== undefined, "There is no track there");
+    // A clip goes only to an audio track, and a part with notes only to a MIDI track (A1).
+    const toAudio = isAudioTrack(tx.song.tracks[dest]);
+    check(toAudio === !!p.audio, toAudio ? `«${tx.song.tracks[dest]!.name}» is an audio track: only audio goes there` : `«${tx.song.tracks[dest]!.name}» is a MIDI track: audio does not go there`);
     check(p.start + ticks >= 0, "A part cannot start before the song does");
     return { part: { ...p }, dest, notes: partNotes(tx.song, p), riders: ridersOf(tx.song, p.trackId, p.start, p.end) };
   });
@@ -231,7 +238,9 @@ export function moveParts(tx: Transaction, ids: readonly string[], by: PartMove)
     const start = it.part.start + ticks;
     const end = it.part.end + ticks;
     const id = by.copy ? tx.nextId("p") : it.part.id;
-    tx.set(["parts", id], { id, trackId: it.dest, start, end, name: it.part.name });
+    const moved: Part = { id, trackId: it.dest, start, end, name: it.part.name };
+    if (it.part.audio) moved.audio = { ...it.part.audio };
+    tx.set(["parts", id], moved);
     if (by.copy) {
       if (it.notes.length) {
         addNotes(
@@ -268,10 +277,13 @@ export function splitPart(tx: Transaction, id: string, at: number): string {
   const part = getPart(tx.song, id);
   check(isInt(at) && at > part.start && at < part.end, "The cut must fall inside the part");
   // `part` is the song's own object: its end changes with the set below, so read it first.
-  const end = part.end;
-  tx.set(["parts", id, "end"], at);
+  const before = { start: part.start, end: part.end, audio: part.audio };
   const right = tx.nextId("p");
-  tx.set(["parts", right], { id: right, trackId: part.trackId, start: at, end, name: part.name });
+  const tail: Part = { id: right, trackId: part.trackId, start: at, end: before.end, name: part.name };
+  // A clip's halves share its file: the right one goes on from where the left one stops.
+  if (before.audio) tail.audio = clipWithin(tx.song, before, at, before.end);
+  setSpan(tx, id, before, before.start, at);
+  tx.set(["parts", right], tail);
   return right;
 }
 
@@ -284,6 +296,20 @@ export function mergeParts(tx: Transaction, ids: readonly string[]): string {
   const start = Math.min(...parts.map((p) => p.start));
   const end = Math.max(...parts.map((p) => p.end));
   const first = parts.reduce((a, b) => (b.start < a.start ? b : a));
+  if (parts.some((p) => p.audio)) {
+    // Clips join only when they are one stretch of one file, one right after the other (A1).
+    const all = trackParts(tx.song, trackId).filter((p) => p.start < end && start < p.end);
+    const joined = all.every((p, i) => {
+      const prev = all[i - 1];
+      return !!p.audio && p.audio.file === first.audio?.file && (!prev || (prev.end === p.start && Math.abs(prev.audio!.offset + prev.audio!.seconds - p.audio.offset) < 0.002));
+    });
+    check(joined, "Only clips that follow on in the same audio can be joined");
+    const seconds = micro(all.reduce((sum, p) => sum + p.audio!.seconds, 0));
+    for (const p of all) if (p.id !== first.id) tx.remove(["parts", p.id]);
+    tx.set(["parts", first.id, "audio"], { ...first.audio!, seconds: Math.min(seconds, micro(first.audio!.length - first.audio!.offset)) });
+    if (first.end !== end) tx.set(["parts", first.id, "end"], end);
+    return first.id;
+  }
   for (const p of trackParts(tx.song, trackId)) if (p.id !== first.id && p.start < end && start < p.end) tx.remove(["parts", p.id]);
   if (first.start !== start) tx.set(["parts", first.id, "start"], start);
   if (first.end !== end) tx.set(["parts", first.id, "end"], end);

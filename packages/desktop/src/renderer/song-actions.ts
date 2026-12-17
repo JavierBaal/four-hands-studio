@@ -36,7 +36,7 @@ import { activeTrack } from "./context.js";
 import type { Editor, MenuItem } from "./editor.js";
 import { PALETTE, type PaletteItem, instrumentName, paletteName } from "../shared/instruments.js";
 import { barRange, keyName } from "./music.js";
-import { MidiFileError, type Part, midiFragment, partAt, trackParts } from "@fourhands/core";
+import { type ClipFile, MidiFileError, type Part, clipName, isAudioTrack, midiFragment, partAt, trackParts } from "@fourhands/core";
 import { type MidiDropTarget, baseName, isMidiFile, planMidiDrop } from "./midi-drop.js";
 import { gridTicks, snapNearest } from "./roll/geometry.js";
 import type { Replica } from "./replica.js";
@@ -209,6 +209,11 @@ export class SongActions {
     // Folded, it opens only for this: once the sound is chosen it folds again (panelPeek).
     const compact = typeof window !== "undefined" && window.innerWidth < SIZE.compactBelow;
     const folded = compact ? !v.compactPanel : !v.panelOpen;
+    // A1: an audio track has no instrument to choose: its card says what it plays.
+    if (isAudioTrack(this.song.tracks[trackId])) {
+      this.viewStore!.set({ panelOpen: true, panelTab: "track", compactPanel: true, panelPeek: folded });
+      return;
+    }
     this.viewStore!.set({ panelOpen: true, panelTab: "sounds", compactPanel: true, panelPeek: folded || (v.panelPeek && v.panelTab === "sounds") });
   }
 
@@ -278,8 +283,13 @@ export class SongActions {
    */
   async dropFiles(files: File[], midiTarget: MidiDropTarget | null = null): Promise<void> {
     const zips = files.filter((f) => /\.zip$/i.test(f.name));
-    // F2.4, second part: audio files are references (sound banks are .sf2/.sf3).
     const audio = files.filter((f) => /\.(wav|aiff?|flac|mp3|ogg)$/i.test(f.name));
+    // A1: audio let go of on the tracks (or the piano roll) is audio for the song; anywhere else
+    // in the window it is still a reference (F2.4, second part).
+    if (audio.length && midiTarget) {
+      await this.dropAudio(audio, midiTarget);
+      audio.length = 0;
+    }
     const others = files.filter((f) => !zips.includes(f) && !audio.includes(f));
     const midi: File[] = [];
     for (const f of others) if (await isMidiFile(f)) midi.push(f);
@@ -339,6 +349,77 @@ export class SongActions {
       const bar = barTicks(this.song.meter);
       where = { trackId: where.trackId, tick: Math.ceil(plan.last / bar) * bar };
     }
+  }
+
+  // -------------------------------------------------------------------------
+  // Audio tracks (ESTUDIO_PISTAS_AUDIO.md, A1; the sketches of its section 10).
+
+  /** Files being prepared (copied, decoded, their waveform): where they will go and how far they are. */
+  audioPending: { trackId: string | null; tick: number; names: string[]; done: number[] } | null = null;
+
+  /**
+   * Audio files let go of on the arrangement: on an audio track, one after another from where
+   * they fell; anywhere else, a new audio track for each. While they are prepared the arrangement
+   * shows where they will go; then they go in, one undo step.
+   */
+  async dropAudio(files: Array<File | string>, target: MidiDropTarget): Promise<void> {
+    if (!this.bridge || !files.length) return;
+    const v = this.viewStore?.state;
+    const tick = Math.max(0, v?.gridOn ? snapNearest(target.tick, gridTicks(v.grid)) : Math.round(target.tick));
+    const onTrack = target.trackId && isAudioTrack(this.song.tracks[target.trackId]) ? target.trackId : null;
+    const names = files.map((f) => (typeof f === "string" ? f.split(/[\\/]/).pop()! : f.name));
+    this.audioPending = { trackId: onTrack, tick, names, done: names.map(() => 0) };
+    this.changed();
+    const stop = this.bridge.onAudioProgress((p) => {
+      if (!this.audioPending || p.index >= this.audioPending.done.length) return;
+      this.audioPending.done[p.index] = p.done;
+      this.changed();
+    });
+    let added;
+    try {
+      added = await this.bridge.importAudio(files);
+    } finally {
+      stop();
+      this.audioPending = null;
+      this.changed();
+    }
+    for (const a of added) if (!a.ok) this.say(this.t("audioNotAdded", { name: a.name, error: a.error }));
+    const ok: ClipFile[] = added.flatMap((a) => (a.ok ? [{ file: a.file, name: a.name, length: a.length }] : []));
+    if (!ok.length) return;
+    if (onTrack) {
+      const track = this.song.tracks[onTrack]!;
+      const label = ok.length === 1 ? this.h("hAudioAdd", { file: ok[0]!.name, track: track.name }) : this.h("hAudioAddMany", { count: ok.length, track: track.name });
+      const reply = await this.run(label, [{ type: "addClips", trackId: onTrack, at: tick, files: ok }]);
+      if (reply.ok) this.selectParts(reply.results[0] as string[]);
+      return;
+    }
+    // New tracks: the first audio track of a song shows over the piano roll from the start.
+    const guided = Object.values(this.song.tracks).some((t) => t.guide);
+    const label = ok.length === 1 ? this.h("hAudioAddTrack", { file: ok[0]!.name }) : this.h("hAudioAddTracks", { count: ok.length });
+    await this.run(
+      label,
+      ok.map((f, i) => ({ type: "addTrack", spec: { name: clipName(f.name), kind: "audio", guide: !guided && i === 0, clips: { at: tick, files: [f] } } })),
+    );
+  }
+
+  /** «Añadir audio…»: files from the system's dialog, on `trackId` (an audio track) at the cursor, or on new tracks. */
+  async addAudio(trackId: string | null): Promise<void> {
+    const paths = (await this.bridge?.pickAudio()) ?? [];
+    if (paths.length) await this.dropAudio(paths, { trackId, tick: this.song.context.cursor });
+  }
+
+  /** «Pista de audio…» at the top of the add-track menu (A1), before the long list of sounds. */
+  audioTrackItems(): MenuItem[] {
+    return [{ label: this.t("audioAddTrack"), run: () => (this.editor.closeMenus(), void this.addAudio(null)) }, { separator: true }];
+  }
+
+  /** Shows or hides an audio track over the piano roll. */
+  setGuide(trackId: string, on: boolean): void {
+    void this.run(this.h("hAudioGuide", {}), [{ type: "updateTrack", id: trackId, changes: { guide: on } }]);
+  }
+
+  revealAudio(file: string): void {
+    void this.bridge?.revealAudio(file);
   }
 
   // -------------------------------------------------------------------------
@@ -1244,12 +1325,12 @@ export class SongActions {
    * First the default bank's instruments, then "Your sounds": each installed bank opens its own
    * list of presets (a bank with a single instrument is picked directly).
    */
-  paletteMenu(x: number, y: number, onPick: (choice: SoundChoice) => void, current?: Track, extra: MenuItem[] = []): void {
+  paletteMenu(x: number, y: number, onPick: (choice: SoundChoice) => void, current?: Track, extra: MenuItem[] = [], first: MenuItem[] = []): void {
     const t = this.t;
     // A track that plays a plugin has no sound of Four Hands marked.
     if (current?.output === "plugin") current = undefined;
     const pick = (choice: SoundChoice) => () => (this.editor.closeMenus(), onPick(choice));
-    const items: MenuItem[] = [{ label: t("soundsDefault"), header: true }];
+    const items: MenuItem[] = [...first, { label: t("soundsDefault"), header: true }];
     for (const g of PALETTE) {
       items.push({ label: this.lang === "es" ? g.es : g.en, header: true });
       for (const item of g.items) {
@@ -1298,16 +1379,26 @@ export class SongActions {
     const track = this.song.tracks[id];
     if (!track) return;
     const close = (fn: () => void) => () => (this.editor.closeMenus(), fn());
+    // A1: an audio track adds audio and shows over the piano roll instead of choosing a sound.
+    const sound: MenuItem[] = isAudioTrack(track)
+      ? [
+          { label: t("audioAdd"), run: close(() => void this.addAudio(id)) },
+          { label: t("trackMenuMix"), run: () => this.openMixer(id, x, y) },
+          { label: t("audioGuide"), active: !!track.guide, run: close(() => this.setGuide(id, !track.guide)) },
+        ]
+      : [
+          { label: t("trackMenuSound"), shortcut: this.soundLabel(track), run: () => this.openSounds(id) },
+          { label: t("trackMenuMix"), run: () => this.openMixer(id, x, y) },
+          {
+            label: t("trackMenuOutput"),
+            shortcut: track.output === "external" ? t("outputDawShort") : "Four Hands",
+            run: () => this.outputMenu(id, x, y),
+          },
+          ...this.pluginItems(track),
+        ];
     this.editor.openMenu(x, y, [
       { label: track.name, header: true },
-      { label: t("trackMenuSound"), shortcut: this.soundLabel(track), run: () => this.openSounds(id) },
-      { label: t("trackMenuMix"), run: () => this.openMixer(id, x, y) },
-      {
-        label: t("trackMenuOutput"),
-        shortcut: track.output === "external" ? t("outputDawShort") : "Four Hands",
-        run: () => this.outputMenu(id, x, y),
-      },
-      ...this.pluginItems(track),
+      ...sound,
       { label: t("trackMenuColor"), swatch: trackColor(track.color), shortcut: "›", run: () => this.colorMenu(id, x, y) },
       { label: t("trackMenuRename"), run: close(() => this.type({ kind: "trackName", id })) },
       { separator: true },

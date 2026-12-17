@@ -8,7 +8,7 @@
  * - "Añadir pista" under the headers opens the instrument palette.
  */
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { type Part, type Song, barStart, barTicks, orderedSections, orderedTracks, partAt, partNotes, trackParts } from "@fourhands/core";
+import { type Part, type Song, barStart, barTicks, isAudioTrack, orderedSections, orderedTracks, partAt, partNotes, secondsAt, tickAtSeconds, trackParts } from "@fourhands/core";
 import type { PartsView } from "../roll/draw.js";
 import { activeTrack, notesByTrack, trackColors, useActions, useApp, useSize, useSong, useView } from "../context.js";
 import { arrangementTotal, drawArrangement, drawArrangementViewport, drawAutomationRows, prepare } from "../roll/draw.js";
@@ -24,7 +24,7 @@ import { InlineEdit } from "./InlineEdit.js";
 import { Fader } from "./Fader.js";
 import { Splitter } from "./Splitter.js";
 import { SoundOriginIcon } from "./SidePanel.js";
-import { PluginWindowIcon } from "./Icons.js";
+import { PluginWindowIcon, WaveIcon } from "./Icons.js";
 import { SOUND_DRAG } from "./SoundsBrowser.js";
 import { LAYOUT_DEFAULTS } from "../view.js";
 import { formatDb, formatPan } from "../../shared/mix.js";
@@ -121,9 +121,15 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
   // F2.4 (AU3): rows with the automation lanes the user opened and the "Buses" group.
   const vs = useView();
   const opened = useMemo(() => new Set(vs.autoOpen), [vs.autoOpen]);
+  // A1: audio files being prepared (song-actions.ts, dropAudio) and the waveforms coming in.
+  useSyncExternalStore(actions.subscribe, actions.getVersion);
+  useSyncExternalStore(audio?.subscribe ?? noSubscribe, audio?.getVersion ?? noVersion);
+  const pending = actions.audioPending;
+  // New tracks on their way take room under the tracks, a row each.
+  const pendingRows = pending && !pending.trackId ? pending.names.length : 0;
   const { rows, bottom } = useMemo(
-    () => arrangementRows(song, SIZE.arrangeStrip, { track: laneHeight, lane: SIZE.autoLane, group: SIZE.autoGroup, bus: SIZE.autoBus, add: SIZE.autoAdd, gap: SIZE.addTrackRow }, opened, vs.busesOpen, compact, vs.laneHeights),
-    [replica.version, opened, vs.busesOpen, compact, laneHeight, vs.laneHeights],
+    () => arrangementRows(song, SIZE.arrangeStrip, { track: laneHeight, lane: SIZE.autoLane, group: SIZE.autoGroup, bus: SIZE.autoBus, add: SIZE.autoAdd, gap: SIZE.addTrackRow + pendingRows * laneHeight }, opened, vs.busesOpen, compact, vs.laneHeights),
+    [replica.version, opened, vs.busesOpen, compact, laneHeight, vs.laneHeights, pendingRows],
   );
   const trackY = useMemo(() => new Map(rows.filter((r) => r.kind === "track").map((r) => [(r as { id: string }).id, r.y])), [rows]);
   const toggleOpen = (owner: string) => view.set({ autoOpen: opened.has(owner) ? vs.autoOpen.filter((o) => o !== owner) : [...vs.autoOpen, owner] });
@@ -208,6 +214,8 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
       trackY,
       bottom,
       parts: { selected: new Set(vs.partSel), drag: partPreview.drag, edit: partPreview.edit, cut },
+      ...(audio ? { peaks: (file: string) => audio.peaks(file) } : {}),
+      pending: pending ? { ...pending, label: (done: number) => t("audioPreparing", { pct: Math.round(done * 100) }), newColor: trackColor(tracks.length) } : null,
     });
     drawAutomationRows(s, song, rows, { totalTicks: total, startTick: t0, colors: autoColors, cursor: song.context.cursor, lang, preview, selected: selPoint });
     drawArrangementViewport(s, { totalTicks: total, startTick: t0, viewport: visible, height: bottom ?? SIZE.arrangeStrip + tracks.length * laneHeight });
@@ -275,6 +283,16 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
     const notes = partNotes(song, part);
     const prev = parts.filter((p) => p.end <= part.start).at(-1);
     const next = parts.find((p) => p.start >= part.end);
+    // A1: a clip's edges go as far as its file does, trimming without losing audio.
+    if (part.audio) {
+      const at = secondsAt(song, part.start);
+      return {
+        minStart: Math.max(prev?.end ?? 0, Math.ceil(tickAtSeconds(song, Math.max(0, at - part.audio.offset)))),
+        maxStart: part.end - 1,
+        minEnd: part.start + 1,
+        maxEnd: Math.min(next?.start ?? Number.POSITIVE_INFINITY, Math.floor(tickAtSeconds(song, at - part.audio.offset + part.audio.length))),
+      };
+    }
     return {
       minStart: prev?.end ?? 0,
       maxStart: notes.length ? notes[0]!.start : part.end - 1,
@@ -338,6 +356,8 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
     let shift = at < 0 ? (partPreview.drag?.tracks ?? 0) : at - g.row;
     const rowsOf = parts.map((p) => tracks.findIndex((t) => t.id === p.trackId));
     shift = Math.max(-Math.min(...rowsOf), Math.min(tracks.length - 1 - Math.max(...rowsOf), shift));
+    // A1: audio only onto audio tracks and notes only onto MIDI tracks; elsewhere they stay put.
+    if (rowsOf.some((r, i) => isAudioTrack(tracks[r + shift]) !== !!parts[i]!.audio)) shift = partPreview.drag?.tracks ?? 0;
     // Shift: in one direction only, the one the mouse went further in.
     if (e.shiftKey) {
       if (Math.abs(dx) >= Math.abs(dy)) shift = 0;
@@ -548,6 +568,8 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
         { label: t("partMerge"), shortcut: "G", disabled: sel.length < 2 || !oneTrack, run: () => void actions.mergeParts(sel) },
         { label: t("partDuplicate"), shortcut: "D", run: () => void actions.duplicateParts(sel) },
         { label: t("partRename"), disabled: sel.length !== 1, run: () => setRenaming({ id: part.id, x: Math.max(0, x), y: y + 2, w: Math.max(120, ((part.end - part.start) / total) * rect.width) }) },
+        // A1: a clip's file, in the audio folder.
+        ...(part.audio && sel.length === 1 ? [{ label: t("audioReveal"), run: () => actions.revealAudio(part.audio!.file) }] : []),
         { separator: true },
         { label: t("partDelete"), shortcut: t("keyDelete"), run: () => actions.removeParts(sel) },
       ]);
@@ -576,7 +598,7 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
       if (hit?.part) {
         onSelectTrack(hit.part.trackId);
         onPan(Math.max(0, hit.part.start), true);
-      } else if (hit) void actions.addPartAt(hit.trackId, hit.tick);
+      } else if (hit && !isAudioTrack(song.tracks[hit.trackId])) void actions.addPartAt(hit.trackId, hit.tick);
       return;
     }
     if (row?.kind !== "lane") return;
@@ -760,8 +782,17 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
                       actions.openSounds(tr.id);
                     }}
                   >
-                    <SoundOriginIcon origin={actions.soundOrigin(tr)} />
-                    <span>{tr.output === "external" ? t("outputDawChannel", { ch: tr.channel + 1 }) : actions.soundLabel(tr)}</span>
+                    {isAudioTrack(tr) ? (
+                      <>
+                        <WaveIcon />
+                        <span>{clipCount(song, tr.id) === 1 ? t("audioClipsOne") : t("audioClips", { n: clipCount(song, tr.id) })}</span>
+                      </>
+                    ) : (
+                      <>
+                        <SoundOriginIcon origin={actions.soundOrigin(tr)} />
+                        <span>{tr.output === "external" ? t("outputDawChannel", { ch: tr.channel + 1 }) : actions.soundLabel(tr)}</span>
+                      </>
+                    )}
                   </button>
                 )}
                 {!compact && <TrackMix track={tr} />}
@@ -771,6 +802,19 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
             </div>
           );
         })}
+        {pending &&
+          !pending.trackId &&
+          pending.names.map((name, i) => (
+            <div key={`${i}:${name}`} className="lh thdr pendingtrack" style={{ height: laneHeight }}>
+              <div className="trow">
+                <span className="tname">{name.replace(/\.[a-z0-9]{2,4}$/i, "")}</span>
+              </div>
+              <span className="tsnd">
+                <WaveIcon />
+                <span>{t("audioNewTrack")}</span>
+              </span>
+            </div>
+          ))}
         <div className="addtrack">
           <button
             disabled={!actions.canAddTrack()}
@@ -778,7 +822,7 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
             aria-label={t("addTrack")}
             onClick={(e) => {
               const r = e.currentTarget.getBoundingClientRect();
-              actions.paletteMenu(r.left, r.bottom + 4, (choice) => void actions.addTrack(choice));
+              actions.paletteMenu(r.left, r.bottom + 4, (choice) => void actions.addTrack(choice), undefined, [], actions.audioTrackItems());
             }}
           >
             {t("addTrack")}
@@ -946,6 +990,12 @@ function barTicksOf(song: Song): number {
 }
 
 const noSubscribe = () => () => {};
+const noVersion = () => 0;
+
+/** How many clips an audio track has (its header says so). */
+function clipCount(song: Song, trackId: string): number {
+  return trackParts(song, trackId).filter((p) => p.audio).length;
+}
 
 /**
  * Opens the plugin's own window (Kontakt…) in one click from the track header, next to M and S

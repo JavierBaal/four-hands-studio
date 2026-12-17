@@ -4,14 +4,14 @@
  * closes with Esc or its arrow.
  */
 import { useEffect, useSyncExternalStore } from "react";
-import type { Track } from "@fourhands/core";
+import { type Track, isAudioTrack, trackParts } from "@fourhands/core";
 import type { AudioLayer } from "../audio-layer.js";
 import { activeTrack, useActions, useApp, useSong, useView } from "../context.js";
 import { TRACK_PALETTE, trackColor, trackColorIndex } from "../theme.js";
 import type { PanelTab } from "../view.js";
 import { ActivityContent } from "./ActivityPanel.js";
 import { SoundsBrowser } from "./SoundsBrowser.js";
-import { AiIcon, BankIcon, LibraryIcon, ChevronRight, KeysIcon, MidiIcon, PlugIcon, TrackIcon, WindowIcon } from "./Icons.js";
+import { AiIcon, BankIcon, LibraryIcon, ChevronRight, KeysIcon, MidiIcon, PlugIcon, TrackIcon, WaveIcon, WindowIcon } from "./Icons.js";
 import { MixRows } from "./Mixer.js";
 import { LibrarySection } from "./LibrarySection.js";
 
@@ -91,6 +91,10 @@ function TrackCard({ audio }: { audio: AudioLayer }) {
           ))}
         </div>
       </div>
+      {isAudioTrack(track) ? (
+        <AudioSource audio={audio} trackId={track.id} />
+      ) : (
+      <>
       <section>
         <p className="ah">{t("cardSound")}</p>
         <div className="card tcsound">
@@ -130,6 +134,8 @@ function TrackCard({ audio }: { audio: AudioLayer }) {
           </button>
         )}
       </section>
+      </>
+      )}
       <section>
         <p className="ah">{t("mixTitle")}</p>
         <div className="tcmix">
@@ -159,4 +165,61 @@ function soundSub(track: Track, origin: string, t: ReturnType<typeof useApp>["t"
   }
   if (origin === "bank") return t("cardSubBank", { bank: track.sound!.bank.replace(/\.(sf2|sf3|dls)$/i, "") });
   return t("cardSubBuiltin");
+}
+
+/**
+ * A1: an audio track's source in its card (the sketch audio_7): its clips with the file each one
+ * plays, adding audio, and whether it shows over the piano roll.
+ */
+function AudioSource({ audio, trackId }: { audio: AudioLayer; trackId: string }) {
+  const { t } = useApp();
+  const actions = useActions();
+  const song = useSong();
+  const track = song.tracks[trackId]!;
+  const clips = trackParts(song, trackId).filter((p) => p.audio);
+  const time = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+  return (
+    <section>
+      <p className="ah">{t("audioSource")}</p>
+      <div className="card tcsound">
+        <span className="tcicon">
+          <WaveIcon />
+        </span>
+        <div className="tcsoundtext">
+          <div className="tcsoundname">{t("audioSourceName")}</div>
+          <div className="hint">{clips.length === 0 ? t("audioSourceEmpty") : clips.length === 1 ? t("audioSourceHintOne") : t("audioSourceHint", { n: clips.length })}</div>
+        </div>
+      </div>
+      {clips.length > 0 && (
+        <div className="card tcclips">
+          {clips.map((p) => {
+            const missing = audio.peaks(p.audio!.file) === null;
+            return (
+              <div key={p.id} className="tcclip">
+                <div className="tcclipname">{p.name}</div>
+                <div className="hint">
+                  {p.audio!.name} · {time(p.audio!.seconds)}
+                  {missing ? ` · ${t("audioMissing")}` : ""}
+                </div>
+                {!missing && (
+                  <button className="linkbtn" onClick={() => actions.revealAudio(p.audio!.file)}>
+                    {t("audioReveal")}
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+      <label className="tcguide" title={t("audioGuideTip")}>
+        <input type="checkbox" checked={!!track.guide} onChange={(e) => actions.setGuide(trackId, e.currentTarget.checked)} />
+        {t("audioGuide")}
+      </label>
+      <div className="tcbtns">
+        <button className="btn" onClick={() => void actions.addAudio(trackId)}>
+          <WaveIcon /> {t("audioAdd")}
+        </button>
+      </div>
+    </section>
+  );
 }

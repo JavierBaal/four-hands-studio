@@ -10,6 +10,7 @@ import type { SynthEvent } from "../shared/messages.js";
 import { type EnginePlan, type EnginePlanEvent, type EnginePlanLane, type EnginePlanTransport, SOUNDS_SLOT } from "../shared/engine.js";
 import { type AutomationResolvers, automationLanes, pointsBetween } from "../shared/automation.js";
 import { type EngineSide, engineBytes, soundsBytes } from "./router.js";
+import { clipEvents, clipsSoundingAt } from "../shared/clip-events.js";
 import { type LoopRange, METRONOME_CHANNEL, type StripResolver, type TickEvent, clickEvents, curveStateEvents, noteEvents } from "./schedule.js";
 
 /** Where a strip sounds in the engine: through its plugin, in the built-in sounds, or not there. */
@@ -77,9 +78,20 @@ export function playbackPlan(song: Song, routing: PlanRouting, options: PlanOpti
   ticks.sort((a, b) => a.tick - b.tick || offFirst(a) - offFirst(b));
   const events: EnginePlanEvent[] = [];
   for (const e of ticks) events.push(...planEvents(sec(song, e.tick), e.ev, routing));
+  // A1: audio clips start and end where they are, cut by the loop as notes are.
+  const clipStrip = clipStripOf(song, routing);
+  const clips = loop ? [...clipEvents(song, clipStrip, 0, loop.end, loop.end), ...clipEvents(song, clipStrip, loop.end, Infinity)] : clipEvents(song, clipStrip, 0, Infinity);
+  if (clips.length) {
+    for (const c of clips) events.push({ t: sec(song, c.tick), slot: c.strip, data: c.data });
+    // In time order, an end before a start at the same moment (as with notes); stable within each.
+    const rank = (e: EnginePlanEvent) => (e.data[0]! >> 4 === 0x8 ? 0 : 1);
+    events.sort((a, b) => a.t - b.t || rank(a) - rank(b));
+  }
 
   const wrap: EnginePlanEvent[] = [];
   if (loop) for (const ev of curveStateEvents(song, loop.start, routing.stripOf)) wrap.push(...planEvents(sec(song, loop.start), ev, routing));
+  // A1: the clips that sound where the loop starts again start there, at the right point of their file.
+  if (loop) for (const c of clipsSoundingAt(song, clipStrip, loop.start).starts) wrap.push({ t: sec(song, loop.start), slot: c.strip, data: c.data });
 
   // The plugins' transport: every quarter note, plus where this playback starts and where the loop
   // starts again (so a plugin hears the jump at once, not at the next beat).
@@ -128,5 +140,17 @@ export function playbackStart(song: Song, routing: PlanRouting, from: number, co
     }
   }
   for (const ev of curveStateEvents(song, from, routing.stripOf)) out.push(...planEvents(start, ev, routing));
+  // A1: the clips already sounding where it starts start there, at the right point of their file.
+  for (const c of clipsSoundingAt(song, clipStripOf(song, routing), from).starts) out.push({ t: start, slot: c.strip, data: c.data });
   return out;
+}
+
+/** An audio track's strip, when the engine plays it (its clip player is in the strip's slot). */
+function clipStripOf(song: Song, routing: PlanRouting): (trackId: string) => number | null {
+  return (id) => {
+    const t = song.tracks[id];
+    if (!t) return null;
+    const strip = routing.stripOf(t);
+    return routing.where(strip) === "plugin" ? strip : null;
+  };
 }

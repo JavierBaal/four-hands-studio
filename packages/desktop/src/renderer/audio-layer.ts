@@ -4,7 +4,8 @@
  * as one command at the end, so the whole take undoes in one step, and it is never quantized.
  */
 import { currentProposal, songWithProposal } from "./proposals.js";
-import { type Note, OWN_EFFECTS, type PedalSpan, type Song, type Track, PPQ, allInserts, audible, barAt, barStart, busList, orderedSections, reverbLevel, secondsBetween } from "@fourhands/core";
+import { type Note, OWN_EFFECTS, type PedalSpan, type Song, type Track, PPQ, allInserts, audible, barAt, barStart, busList, orderedSections, reverbLevel, secondsBetween, isAudioTrack } from "@fourhands/core";
+import { clipFiles } from "../shared/clip-events.js";
 import type { Lang, Strings, Translate } from "../shared/i18n.js";
 import { Engine } from "../audio/engine.js";
 import { INITIAL_KEYBOARD, type KeyboardState, keyAction } from "../audio/keyboard.js";
@@ -459,7 +460,7 @@ export class AudioLayer {
     const tracks = [...audible].map((id) => song.tracks[id]!).filter(Boolean);
     const waiting = tracks.filter((t) => t.output === "plugin" && t.plugin && !this.pluginReady(t.id, t.plugin.id)).map((t) => t.name);
     if (waiting.length) return { error: "plugins", tracks: waiting };
-    if (tracks.some((t) => t.output !== "plugin" && t.output !== "external") && !this.soundsInEngine()) return { error: "sounds" };
+    if (tracks.some((t) => t.output !== "plugin" && t.output !== "external" && !isAudioTrack(t)) && !this.soundsInEngine()) return { error: "sounds" };
     const plan = exportMessages(song, range, {
       stripOf: (t) => this.stripOf(t),
       soundFor: this.player.soundFor,
@@ -484,7 +485,8 @@ export class AudioLayer {
   /** Strips of the tracks that sound through a plugin. */
   pluginStrips(): Set<number> {
     const out = new Set<number>();
-    for (const t of this.heardTracks()) if (t.output === "plugin") out.add(this.stripOf(t));
+    // A1: an audio track's clips play in its slot, as a plugin does.
+    for (const t of this.heardTracks()) if (t.output === "plugin" || isAudioTrack(t)) out.add(this.stripOf(t));
     return out;
   }
 
@@ -745,7 +747,44 @@ export class AudioLayer {
   }
 
   /** Each plugin track has its plugin loaded in its slot (the slot is the track's strip, A2). */
+  /**
+   * A1: every audio track's slot plays its files (the engine's clip player), sent again when
+   * they change, when the track's strip changes and when the engine starts again.
+   */
+  private ensureClips(): void {
+    if (this.engineStatus.state !== "ready") return;
+    const song = this.replica.song;
+    const now = new Map<number, string>();
+    for (const id of song.trackOrder) {
+      const track = song.tracks[id];
+      if (!isAudioTrack(track)) continue;
+      const strip = this.stripOf(track!);
+      const files = clipFiles(song, id);
+      const sig = `${this.engineStatus.generation}:${files.join(",")}`;
+      now.set(strip, sig);
+      if (this.clipsSent.get(strip) !== sig) this.bridge.audioClips(strip, files);
+    }
+    this.clipsSent = now;
+  }
+  private clipsSent = new Map<number, string>();
+
+  /** A1: a file's waveform (one byte per 10 ms), read once; undefined while it is on its way. */
+  peaks(file: string): Uint8Array | null | undefined {
+    if (!this.peakCache.has(file) && !this.peakLoading.has(file)) {
+      this.peakLoading.add(file);
+      void this.bridge.audioPeaks(file).then((p) => {
+        this.peakLoading.delete(file);
+        this.peakCache.set(file, p);
+        this.changed();
+      });
+    }
+    return this.peakCache.get(file);
+  }
+  private peakCache = new Map<string, Uint8Array | null>();
+  private peakLoading = new Set<string>();
+
   private ensurePlugins(): void {
+    this.ensureClips();
     if (this.engineStatus.state === "missing" || this.engineStatus.state === "starting") return;
     for (const id of this.replica.song.trackOrder) {
       const track = this.replica.song.tracks[id];

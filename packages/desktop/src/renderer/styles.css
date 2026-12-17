@@ -584,6 +584,14 @@ input.inline.mixval { height: 16px; padding: 0 2px; font-size: 10px; text-align:
 .tcicon { width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; background: var(--bg-control); color: var(--text); }
 .tcsoundname { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tcbtns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+/* A1: an audio track's clips in its card. */
+.tcclips { margin-top: 8px; padding: 2px 12px; }
+.tcclip { padding: 7px 0; border-bottom: 1px solid var(--line); }
+.tcclip:last-child { border-bottom: none; }
+.tcclipname { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tcclip .linkbtn { margin-top: 2px; }
+.tcguide { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 13px; color: var(--text-2); }
+.tcguide input { accent-color: var(--author-user); margin: 0; width: 15px; height: 15px; }
 .tcbtns .btn, .tcfoot .btn { height: 30px; padding: 0 10px; display: inline-flex; align-items: center; gap: 6px; }
 .tcout { display: grid; grid-template-columns: auto 1fr; }
 .tcout .segb { height: 30px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap; }
@@ -1012,3 +1020,12 @@ button.expcheck.on { background: var(--text); border-color: var(--text); }
 .cpan.automated .fader { pointer-events: none; opacity: .7; }
 .cpan.automated { cursor: pointer; }
 .fader.fpan.automated { pointer-events: none; opacity: .7; }
+
+/* A1: an audio track over the piano roll (sketch audio_8), and the note when an audio track is active (audio_7). */
+.rrow.guide { position: relative; height: auto; }
+.rrow.guide canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.rlab.guidelab { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.audionote { position: absolute; inset: 0; display: grid; place-items: center; background: color-mix(in srgb, var(--bg-app) 86%, transparent); z-index: 3; text-align: center; padding: 24px; }
+.audionote > div { max-width: 440px; color: var(--text-2); font-size: 13px; line-height: 1.5; }
+.audionote p { margin: 0; }
+.audionotetitle { color: var(--text); font-weight: 600; font-size: 14px; margin-bottom: 6px !important; }

@@ -127,6 +127,13 @@ export const TRACK_COLOR_COUNT = 10;
 export interface Track {
   id: string;
   name: string;
+  /**
+   * "audio" (ESTUDIO_PISTAS_AUDIO.md, phase A1): its sound is its audio clips (parts with `audio`),
+   * not notes and an instrument; it has no notes. Absent: a MIDI track.
+   */
+  kind?: "audio";
+  /** An audio track shown as a row over the piano roll, to write over it (A1). Absent: not shown. */
+  guide?: true;
   /** General MIDI program 0–127, or null when the track sets none (drums, for instance). */
   program: number | null;
   /** MIDI channel 0–15. Channel 9 is percussion. */
@@ -339,6 +346,30 @@ export interface Part {
   start: number;
   end: number;
   name: string;
+  /**
+   * An audio clip (A1, audio tracks only): the part plays `seconds` of a file from `offset`. Its
+   * start follows its bar; its length is in seconds, so its end in ticks follows the tempo
+   * (audio-clips.ts, `syncClipEnds`).
+   */
+  audio?: AudioClip;
+}
+
+/** What an audio part plays (ESTUDIO_PISTAS_AUDIO.md, 3.3). Times in seconds, to the microsecond. */
+export interface AudioClip {
+  /** The file in the audio folder, named by its content ("3f2a…c1.wav"): the same file is kept once. */
+  file: string;
+  /** The name the file had when it was added ("Voz guía - toma 3.mp3"). */
+  name: string;
+  /** Where in the file the part starts. */
+  offset: number;
+  /** How much of the file the part plays. */
+  seconds: number;
+  /** How long the whole file is: the edges never go past it. */
+  length: number;
+}
+
+export function isAudioTrack(track: Pick<Track, "kind"> | undefined): boolean {
+  return track?.kind === "audio";
 }
 
 /** The song concept: the intention and the limits, in words. */
@@ -473,10 +504,11 @@ export function bpm(song: Pick<Song, "tempo">): number {
   return 60_000_000 / song.tempo;
 }
 
-/** End of the last note, or 0. */
+/** End of the last note or audio clip (A1), or 0. */
 export function songEnd(song: Song): number {
   let end = 0;
   for (const n of Object.values(song.notes)) end = Math.max(end, n.start + n.duration);
+  for (const p of Object.values(song.parts ?? {})) if (p.audio) end = Math.max(end, p.end);
   return end;
 }
 

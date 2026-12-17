@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import type { EngineStatus } from "../../shared/engine.js";
 import { FrameReader, frame } from "./framing.js";
+import { AudioLibrary, type ImportJob } from "../audio-library.js";
 import { EngineHost } from "./host.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -175,5 +176,59 @@ describe("engine host (test S2)", () => {
       expect((await h.request({ type: "getState", slot: 4 })).data).toBe(state.data);
     }
     h.stop();
+  });
+
+  // A1: the real engine prepares an audio file (waveform) and an audio track's slot takes it.
+  it.skipIf(!fs.existsSync(real))("prepares audio and gives a slot its clips (A1)", async () => {
+    const { h } = host([real]);
+    await h.start();
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fh-a1-"));
+    // One second of a 440 Hz tone, 16-bit mono at 44.1 kHz.
+    const rate = 44100;
+    const data = Buffer.alloc(rate * 2);
+    for (let i = 0; i < rate; i++) data.writeInt16LE(Math.round(Math.sin((2 * Math.PI * 440 * i) / rate) * 16000), i * 2);
+    const header = Buffer.alloc(44);
+    header.write("RIFF", 0);
+    header.writeUInt32LE(36 + data.length, 4);
+    header.write("WAVEfmt ", 8);
+    header.writeUInt32LE(16, 16);
+    header.writeUInt16LE(1, 20);
+    header.writeUInt16LE(1, 22);
+    header.writeUInt32LE(rate, 24);
+    header.writeUInt32LE(rate * 2, 28);
+    header.writeUInt16LE(2, 32);
+    header.writeUInt16LE(16, 34);
+    header.write("data", 36);
+    header.writeUInt32LE(data.length, 40);
+    const source = path.join(dir, "La.wav");
+    fs.writeFileSync(source, Buffer.concat([header, data]));
+    const job: ImportJob = async (src, wav, peaks, progress) => {
+      const id = "a1-test";
+      const done = new Promise<Record<string, unknown>>((resolve) => {
+        const stop = h.listen((e) => {
+          if (e.id !== id) return;
+          if (e.event === "audioImportProgress") progress(Number(e.done));
+          if (e.event === "audioImported") {
+            stop();
+            resolve(e);
+          }
+        });
+      });
+      await h.request({ type: "audioImport", id, source: src, wav, peaks });
+      const e = await done;
+      return { ok: e.ok === true, error: String(e.error ?? ""), seconds: Number(e.seconds), rate: Number(e.rate), channels: Number(e.channels) };
+    };
+    const lib = new AudioLibrary(path.join(dir, "Audio"), job);
+    const added = await lib.add(source);
+    expect(added).toMatchObject({ ok: true, name: "La.wav", length: 1, rate: 44100, channels: 1 });
+    if (!added.ok) throw new Error();
+    const peaks = (await lib.peaks(added.file))!;
+    expect(peaks.length).toBe(100);
+    // Half of full scale, on the waveform's square-root scale: about 178 of 255.
+    expect(Math.min(...peaks)).toBeGreaterThan(170);
+    const set = await h.request({ type: "clips", slot: 5, files: [lib.wavPath(added.file), path.join(dir, "missing.wav")] });
+    expect(set.missing).toEqual([path.join(dir, "missing.wav")]);
+    h.stop();
+    fs.rmSync(dir, { recursive: true, force: true });
   });
 });

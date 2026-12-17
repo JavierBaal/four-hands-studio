@@ -8,6 +8,7 @@
  * - Changing only the velocity (or moving the note to another track) does not.
  * - Accepting a proposal does not either: it runs with the AI as author (`TransactionMeta.author`).
  */
+import { type ClipFile, addClips } from "./audio-clips.js";
 import { CommandError, type Transaction } from "./document.js";
 import {
   type Annotation,
@@ -53,6 +54,13 @@ function checkDuration(duration: number): void {
 }
 function checkVelocity(velocity: number): void {
   check(isInt(velocity) && velocity >= 1 && velocity <= 127, `Velocity out of range: ${velocity}`);
+}
+
+/** A track that has notes: an audio track has none (A1). */
+function getMidiTrack(tx: Transaction, id: string): Track {
+  const track = getTrack(tx, id);
+  if (track.kind === "audio") throw new CommandError(`«${track.name}» is an audio track: it has no notes, pedal or curves`);
+  return track;
 }
 
 function getTrack(tx: Transaction, id: string): Track {
@@ -192,6 +200,12 @@ export interface TrackSpec {
   notes?: NoteSpec[];
   /** Sustain pedal the track arrives with, like `notes`. */
   pedal?: PedalSpan[];
+  /** "audio": an audio track (A1), whose sound is its clips; it takes no notes. */
+  kind?: "audio";
+  /** An audio track shown over the piano roll (Track.guide). */
+  guide?: boolean;
+  /** Audio files an audio track arrives with, one after another from `at` (a dropped file). */
+  clips?: { at: number; files: ClipFile[] };
 }
 
 function checkColor(color: number): void {
@@ -246,10 +260,17 @@ export function addTrack(tx: Transaction, spec: TrackSpec): string {
     pedal: [],
     extraEvents: [],
   };
+  if (spec.kind !== undefined) {
+    check(spec.kind === "audio", `Invalid track kind: ${String(spec.kind)}`);
+    check(!spec.notes?.length && !spec.pedal?.length, "An audio track has no notes or pedal");
+    track.kind = "audio";
+    if (spec.guide) track.guide = true;
+  } else check(!spec.guide, "Only an audio track shows over the piano roll");
   tx.set(["tracks", id], track);
   tx.set(["trackOrder"], [...tx.song.trackOrder, id]);
   if (spec.sound) updateTrack(tx, id, { sound: spec.sound });
   if (spec.notes?.length) addNotes(tx, id, spec.notes);
+  if (spec.clips?.files.length) addClips(tx, id, spec.clips.at, spec.clips.files);
   if (spec.pedal?.length) setPedal(tx, id, spec.pedal);
   return id;
 }
@@ -266,6 +287,8 @@ export type TrackChanges = Partial<Pick<Track, "name" | "program" | "channel" | 
   plugin?: TrackPlugin | null;
   /** Its library card in the user's catalog (05/11/2026); null unlinks it. */
   library?: TrackLibrary | null;
+  /** An audio track shown over the piano roll, or not (A1). */
+  guide?: boolean;
 };
 
 export function updateTrack(tx: Transaction, id: string, changes: TrackChanges): void {
@@ -278,7 +301,13 @@ export function updateTrack(tx: Transaction, id: string, changes: TrackChanges):
   if (changes.pan !== undefined) check(changes.pan >= -1 && changes.pan <= 1, "Pan must be between -1 and 1");
   if (changes.name !== undefined) check(changes.name.trim().length > 0, "A track needs a name");
   if (changes.color !== undefined) checkColor(changes.color);
-  const { sound, output, plugin, library, ...rest } = changes;
+  const { sound, output, plugin, library, guide, ...rest } = changes;
+  if (guide !== undefined) {
+    check(track.kind === "audio", "Only an audio track shows over the piano roll");
+    if (guide && !track.guide) tx.set(["tracks", id, "guide"], true);
+    if (!guide && track.guide) tx.remove(["tracks", id, "guide"]);
+  }
+  if (track.kind === "audio") check(output === undefined && plugin === undefined && sound === undefined && library === undefined, "An audio track sounds through its clips, not an instrument");
   const pluginBefore = track.plugin?.id;
   if (library) {
     check(library.id.trim().length > 0 && library.name.trim().length > 0, "A library card needs its id and name");
@@ -331,7 +360,7 @@ export function moveTrack(tx: Transaction, id: string, index: number): void {
 }
 
 export function setPedal(tx: Transaction, trackId: string, spans: PedalSpan[]): void {
-  getTrack(tx, trackId);
+  getMidiTrack(tx, trackId);
   const sorted = [...spans].sort((a, b) => a.start - b.start);
   for (const [i, span] of sorted.entries()) {
     checkStart(span.start);
@@ -347,7 +376,7 @@ export function setPedal(tx: Transaction, trackId: string, spans: PedalSpan[]): 
  * kept. Empty `points` clears the span. One point per tick; values 0–127.
  */
 export function setCurve(tx: Transaction, trackId: string, kind: CurveKind, from: number, to: number, points: readonly CcPoint[]): void {
-  const track = getTrack(tx, trackId);
+  const track = points.length ? getMidiTrack(tx, trackId) : getTrack(tx, trackId);
   check(kind === "expression" || kind === "modulation", `Unknown curve: ${String(kind)}`);
   checkStart(from);
   check(isInt(to) && to > from, `Invalid curve span: ${from}-${to}`);
@@ -381,7 +410,7 @@ export interface NoteSpec {
 
 /** Creates notes on a track. They belong to the transaction's author. Returns their ids, in order. */
 export function addNotes(tx: Transaction, trackId: string, specs: readonly NoteSpec[]): string[] {
-  getTrack(tx, trackId);
+  getMidiTrack(tx, trackId);
   for (const s of specs) {
     checkPitch(s.pitch);
     checkStart(s.start);
@@ -426,7 +455,7 @@ export function updateNotes(tx: Transaction, changes: readonly NoteChange[]): vo
     if (c.start !== undefined) checkStart(c.start);
     if (c.duration !== undefined) checkDuration(c.duration);
     if (c.velocity !== undefined) checkVelocity(c.velocity);
-    if (c.trackId !== undefined) getTrack(tx, c.trackId);
+    if (c.trackId !== undefined) getMidiTrack(tx, c.trackId);
   }
   for (const c of changes) {
     const note = getNote(tx, c.id);

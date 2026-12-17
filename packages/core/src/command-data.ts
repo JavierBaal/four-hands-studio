@@ -33,6 +33,7 @@ import {
   updateTrack,
 } from "./commands.js";
 import { CommandError, type Transaction } from "./document.js";
+import { type ClipFile, addClips } from "./audio-clips.js";
 import { type PartChanges, type PartMove, type PartSpec, addPart, duplicateParts, mergeParts, moveParts, removeParts, splitPart, updatePart } from "./parts.js";
 import { type AutomationOwner, setAutomation, shiftAutomation, writeAutomation } from "./automation.js";
 import type { Annotation, AutoPoint, CcPoint, CurveKind, KeyChange, PedalSpan, Section, TempoPoint } from "./model.js";
@@ -74,6 +75,7 @@ export type CommandData =
   | { type: "writeAutomation"; owner: AutomationOwner; key: string; from: number; to: number; values: number[]; base: number; name?: string }
   | { type: "shiftAutomation"; owner: AutomationOwner; key: string; delta: number }
   | { type: "addPart"; spec: PartSpec }
+  | { type: "addClips"; trackId: string; at: number; files: ClipFile[] }
   | { type: "updatePart"; id: string; changes: PartChanges }
   | { type: "removeParts"; ids: string[] }
   | { type: "moveParts"; ids: string[]; by: PartMove }
@@ -132,6 +134,8 @@ export function runCommand(tx: Transaction, c: CommandData): CommandResult {
       return null;
     case "addPart":
       return addPart(tx, c.spec);
+    case "addClips":
+      return addClips(tx, c.trackId, c.at, c.files);
     case "updatePart":
       updatePart(tx, c.id, c.changes);
       return null;

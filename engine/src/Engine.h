@@ -24,6 +24,7 @@
 
 namespace fh
 {
+class ClipPlayer;
 /**
  * A2 (F2.2, 03/11/2026): one strip per track, numbered by Four Hands, not by MIDI channel, so
  * a song is not held to 16 tracks. A track that sounds through a plugin has it in the slot of its
@@ -140,6 +141,8 @@ public:
     juce::String loadInstance (int slot, std::unique_ptr<juce::AudioPluginInstance> instance);
     void unload (int slot);
     juce::String nameOf (int slot) const;
+    /** The clip player in a slot (an audio track's, A1), or null (message thread). */
+    ClipPlayer* clipPlayer (int slot) const { return slot >= 0 && slot < kSlots ? clipPlayers[(size_t) slot] : nullptr; }
     /** Opens (or brings to front) the plugin's own window. False if it has none. */
     bool showEditor (int slot);
     /** The slots whose window is on screen now: only their plugins can change from the user's hand. */
@@ -509,6 +512,9 @@ private:
     // Owned on the message thread; the audio thread sees `live` under `lock`.
     std::array<std::unique_ptr<juce::AudioPluginInstance>, kAllSlots> slots;
     std::array<juce::AudioPluginInstance*, kAllSlots> live {};
+    // The slots that hold an audio track's clips: they hear of every start as soon as it is placed,
+    // to read its first seconds from disk before it sounds (ClipPlayer.h).
+    std::array<ClipPlayer*, kAllSlots> clipPlayers {};
     std::array<std::unique_ptr<juce::DocumentWindow>, kAllSlots> windows;
 
     juce::SpinLock lock;

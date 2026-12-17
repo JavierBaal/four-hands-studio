@@ -266,6 +266,13 @@ export const CH = {
   referencesChanged: "fh:references-changed",
   referenceAction: "fh:reference-action",
   referenceAddFiles: "fh:reference-add-files",
+  // A1: audio tracks (main/audio-library.ts).
+  audioImport: "fh:audio-import",
+  audioProgress: "fh:audio-progress",
+  audioPick: "fh:audio-pick",
+  audioPeaks: "fh:audio-peaks",
+  audioReveal: "fh:audio-reveal",
+  audioClips: "fh:audio-clips",
   // F2.4: export to WAV and MP3.
   exportDefaults: "fh:export-defaults",
   exportPickFolder: "fh:export-pick-folder",
@@ -314,3 +321,14 @@ export interface SkillImportResult {
 
 /** Menu commands handled by the window (edit and view actions live there). */
 export type MenuAction = "undo" | "redo" | "cut" | "copy" | "paste" | "duplicate" | "delete" | "selectAll" | "toggleAuthorship" | "togglePanel" | "zoomIn" | "zoomOut" | "zoomRowsIn" | "zoomRowsOut" | "resetLayout" | "skills" | "midiOut" | "settings" | "panelTrack" | "panelSounds" | "panelAi" | "showEditor" | "showMix" | "exportAudio";
+
+/** A file added to the audio folder (A1, main/audio-library.ts): its name there and what it is. */
+export type AddedAudio =
+  | { ok: true; file: string; name: string; length: number; rate: number; channels: number }
+  | { ok: false; name: string; error: string };
+
+/** How far the files being added are (A1): `index` in the list, `done` from 0 to 1. */
+export interface AudioProgress {
+  index: number;
+  done: number;
+}
