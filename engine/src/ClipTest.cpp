@@ -333,20 +333,27 @@ int playClips (const juce::File& folder, double seconds, double from)
         const int slot = (int) players.size();
         players.push_back (p.get());
         engine.loadInstance (slot, std::move (p));
-        // Every file from the song's start; playing from `from`, they start that far in.
-        addStart (starts, slot, from, 0, from, 0);
         std::cout << "  track " << (slot + 1) << ": " << files[i].getFileName() << std::endl;
     }
     if (players.empty())
         return 4;
+    // Asked to start past the end of every file: from their middle instead, so there is something to hear.
+    if (from > 0 && from >= longest - 1.0)
+    {
+        from = std::floor (longest / 2.0);
+        std::cout << "  the files are shorter: starting at " << juce::String (juce::roundToInt (from)) << " s instead" << std::endl;
+    }
     seconds = juce::jmin (seconds, juce::jmax (1.0, longest - from));
+    // Every file from the song's start; playing from `from`, they start that far in.
+    for (int slot = 0; slot < (int) players.size(); ++slot)
+        addStart (starts, slot, from, 0, from, 0);
     auto plan = std::make_shared<Sequencer::Plan>();
     plan->start = starts;
     plan->end = from + seconds;
     Sequencer seq (engine);
     seq.start();
     engine.takeStats();
-    std::cout << "Playing " << players.size() << " tracks for " << juce::String (seconds, 0) << " s from " << juce::String (from, 1) << " s" << std::endl;
+    std::cout << "Playing " << players.size() << " tracks for " << juce::String (juce::roundToInt (seconds)) << " s from " << juce::String (from, 1) << " s" << std::endl;
     seq.play (plan, from, 0.3);
     juce::int64 missing = 0;
     int late = 0, overruns = 0, xruns = 0;
@@ -368,14 +375,14 @@ int playClips (const juce::File& folder, double seconds, double from)
         overruns += st.overruns;
         xruns += juce::jmax (0, st.xruns);
         maxLoad = juce::jmax (maxLoad, st.maxLoad);
-        std::cout << "  " << (s + 1) << " s: load " << juce::String (st.maxLoad * 100.0, 0) << "%, late from disk " << l << ", samples missing " << m << ", blocks cut " << st.overruns << std::endl;
+        std::cout << "  " << (s + 1) << " s: load " << juce::String (juce::roundToInt (st.maxLoad * 100.0)) << "%, late from disk " << l << ", samples missing " << m << ", blocks cut " << st.overruns << std::endl;
     }
     seq.stop();
     engine.panic();
     juce::Thread::sleep (100);
     seq.shutdown();
     std::cout << (missing == 0 && late == 0 && overruns == 0 ? "OK" : "PROBLEMS") << ": " << players.size() << " tracks, late from disk " << late << ", samples missing " << missing
-              << ", blocks cut " << overruns << ", dropouts the driver counted " << xruns << ", worst load " << juce::String (maxLoad * 100.0, 0) << "%" << std::endl;
+              << ", blocks cut " << overruns << ", dropouts the driver counted " << xruns << ", worst load " << juce::String (juce::roundToInt (maxLoad * 100.0)) << "%" << std::endl;
     return missing == 0 && late == 0 && overruns == 0 ? 0 : 1;
 }
 } // namespace fh
