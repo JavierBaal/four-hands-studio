@@ -134,6 +134,17 @@ Parts are the phrases the user moves, splits and copies in the arrangement (`EST
 - **Songs from before parts** get them when a document opens them (`ensureParts`): one per section where a track has notes, named after the section, as the arrangement's colour blocks were drawn; a MIDI file the same. The file stores them in an optional field and keeps format 2, so a version from before parts still opens the song (it drops them, and they come back from the sections).
 - **The AI** sees each track's parts in `get_song_overview` and the ones the user selected in `get_user_context` ([mcp.md](mcp.md)); it keeps writing notes, and the parts wrap them.
 
+### 4.5 Audio tracks
+
+Audio tracks hold audio files to compose over: a voice, a loop, the stems of a guide, an ambience (`ESTUDIO_PISTAS_AUDIO.md`, phase A1, approved by Fran on 17/12/2026). An audio track is a track with `kind: "audio"`: it has a strip, mix, effects, sends and automation like any other, but no notes, no instrument and no MIDI output (the note commands refuse it and a `.mid` leaves it out).
+
+- **A clip is a part with `audio`**: the file (named by its content in the audio folder), its original name, where in the file the clip starts (`offset`), how much of it plays (`seconds`) and how long the file is. Every part rule of 4.4 holds; clips go only to audio tracks and parts with notes only to MIDI tracks.
+- **A clip starts at a tick and lasts seconds.** Its start follows its bar; its end in ticks follows the tempo, put right at the close of every transaction (`clip-ends.ts`, `syncClipEnds`), as the notes are wrapped in parts. A clip that would reach the next part ends there, covered, and keeps its seconds. There is no time-stretching until phase A4.
+- **The edges trim without losing audio** (`audio-clips.ts`): the left edge moves where in the file the clip starts, so the audio does not slide; the right one how much plays; neither goes past the file. Splitting shares the file; only clips that follow on in one file join.
+- **The files** are copied once by content into `Documentos\Four Hands\Audio` (`main/audio-library.ts`): a WAV as it is; MP3, Ogg, FLAC and AIFF decoded once to WAV by the engine, because a WAV can be read from any point at once and an MP3 cannot (`PRUEBA_AUDIO_MOTOR.md`). Next to each, its waveform (one byte per 10 ms) and what it is.
+- **The engine plays them** with a clip player in the track's slot ([audio-engine.md](audio-engine.md), 16), driven by three-byte messages the sequencer places at their sample (`shared/clip-events.ts`), in playback, from the middle of a clip, in the loop, and in export and stems.
+- **The AI** sees each audio track's clips (where, how long, which file) in `get_song_overview` and `get_user_context`, and is told it has no notes to read; taking the notes out of an audio file is phase A5.
+
 ## 5. The command layer
 
 ### 5.1 Commands and transactions
