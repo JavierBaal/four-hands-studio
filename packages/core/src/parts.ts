@@ -165,9 +165,11 @@ function clearStretch(tx: Transaction, trackId: string, start: number, end: numb
     if (p.end <= start || p.start >= end) continue;
     if (p.start >= start && p.end <= end) tx.remove(["parts", p.id]);
     else if (p.start < start && p.end > end) {
+      // `p` is the song's own object: its end changes with the set below, so read it first.
+      const tail = p.end;
       tx.set(["parts", p.id, "end"], start);
       const id = tx.nextId("p");
-      tx.set(["parts", id], { id, trackId, start: end, end: p.end, name: p.name });
+      tx.set(["parts", id], { id, trackId, start: end, end: tail, name: p.name });
     } else if (p.start < start) tx.set(["parts", p.id, "end"], start);
     else tx.set(["parts", p.id, "start"], end);
   }
@@ -265,9 +267,11 @@ export function duplicateParts(tx: Transaction, ids: readonly string[]): string[
 export function splitPart(tx: Transaction, id: string, at: number): string {
   const part = getPart(tx.song, id);
   check(isInt(at) && at > part.start && at < part.end, "The cut must fall inside the part");
+  // `part` is the song's own object: its end changes with the set below, so read it first.
+  const end = part.end;
   tx.set(["parts", id, "end"], at);
   const right = tx.nextId("p");
-  tx.set(["parts", right], { id: right, trackId: part.trackId, start: at, end: part.end, name: part.name });
+  tx.set(["parts", right], { id: right, trackId: part.trackId, start: at, end, name: part.name });
   return right;
 }
 

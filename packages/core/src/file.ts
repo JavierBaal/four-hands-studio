@@ -311,6 +311,9 @@ function checkConsistency(s: Song): void {
   for (const n of Object.values(s.notes)) if (!(n.trackId in s.tracks)) fail(`The song is damaged: note ${n.id} is on a missing track`);
   for (const sec of Object.values(s.sections)) if (sec.endBar < sec.startBar) fail(`The song is damaged: section ${sec.id} ends before it starts`);
   // Parts: on an existing track, ending after they start, never overlapping on a track.
+  // Repair rather than refuse: a part that ends where it starts holds nothing (a split and a drop
+  // over a part's middle left one behind until 17/12/2026); it goes.
+  for (const [key, p] of Object.entries(s.parts ?? {})) if (p.end <= p.start) delete s.parts![key];
   const parts = Object.values(s.parts ?? {});
   for (const [key, p] of Object.entries(s.parts ?? {})) if (p.id !== key) fail(`The song is damaged at parts.${key}: id ${p.id}`);
   for (const p of parts) {
