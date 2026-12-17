@@ -3,7 +3,7 @@ import { addNotes, addSection, addTrack, moveNotes, removeTrack, setCurve, setPe
 import { CommandError, SongDocument } from "./document.js";
 import { parseSongFile, serializeSong } from "./file.js";
 import { USER, ai, emptySong, notesOf } from "./model.js";
-import { duplicateParts, mergeParts, moveParts, partNotes, removeParts, splitPart, trackParts, updatePart } from "./parts.js";
+import { addPart, duplicateParts, mergeParts, moveParts, partNotes, removeParts, splitPart, trackParts, updatePart } from "./parts.js";
 import { PPQ } from "./time.js";
 
 const BAR = 4 * PPQ;
@@ -100,6 +100,16 @@ describe("a song from before parts", () => {
     expect(parseSongFile(saved).song.parts).toEqual(reopened.song.parts);
   });
 
+  it("a part that ends where it starts (left by a split before 17/12/2026) is dropped on opening", () => {
+    const { doc, piano } = setup();
+    doc.transact({ actor: USER, label: "a" }, (tx) => addNotes(tx, piano, [note(0)]));
+    const file = JSON.parse(serializeSong({ song: doc.song, history: [], proposals: [] }));
+    file.song.parts.p9 = { id: "p9", trackId: piano, start: 6 * BAR, end: 6 * BAR, name: "x" };
+    file.song.counters.p = 10;
+    const opened = parseSongFile(JSON.stringify(file));
+    expect(Object.keys(opened.song.parts!)).toEqual(["p1"]);
+  });
+
   it("a file with overlapping parts is refused as damaged", () => {
     const { doc, piano } = setup();
     doc.transact({ actor: USER, label: "a" }, (tx) => addNotes(tx, piano, [note(0)]));
@@ -133,6 +143,35 @@ describe("part commands", () => {
       [5 * BAR + 3 * PPQ, 2 * PPQ],
     ]);
     expect(() => doc.transact({ actor: USER, label: "x" }, (tx) => splitPart(tx, right, 6 * BAR))).toThrow(CommandError);
+  });
+
+  it("splitting keeps the part's end on the right half, also for an empty part, and the song saves and opens", () => {
+    const { doc, piano } = setup();
+    const id = doc.transact({ actor: USER, label: "p" }, (tx) => addPart(tx, { trackId: piano, start: 8 * BAR, end: 20 * BAR, name: "Toma" }));
+    const right = doc.transact({ actor: USER, label: "s" }, (tx) => splitPart(tx, id, 14 * BAR));
+    expect(trackParts(doc.song, piano).map((p) => [p.id, p.start / BAR, p.end / BAR])).toEqual([
+      [id, 8, 14],
+      [right, 14, 20],
+    ]);
+    const saved = serializeSong({ song: doc.song, history: [], proposals: [] });
+    expect(parseSongFile(saved).song.parts).toEqual(doc.song.parts);
+  });
+
+  it("a part dropped in the middle of a longer one splits it, and the tail keeps its end", () => {
+    const { doc, piano, cello } = setup();
+    doc.transact({ actor: USER, label: "a" }, (tx) => {
+      addNotes(tx, piano, [note(5 * BAR)]);
+      addPart(tx, { trackId: cello, start: 2 * BAR, end: 12 * BAR, name: "Largo" });
+    });
+    const short = trackParts(doc.song, piano)[0]!;
+    doc.transact({ actor: USER, label: "m" }, (tx) => moveParts(tx, [short.id], { tracks: 1, ticks: 0 }));
+    expect(trackParts(doc.song, cello).map((p) => [p.start / BAR, p.end / BAR])).toEqual([
+      [2, 5],
+      [5, 6],
+      [6, 12],
+    ]);
+    const saved = serializeSong({ song: doc.song, history: [], proposals: [] });
+    expect(parseSongFile(saved).song.parts).toEqual(doc.song.parts);
   });
 
   it("an edge stops at the part's notes and never overlaps another part, but grows into empty space", () => {
