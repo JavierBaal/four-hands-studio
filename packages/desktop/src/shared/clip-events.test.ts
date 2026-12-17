@@ -77,7 +77,3 @@ describe("audio clips for the engine's clip player (A1)", () => {
     expect(start.at(-1)).toEqual({ t: 6, slot: 7, data: [0x90, 0, 127] });
   });
 });
-
-function makeSong() {
-  return song();
-}
