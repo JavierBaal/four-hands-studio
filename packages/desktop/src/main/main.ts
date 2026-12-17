@@ -35,6 +35,7 @@ import type { StemKey } from "../shared/stems.js";
 import { type ExportDeps, ExportJob } from "./export/job.js";
 import { ReferenceLibraryFile } from "./reference-library.js";
 import { ReferencesController } from "./references.js";
+import { AudioLibrary, type ImportJob, isAudioPath } from "./audio-library.js";
 import { measureRender } from "./export/measure.js";
 import { defaultExportFolder } from "./export/files.js";
 import type { Mp3Message } from "./export/mp3-worker.js";
@@ -258,6 +259,37 @@ function references(): ReferencesController {
   return refs;
 }
 const AUDIO_FILES = ["wav", "aif", "aiff", "flac", "mp3", "ogg"];
+
+// A1: the audio folder (audio-library.ts). The engine decodes and draws the waveform.
+const audioDir = () => path.join(songsDir(), "Audio");
+/** How long the engine may take with one file (a long MP3 decodes in seconds). */
+const AUDIO_IMPORT_MS = 10 * 60 * 1000;
+const audioJob: ImportJob = async (source, wav, peaks, progress) => {
+  const host = engineHost();
+  await host.start();
+  const id = `audio-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  let stop = () => {};
+  try {
+    const done = new Promise<Record<string, unknown>>((resolve) => {
+      const timer = setTimeout(() => resolve({ ok: false, error: "The engine took too long with the file" }), AUDIO_IMPORT_MS);
+      stop = host.listen((event) => {
+        if (event.id !== id) return;
+        if (event.event === "audioImportProgress") progress(Number(event.done ?? 0));
+        if (event.event === "audioImported") {
+          clearTimeout(timer);
+          resolve(event);
+        }
+      });
+    });
+    await host.request({ type: "audioImport", id, source, wav, peaks });
+    const e = await done;
+    return { ok: e.ok === true, error: String(e.error ?? ""), seconds: Number(e.seconds ?? 0), rate: Number(e.rate ?? 0), channels: Number(e.channels ?? 0) };
+  } finally {
+    stop();
+  }
+};
+let audioLib: AudioLibrary | null = null;
+const audioLibrary = () => (audioLib ??= new AudioLibrary(audioDir(), audioJob));
 /** F2.2 part B: the engine's last load reading (the window asks every second), for get_levels. */
 let lastLoad: EngineLoad | null = null;
 /**
@@ -1410,6 +1442,31 @@ function registerIpc(): void {
       if (r.ok) added.push(path.basename(f));
     }
     return added;
+  });
+  // A1: audio files for audio tracks, one after another (the engine prepares one at a time).
+  ipcMain.handle(CH.audioImport, async (_e, files: unknown) => {
+    const list = (Array.isArray(files) ? files : []).filter((f): f is string => typeof f === "string" && isAudioPath(f));
+    const out = [];
+    for (const [index, f] of list.entries()) {
+      const added = await audioLibrary().add(f, (done) => win?.webContents.send(CH.audioProgress, { index, done }));
+      appendLog({ type: "audio_added", name: added.name, ok: added.ok, ...(added.ok ? { seconds: added.length } : { error: added.error }) });
+      out.push(added);
+    }
+    return out;
+  });
+  ipcMain.handle(CH.audioPick, async () => {
+    if (!win) return [];
+    const pick = await dialog.showOpenDialog(win, { filters: [{ name: t("audioFileFilter"), extensions: AUDIO_FILES }], properties: ["openFile", "multiSelections"] });
+    return pick.canceled ? [] : pick.filePaths;
+  });
+  ipcMain.handle(CH.audioPeaks, (_e, file: unknown) => (typeof file === "string" ? audioLibrary().peaks(file) : null));
+  ipcMain.handle(CH.audioReveal, (_e, file: unknown) => {
+    if (typeof file === "string" && audioLibrary().has(file)) shell.showItemInFolder(audioLibrary().wavPath(file));
+  });
+  ipcMain.on(CH.audioClips, (_e, slot: unknown, files: unknown) => {
+    if (typeof slot !== "number" || !Array.isArray(files)) return;
+    const paths = files.map((f) => (typeof f === "string" && audioLibrary().has(f) ? audioLibrary().wavPath(f) : ""));
+    engine?.send({ type: "clips", slot, files: paths });
   });
   ipcMain.handle(CH.pluginFoldersAdd, async () => {
     if (!win) return pluginFolders();
