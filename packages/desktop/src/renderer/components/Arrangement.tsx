@@ -568,6 +568,8 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
         { label: t("partMerge"), shortcut: "G", disabled: sel.length < 2 || !oneTrack, run: () => void actions.mergeParts(sel) },
         { label: t("partDuplicate"), shortcut: "D", run: () => void actions.duplicateParts(sel) },
         { label: t("partRename"), disabled: sel.length !== 1, run: () => setRenaming({ id: part.id, x: Math.max(0, x), y: y + 2, w: Math.max(120, ((part.end - part.start) / total) * rect.width) }) },
+        // A1: a clip's file, in the audio folder.
+        ...(part.audio && sel.length === 1 ? [{ label: t("audioReveal"), run: () => actions.revealAudio(part.audio!.file) }] : []),
         { separator: true },
         { label: t("partDelete"), shortcut: t("keyDelete"), run: () => actions.removeParts(sel) },
       ]);
@@ -596,7 +598,7 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
       if (hit?.part) {
         onSelectTrack(hit.part.trackId);
         onPan(Math.max(0, hit.part.start), true);
-      } else if (hit) void actions.addPartAt(hit.trackId, hit.tick);
+      } else if (hit && !isAudioTrack(song.tracks[hit.trackId])) void actions.addPartAt(hit.trackId, hit.tick);
       return;
     }
     if (row?.kind !== "lane") return;
@@ -820,7 +822,7 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
             aria-label={t("addTrack")}
             onClick={(e) => {
               const r = e.currentTarget.getBoundingClientRect();
-              actions.paletteMenu(r.left, r.bottom + 4, (choice) => void actions.addTrack(choice));
+              actions.paletteMenu(r.left, r.bottom + 4, (choice) => void actions.addTrack(choice), undefined, actions.audioTrackItems());
             }}
           >
             {t("addTrack")}

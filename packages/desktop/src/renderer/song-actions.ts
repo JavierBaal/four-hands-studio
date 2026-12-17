@@ -408,6 +408,11 @@ export class SongActions {
     if (paths.length) await this.dropAudio(paths, { trackId, tick: this.song.context.cursor });
   }
 
+  /** «Pista de audio…» at the end of the add-track menu (A1). */
+  audioTrackItems(): MenuItem[] {
+    return [{ separator: true }, { label: this.t("audioAddTrack"), run: () => (this.editor.closeMenus(), void this.addAudio(null)) }];
+  }
+
   /** Shows or hides an audio track over the piano roll. */
   setGuide(trackId: string, on: boolean): void {
     void this.run(this.h("hAudioGuide", {}), [{ type: "updateTrack", id: trackId, changes: { guide: on } }]);

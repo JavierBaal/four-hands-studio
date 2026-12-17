@@ -7,6 +7,7 @@ import { DYNAMIC_BANDS, type Insert, automationSummary, busList, trackParts, lan
 import { type EngineLevels, type EngineLoad, levelsReport } from "../../shared/mix.js";
 import { trackColorId } from "../../shared/track-colors.js";
 import {
+  type Part,
   type Song,
   type Track,
   barAt,
@@ -111,6 +112,20 @@ export function overviewText(song: Song, extras: OverviewExtras = { open: [] }):
   const tracks = orderedTracks(song);
   if (tracks.length === 0) lines.push("(no tracks)");
   for (const track of tracks) {
+    // A1: an audio track plays audio clips; there are no notes in it to read.
+    if (track.kind === "audio") {
+      const clips = trackParts(song, track.id).filter((p) => p.audio);
+      const parts = [`${track.id} ${track.name} · audio track (it plays audio files the user added; it has no notes: you cannot read or write notes in it)`];
+      parts.push(clips.length ? `clips: ${clipsText(song, clips)}` : "no clips yet");
+      parts.push(mixText(track, song), `color ${trackColorId(track.color)}`);
+      if (track.inserts?.length) parts.push(`effects: ${chainText(track.inserts)}`);
+      if (track.solo) parts.push("solo (the user is listening to it alone)");
+      if (track.guide) parts.push("shown over the piano roll (the user writes over it)");
+      const auto = automationSummary(song, track.id);
+      if (auto) parts.push(`automated: ${auto}`);
+      lines.push(parts.join(" · "));
+      continue;
+    }
     const notes = notesOf(song, track.id);
     const parts = [`${track.id} ${track.name} · ${trackInstrument(track)}`];
     if (notes.length === 0) parts.push("no notes");
@@ -202,6 +217,13 @@ function partBars(song: Song, p: { start: number; end: number }): string {
 }
 
 /** A track's parts for the overview: id, name and bars, the first 12 and how many more. */
+/** A1: an audio track's clips: where each sounds and what of its file ("from 0:12, 41.0 s of «Voz.wav»"). */
+function clipsText(song: Song, list: readonly Part[]): string {
+  const time = (s: number) => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, "0")}`;
+  const shown = list.slice(0, 12).map((p) => `${p.id} ${p.name} ${partBars(song, p).replace(/^c\. /, "")} (${p.audio!.seconds.toFixed(1)} s of «${p.audio!.name}» from ${time(p.audio!.offset)})`);
+  return shown.join(", ") + (list.length > 12 ? ` and ${list.length - 12} more` : "");
+}
+
 function partsText(song: Song, list: readonly { id: string; name: string; start: number; end: number }[]): string {
   const shown = list.slice(0, 12).map((p) => `${p.id} ${p.name} ${partBars(song, p).replace(/^c\. /, "")}`);
   return shown.join(", ") + (list.length > 12 ? ` and ${list.length - 12} more` : "");
@@ -260,7 +282,7 @@ export function userContextText(song: Song, win: WindowInfo, extras: ContextExtr
   if (chosen.length) {
     lines.push(
       `Parts selected in the arrangement: ${chosen
-        .map((p) => `${p.id} ${p.name} on ${song.tracks[p.trackId]?.name ?? p.trackId} (${p.trackId}), ${partBars(song, p)}`)
+        .map((p) => `${p.id} ${p.name} on ${song.tracks[p.trackId]?.name ?? p.trackId} (${p.trackId}), ${partBars(song, p)}${p.audio ? ` (an audio clip of «${p.audio.name}»: no notes)` : ""}`)
         .join(" · ")} (read their notes with read_notes on those bars and tracks)`,
     );
   }

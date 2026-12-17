@@ -1963,6 +1963,59 @@ if (errors.length) console.log("page errors", errors);
   void before;
 }
 
+// A1 (ESTUDIO_PISTAS_AUDIO.md): audio files dropped on the tracks. The harness "adds" each as 40 s.
+{
+  await page.evaluate(() => window.fhTest.view.set({ arrZoom: null, arrHeight: null, bottom: "editor" }));
+  await settle();
+  const before = await song();
+  const dropAudio = (selector, x, y, names) =>
+    page.evaluate(
+      ({ selector, x, y, names }) => {
+        const dt = new DataTransfer();
+        for (const n of names) dt.items.add(new File(["RIFF"], n));
+        const el = document.querySelector(selector);
+        const at = { clientX: x, clientY: y };
+        el.dispatchEvent(new DragEvent("dragover", { dataTransfer: dt, bubbles: true, cancelable: true, ...at }));
+        el.dispatchEvent(new DragEvent("drop", { dataTransfer: dt, bubbles: true, cancelable: true, ...at }));
+      },
+      { selector, x, y, names },
+    );
+  // Under the tracks: a new audio track for each file, in one step.
+  const lanes = await page.locator(".lanes").boundingBox();
+  const lastHdr = await page.locator(".thdr").last().boundingBox();
+  await page.evaluate(() => (document.querySelector(".arr").scrollTop = 1e6));
+  await settle();
+  const below = await page.locator(".addtrack").boundingBox();
+  await dropAudio(".lanes", lanes.x + 5, below.y + 4, ["Voz guía - toma 3.wav", "Lluvia.mp3"]);
+  await page.waitForTimeout(400);
+  let s = await song();
+  const added = s.trackOrder.filter((id) => !before.trackOrder.includes(id)).map((id) => s.tracks[id]);
+  check("audio dropped under the tracks makes an audio track for each file", added.length === 2 && added.every((t) => t.kind === "audio") && added[0].name === "Voz guía - toma 3", JSON.stringify(added.map((t) => t.name)));
+  check("…each with its clip from where it fell, named after its file", added.every((t) => Object.values(s.parts).some((p) => p.trackId === t.id && p.audio?.length === 40)));
+  check("…the first audio track of the song shows over the piano roll", added[0].guide === true && !added[1].guide);
+  check("…in one step, with its label", (await lastLabel()) === "añadiste 2 audios en pistas nuevas", await lastLabel());
+  check("the header says what it is", (await page.locator(`.thdr[title="${added[0].name}"] .tsnd`).innerText()).includes("Audio · 1 trozo"));
+  check("the voice shows as a row over the piano roll", (await page.locator(".rlab.guidelab").allInnerTexts()).some((x) => /voz guía/i.test(x)));
+  // On that track's row: the file goes after where it falls, on the same track.
+  const hdr = await page.locator(`.thdr[title="${added[0].name}"]`).boundingBox();
+  await dropAudio(".lanes", lanes.x + lanes.width * 0.9, hdr.y + hdr.height / 2, ["Puente.wav"]);
+  await page.waitForTimeout(400);
+  s = await song();
+  const clips = Object.values(s.parts).filter((p) => p.trackId === added[0].id);
+  check("audio dropped on an audio track's row goes on that track", clips.length === 2 && s.trackOrder.length === before.trackOrder.length + 2, JSON.stringify(clips.map((p) => p.name)));
+  check("…its header counts its clips", (await page.locator(`.thdr[title="${added[0].name}"] .tsnd`).innerText()).includes("Audio · 2 trozos"));
+  // Its card: the clips with their files, and «Ver sobre el piano roll».
+  await page.evaluate((id) => window.fhTest.replica.setContext({ activeTrackId: id, selection: [] }), added[0].id);
+  await page.evaluate(() => window.fhTest.view.set({ panelOpen: true, panelTab: "track" }));
+  await settle();
+  check("an audio track's card lists its clips and their files", (await page.locator(".tcclip").count()) === 2 && /Voz guía - toma 3\.wav/.test(await page.locator(".tcclips").innerText()));
+  check("with an audio track active, the piano roll says it has no notes to edit", (await page.locator(".audionote").count()) === 1);
+  await page.locator(".tcguide input").click();
+  await settle();
+  check("«Ver sobre el piano roll» off takes its row away", (await page.locator(".rlab.guidelab").count()) === 0 && !(await song()).tracks[added[0].id].guide);
+  void lastHdr;
+}
+
 await browser.close();
 server.close();
 process.exit(failures.length || errors.length ? 1 : 0);
