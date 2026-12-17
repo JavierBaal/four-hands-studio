@@ -2,7 +2,7 @@
  * Canvas drawing of the piano roll, the keyboard, the velocity lane and the arrangement lanes
  * (docs/architecture.md, 8), with the colours and sizes of docs/design.md (2.9, 4, 5).
  */
-import { type AutoPoint, type Meter, type Note, type Song, type Track, barAt, barStart, barTicks, beatTicks, keyAt, laneValueAt, lanesOf, parseLaneKey, songEnd, trackParts } from "@fourhands/core";
+import { type AutoPoint, type Meter, type Note, type Song, type Track, barAt, barStart, barTicks, beatTicks, keyAt, laneValueAt, lanesOf, parseLaneKey, songEnd, trackParts, isAudioTrack, secondsAt } from "@fourhands/core";
 import { scaleMarks, toFraction } from "./automation-edit.js";
 import type { ArrangementRow } from "./arrangement-rows.js";
 import { staticValue } from "../../shared/automation.js";
@@ -354,6 +354,40 @@ export interface ArrangementLayout {
   bottom?: number;
   /** Parts selected, dragged, resized or about to be cut (phase 1 of ESTUDIO_EDICION_ARREGLO.md). */
   parts?: PartsView;
+  /** A1: a file's waveform (one byte per 10 ms); undefined while it is on its way. */
+  peaks?: (file: string) => Uint8Array | null | undefined;
+  /** A1: files being prepared: on a track (one after another), or under the tracks (a row each). */
+  pending?: { trackId: string | null; tick: number; names: string[]; done: number[]; label: (done: number) => string; newColor: string } | null;
+}
+
+/**
+ * A1: a clip's waveform in a box, from its file's peaks (one byte per 10 ms, square-root scale):
+ * `offset` and `seconds` say which stretch of the file the box shows. Mirrored around the middle.
+ */
+export function drawClipWave(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, color: string, peaks: Uint8Array | null | undefined, offset: number, seconds: number, alpha = 0.85): void {
+  const mid = Math.round(y + h / 2);
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(x, y, w, h);
+  ctx.clip();
+  ctx.fillStyle = color;
+  ctx.globalAlpha = alpha * 0.5;
+  ctx.fillRect(x, mid, w, 1);
+  if (peaks && peaks.length && w > 0) {
+    ctx.globalAlpha = alpha;
+    const per = (seconds * 100) / w;
+    const x0 = Math.max(0, Math.floor(-x));
+    const x1 = Math.min(Math.ceil(w), x0 + 8192);
+    for (let i = x0; i < x1; i++) {
+      const a = Math.floor(offset * 100 + i * per);
+      const b = Math.max(a + 1, Math.floor(offset * 100 + (i + 1) * per));
+      let v = 0;
+      for (let k = Math.max(0, a); k < Math.min(peaks.length, b); k++) v = Math.max(v, peaks[k]!);
+      const half = (v / 255) * (h / 2 - 1);
+      if (half >= 0.5) ctx.fillRect(x + i, mid - half, 1, half * 2 + 1);
+    }
+  }
+  ctx.restore();
 }
 
 export function arrangementTotal(song: Song): number {
@@ -409,6 +443,17 @@ export function drawArrangement(s: Surface, song: Song, tracks: readonly Track[]
       const state = moving ? "source" : pv?.selected.has(p.id) ? "selected" : "normal";
       drawPartFrame(ctx, X(edited.start) + 1, y0 + 2, Math.max(2, (edited.end - edited.start) * px - 2), h, p.name, color, state);
     }
+    // A1: an audio track's parts show their waveform instead of notes.
+    if (isAudioTrack(track)) {
+      for (const p of trackParts(song, track.id)) {
+        if (!p.audio) continue;
+        const edited = pv?.edit?.id === p.id ? pv.edit : p;
+        // While an edge moves, the box shows the stretch of the file it would play.
+        const offset = p.audio.offset + secondsAt(song, edited.start) - secondsAt(song, p.start);
+        const seconds = secondsAt(song, edited.end) - secondsAt(song, edited.start);
+        drawClipWave(ctx, X(edited.start) + 2, y0 + 2 + PART_BAND + 2, Math.max(1, (edited.end - edited.start) * px - 4), h - PART_BAND - 4, color, layout.peaks?.(p.audio.file), offset, seconds);
+      }
+    }
     ctx.fillStyle = color;
     const top = y0 + 2 + PART_BAND + 3;
     const inner = h - PART_BAND - 6;
@@ -447,6 +492,7 @@ export function drawArrangement(s: Surface, song: Song, tracks: readonly Track[]
       const w = Math.max(2, (p.end - p.start) * px - 2);
       drawPartFrame(ctx, x, y0 + 2, w, h, p.name, color, "ghost");
       const { lo, hi } = pitchRange.get(p.trackId) ?? { lo: 0, hi: 127 };
+      if (p.audio) drawClipWave(ctx, x + 1, y0 + 2 + PART_BAND + 2, w - 2, h - PART_BAND - 4, color, layout.peaks?.(p.audio.file), p.audio.offset, p.audio.seconds, 0.6);
       const range = Math.max(hi - lo, 1);
       const top = y0 + 2 + PART_BAND + 3;
       const inner = h - PART_BAND - 6;
@@ -462,6 +508,29 @@ export function drawArrangement(s: Surface, song: Song, tracks: readonly Track[]
       }
     }
     if (tip) drawTip(ctx, Math.min(tip.x, width - 160), tip.y, tip.text);
+  }
+  // A1: files being prepared, where they will go: a frame with the file's name and how far it is.
+  const pend = layout.pending;
+  if (pend) {
+    const target = pend.trackId ? tracks.find((t) => t.id === pend.trackId) : undefined;
+    const last = tracks.at(-1);
+    const below = (last ? rowOf.get(last.id)! : layout.stripHeight) + layout.laneHeight;
+    const bar = barTicks(song.meter);
+    pend.names.forEach((name, i) => {
+      // The length is not known until the file is read: four bars stand for it.
+      const start = target ? pend.tick + i * 4 * bar : pend.tick;
+      const y0 = target ? rowOf.get(target.id)! : below + i * layout.laneHeight;
+      const color = target ? (layout.colors.get(target.id) ?? T.text2) : pend.newColor;
+      const x = X(start) + 1;
+      const w = Math.max(2, 4 * bar * px - 2);
+      drawPartFrame(ctx, x, y0 + 2, w, h, name, color, "ghost");
+      const done = pend.done[i] ?? 0;
+      ctx.save();
+      ctx.fillStyle = color;
+      ctx.fillRect(x + 1, y0 + 2 + h - 3, (w - 2) * done, 2);
+      ctx.restore();
+      drawTip(ctx, x + 6, y0 + PART_BAND + 6, pend.label(done));
+    });
   }
 }
 

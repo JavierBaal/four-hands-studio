@@ -1,9 +1,9 @@
 /** Piano roll bar (docs/design.md, 6.1 item 3): track, tools, grid, layers, legend, what the AI sees. */
-import { barAt } from "@fourhands/core";
+import { barAt, isAudioTrack } from "@fourhands/core";
 import { SoundOriginIcon } from "./SidePanel.js";
 import { activeTrack, useActions, useApp, useSong, useView } from "../context.js";
 import { barRange } from "../music.js";
-import { ArrowToolIcon, EditorIcon, EraserIcon, MixIcon, PencilIcon, ScissorsIcon, ZoomIcon } from "./Icons.js";
+import { ArrowToolIcon, EditorIcon, EraserIcon, MixIcon, PencilIcon, ScissorsIcon, WaveIcon, ZoomIcon } from "./Icons.js";
 import type { Tool } from "../view.js";
 
 export interface RollToolbarProps {
@@ -70,8 +70,17 @@ export function RollToolbar({ onGridMenu }: RollToolbarProps) {
           title={t("changeSound")}
           onClick={() => actions.openSounds(track.id)}
         >
-          <SoundOriginIcon origin={actions.soundOrigin(track)} />
-          {actions.soundLabel(track)}
+          {isAudioTrack(track) ? (
+            <>
+              <WaveIcon />
+              {t("audioSourceName")}
+            </>
+          ) : (
+            <>
+              <SoundOriginIcon origin={actions.soundOrigin(track)} />
+              {actions.soundLabel(track)}
+            </>
+          )}
         </button>
       )}
       <span className="sep" />

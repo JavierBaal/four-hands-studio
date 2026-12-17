@@ -8,6 +8,7 @@
  * - Changing only the velocity (or moving the note to another track) does not.
  * - Accepting a proposal does not either: it runs with the AI as author (`TransactionMeta.author`).
  */
+import { type ClipFile, addClips } from "./audio-clips.js";
 import { CommandError, type Transaction } from "./document.js";
 import {
   type Annotation,
@@ -203,6 +204,8 @@ export interface TrackSpec {
   kind?: "audio";
   /** An audio track shown over the piano roll (Track.guide). */
   guide?: boolean;
+  /** Audio files an audio track arrives with, one after another from `at` (a dropped file). */
+  clips?: { at: number; files: ClipFile[] };
 }
 
 function checkColor(color: number): void {
@@ -267,6 +270,7 @@ export function addTrack(tx: Transaction, spec: TrackSpec): string {
   tx.set(["trackOrder"], [...tx.song.trackOrder, id]);
   if (spec.sound) updateTrack(tx, id, { sound: spec.sound });
   if (spec.notes?.length) addNotes(tx, id, spec.notes);
+  if (spec.clips?.files.length) addClips(tx, id, spec.clips.at, spec.clips.files);
   if (spec.pedal?.length) setPedal(tx, id, spec.pedal);
   return id;
 }

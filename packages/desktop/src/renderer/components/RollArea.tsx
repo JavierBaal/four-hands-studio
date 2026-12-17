@@ -3,12 +3,12 @@
  * items 4–6). Draws, and passes the pointer to the Editor (editor.ts).
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { CURVE_DEFAULT, type Note, barAt, keyAt, trackParts } from "@fourhands/core";
+import { CURVE_DEFAULT, type Note, type Song, barAt, isAudioTrack, keyAt, orderedTracks, trackParts } from "@fourhands/core";
 import { activeTrack, notesByTrack, trackColors, useApp, useSize, useSong, useView } from "../context.js";
 import { durationName, noteName, scalePitchClasses } from "../music.js";
 import { hitTest } from "../roll/edit.js";
-import { drawCurve, drawGrid, drawKeyboard, drawNotes, drawPartEdges, drawPedal, drawStroke, drawVelocity, prepare } from "../roll/draw.js";
-import { T } from "../theme.js";
+import { drawClipWave, drawCurve, drawGrid, drawKeyboard, drawNotes, drawPartEdges, drawPedal, drawStroke, drawVelocity, prepare } from "../roll/draw.js";
+import { T, trackColor } from "../theme.js";
 import { currentProposal, proposalNotes } from "../proposals.js";
 import { type RollView, xToTick, yToPitch } from "../roll/geometry.js";
 import { type Editor, modKey } from "../editor.js";
@@ -196,7 +196,9 @@ export function RollArea({ v, editor, audio, playhead, onResize, onWheel, onKeyP
   // H4: Tempo and Key rulers only when the song changes tempo or key (or a change is being typed).
   const tempoShown = hasTempoRuler(song, actionsForNotes.typing?.kind === "tempoChange");
   const keyShown = hasKeyRuler(song);
-  const rows = `${formEmpty ? 30 : 24}px ${notesShown ? `${notesHeight}px ` : ""}${tempoShown ? "24px " : ""}${keyShown ? "24px " : ""}${harmonyEmpty ? 30 : 24}px 24px minmax(0, 1fr) 64px`;
+  // A1: the audio tracks marked to show over the piano roll, a row each, under the harmony.
+  const guides = orderedTracks(song).filter((tr) => tr.guide && isAudioTrack(tr));
+  const rows = `${formEmpty ? 30 : 24}px ${notesShown ? `${notesHeight}px ` : ""}${tempoShown ? "24px " : ""}${keyShown ? "24px " : ""}${harmonyEmpty ? 30 : 24}px ${guides.map(() => `${GUIDE_ROW}px `).join("")}24px minmax(0, 1fr) 64px`;
   const from = barAt(song.meter, v.startTick);
   const to = barAt(song.meter, v.startTick + v.width / v.pxPerTick);
 
@@ -240,6 +242,9 @@ export function RollArea({ v, editor, audio, playhead, onResize, onWheel, onKeyP
       <div className="rrow harmony" style={{ height: "auto" }}>
         <HarmonyRuler song={song} v={v} t={t} />
       </div>
+      {guides.map((g) => (
+        <GuideRow key={g.id} song={song} trackId={g.id} v={v} audio={audio} />
+      ))}
       <div className="rlab">{t("bar")}</div>
       <div
         className="rrow bars"
@@ -317,6 +322,15 @@ export function RollArea({ v, editor, audio, playhead, onResize, onWheel, onKeyP
           }}
         />
         <canvas ref={headRef} className="playhead-layer" />
+        {track && isAudioTrack(track) && (
+          // A1 (sketch audio_7): an audio track has no notes to edit here.
+          <div className="audionote">
+            <div>
+              <p className="audionotetitle">{t("audioRollTitle", { name: track.name })}</p>
+              <p>{t("audioRollBody")}</p>
+            </div>
+          </div>
+        )}
         <AiOverlay v={v} />
         {hover && <NoteLabel note={own.find((n) => n.id === hover.id)} x={hover.x} y={hover.y} width={size.width} />}
       </div>
@@ -394,5 +408,45 @@ function NoteLabel({ note, x, y, width }: { note: Note | undefined; x: number; y
     <div className="notetip" role="tooltip" style={x > width - 240 ? { right: width - x + 12, top: Math.max(4, y - 30) } : { left: x + 12, top: Math.max(4, y - 30) }}>
       {parts.join(" · ")}
     </div>
+  );
+}
+
+/** Height of an audio track's row over the piano roll (A1). */
+const GUIDE_ROW = 36;
+
+/**
+ * A1 (sketch audio_8): an audio track over the piano roll, its clips' waveform lined up with the
+ * bars, to see where the voice breathes while writing over it in a MIDI track.
+ */
+function GuideRow({ song, trackId, v, audio }: { song: Song; trackId: string; v: RollView; audio: AudioLayer }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  const track = song.tracks[trackId]!;
+  const color = trackColor(track.color);
+  useEffect(() => {
+    const canvas = ref.current;
+    const s = canvas && prepare(canvas);
+    if (!s) return;
+    const X = (tick: number) => (tick - v.startTick) * v.pxPerTick;
+    for (const p of trackParts(song, trackId)) {
+      if (!p.audio) continue;
+      const x0 = X(p.start);
+      const x1 = X(p.end);
+      if (x1 < 0 || x0 > s.width) continue;
+      s.ctx.fillStyle = color;
+      s.ctx.globalAlpha = 0.12;
+      s.ctx.fillRect(x0, 2, x1 - x0, s.height - 4);
+      s.ctx.globalAlpha = 1;
+      drawClipWave(s.ctx, x0, 3, x1 - x0, s.height - 6, color, audio.peaks(p.audio.file), p.audio.offset, p.audio.seconds);
+    }
+  });
+  return (
+    <>
+      <div className="rlab guidelab" style={{ color }} title={track.name}>
+        {track.name}
+      </div>
+      <div className="rrow guide">
+        <canvas ref={ref} />
+      </div>
+    </>
   );
 }
