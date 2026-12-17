@@ -10,6 +10,7 @@
  */
 import type { Authorship, IdPrefix, SharedContext, Song } from "./model.js";
 import { ensureParts, wrapLooseNotes } from "./parts-normalize.js";
+import { syncClipEnds } from "./clip-ends.js";
 
 export type Path = readonly string[];
 
@@ -305,6 +306,8 @@ export class SongDocument {
       // Every note is in a part (ESTUDIO_EDICION_ARREGLO.md, rule 1): checked here, once, for
       // every way of writing notes; what it adds is part of the same undo step.
       wrapLooseNotes(tx.song, { set: (path, value) => tx.set(path, value), nextId: () => tx.nextId("p") });
+      // A1: audio clips last seconds, so their ends follow the tempo (audio-clips.ts).
+      syncClipEnds(tx.song, { set: (path, value) => tx.set(path, value) });
     } catch (error) {
       tx.rollback();
       throw error;

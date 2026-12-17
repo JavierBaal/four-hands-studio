@@ -95,6 +95,8 @@ const bus = z.object({
 const track = z.object({
   id: z.string().regex(/^t\d+$/),
   name: z.string(),
+  kind: z.literal("audio").optional(),
+  guide: z.literal(true).optional(),
   program: int.min(0).max(127).nullable(),
   channel: int.min(0).max(15),
   volume: z.number().min(0).max(1),
@@ -120,7 +122,9 @@ const track = z.object({
   automation,
 });
 
-const part = z.object({ id: z.string().regex(/^p\d+$/), trackId: z.string(), start: int.min(0), end: int.min(1), name: z.string().min(1).max(200) });
+const seconds = z.number().min(0).max(24 * 3600);
+const audioClip = z.object({ file: z.string().regex(/^[\w.-]{1,200}$/), name: z.string().min(1).max(255), offset: seconds, seconds: seconds.gt(0), length: seconds.gt(0) });
+const part = z.object({ id: z.string().regex(/^p\d+$/), trackId: z.string(), start: int.min(0), end: int.min(1), name: z.string().min(1).max(200), audio: audioClip.optional() });
 const section = z.object({ id: z.string().regex(/^s\d+$/), name: z.string(), startBar: int.min(1), endBar: int.min(1) });
 
 const annotation = z.object({
@@ -309,6 +313,7 @@ function checkConsistency(s: Song): void {
     fail("The song is damaged: the track order does not match the tracks");
   }
   for (const n of Object.values(s.notes)) if (!(n.trackId in s.tracks)) fail(`The song is damaged: note ${n.id} is on a missing track`);
+  for (const n of Object.values(s.notes)) if (s.tracks[n.trackId]?.kind === "audio") fail(`The song is damaged: note ${n.id} is on an audio track`);
   for (const sec of Object.values(s.sections)) if (sec.endBar < sec.startBar) fail(`The song is damaged: section ${sec.id} ends before it starts`);
   // Parts: on an existing track, ending after they start, never overlapping on a track.
   // Repair rather than refuse: a part that ends where it starts holds nothing (a split and a drop
@@ -320,6 +325,9 @@ function checkConsistency(s: Song): void {
     if (!(p.trackId in s.tracks)) fail(`The song is damaged: part ${p.id} is on a missing track`);
     if (p.end <= p.start) fail(`The song is damaged: part ${p.id} ends before it starts`);
     if (parts.some((q) => q !== p && q.trackId === p.trackId && q.start < p.end && p.start < q.end)) fail(`The song is damaged: part ${p.id} overlaps another`);
+    // A1: clips on audio tracks only, and within their file.
+    if (!!p.audio !== (s.tracks[p.trackId]?.kind === "audio")) fail(`The song is damaged: part ${p.id} does not match its track`);
+    if (p.audio && p.audio.offset + p.audio.seconds > p.audio.length + 0.001) fail(`The song is damaged: clip ${p.id} goes past its audio`);
   }
 
   // Repair rather than refuse: counters must stay ahead of every id in use.
