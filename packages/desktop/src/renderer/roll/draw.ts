@@ -2,7 +2,7 @@
  * Canvas drawing of the piano roll, the keyboard, the velocity lane and the arrangement lanes
  * (docs/architecture.md, 8), with the colours and sizes of docs/design.md (2.9, 4, 5).
  */
-import { type AutoPoint, type Meter, type Note, type Song, type Track, barAt, barStart, barTicks, beatTicks, keyAt, laneValueAt, lanesOf, orderedSections, parseLaneKey, songEnd } from "@fourhands/core";
+import { type AutoPoint, type Meter, type Note, type Song, type Track, barAt, barStart, barTicks, beatTicks, keyAt, laneValueAt, lanesOf, parseLaneKey, songEnd, trackParts } from "@fourhands/core";
 import { scaleMarks, toFraction } from "./automation-edit.js";
 import type { ArrangementRow } from "./arrangement-rows.js";
 import { staticValue } from "../../shared/automation.js";
@@ -352,6 +352,8 @@ export interface ArrangementLayout {
   /** F2.4: where each track's row starts, and where the rows end (lanes and buses under them). */
   trackY?: ReadonlyMap<string, number>;
   bottom?: number;
+  /** Parts selected, dragged, resized or about to be cut (phase 1 of ESTUDIO_EDICION_ARREGLO.md). */
+  parts?: PartsView;
 }
 
 export function arrangementTotal(song: Song): number {
@@ -359,14 +361,31 @@ export function arrangementTotal(song: Song): number {
   return Math.max(16 * bar, Math.ceil(songEnd(song) / bar) * bar);
 }
 
+/** What the arrangement shows of the parts while the user works on them (Arrangement.tsx). */
+export interface PartsView {
+  selected: ReadonlySet<string>;
+  /** Parts being dragged: by how much, and whether Alt copies them. */
+  drag: { ids: readonly string[]; ticks: number; tracks: number; copy: boolean } | null;
+  /** An edge being dragged. */
+  edit: { id: string; start: number; end: number } | null;
+  /** Where the scissors would cut. */
+  cut: { id: string; at: number } | null;
+}
+
+/** Name band at the top of a part (docs/design.md, 7, «Parts»). */
+const PART_BAND = 14;
+
 export function drawArrangement(s: Surface, song: Song, tracks: readonly Track[], notesByTrack: ReadonlyMap<string, readonly Note[]>, layout: ArrangementLayout): void {
   const { ctx, width } = s;
   const px = width / layout.totalTicks;
   const t0 = layout.startTick ?? 0;
   const X = (tick: number) => (tick - t0) * px;
-  tracks.forEach((track, i) => {
-    // With automation lanes (F2.4) the tracks are not evenly spaced: the rows say where each one is.
-    const y0 = layout.trackY?.get(track.id) ?? layout.stripHeight + i * layout.laneHeight;
+  const pv = layout.parts;
+  const rowOf = new Map(tracks.map((t, i) => [t.id, layout.trackY?.get(t.id) ?? layout.stripHeight + i * layout.laneHeight]));
+  const h = layout.laneHeight - 5;
+  const pitchRange = new Map<string, { lo: number; hi: number }>();
+  tracks.forEach((track) => {
+    const y0 = rowOf.get(track.id)!;
     if (track.id === layout.activeTrackId) {
       ctx.fillStyle = T.bgCard;
       ctx.fillRect(0, y0, width, layout.laneHeight - 1);
@@ -374,37 +393,171 @@ export function drawArrangement(s: Surface, song: Song, tracks: readonly Track[]
     ctx.fillStyle = T.laneRow;
     ctx.fillRect(0, y0 + layout.laneHeight - 1, width, 1);
     const notes = notesByTrack.get(track.id) ?? [];
-    if (notes.length === 0) return;
     let lo = 127;
     let hi = 0;
     for (const n of notes) {
       lo = Math.min(lo, n.pitch);
       hi = Math.max(hi, n.pitch);
     }
-    const range = Math.max(hi - lo, 1);
+    pitchRange.set(track.id, { lo, hi });
     const color = layout.colors.get(track.id) ?? T.text2;
-    {
-      // Colour as a surface (H3.2, option C, 15/10/2026): a tinted block for each section where
-      // the track plays, or one block from its first to its last bar when the song has no sections.
-      for (const [from, to] of trackBlocks(song, notes)) {
-        const x0 = X(from) + 1;
-        const w = Math.max(2, (to - from) * px - 2);
-        ctx.globalAlpha = 0.16;
-        ctx.fillStyle = color;
-        roundRect(ctx, x0, y0 + 2, w, layout.laneHeight - 5, 3);
-        ctx.fill();
-        ctx.globalAlpha = 0.7;
-        ctx.fillRect(x0, y0 + 2, 2, layout.laneHeight - 5);
-        ctx.globalAlpha = 1;
-      }
+    // Parts (ESTUDIO_EDICION_ARREGLO.md, phase 1): a frame of the track's colour with its name on
+    // top, and the notes in miniature under the name.
+    for (const p of trackParts(song, track.id)) {
+      const edited = pv?.edit?.id === p.id ? pv.edit : p;
+      const moving = pv?.drag?.ids.includes(p.id) && !pv.drag.copy && (pv.drag.ticks !== 0 || pv.drag.tracks !== 0);
+      const state = moving ? "source" : pv?.selected.has(p.id) ? "selected" : "normal";
+      drawPartFrame(ctx, X(edited.start) + 1, y0 + 2, Math.max(2, (edited.end - edited.start) * px - 2), h, p.name, color, state);
     }
     ctx.fillStyle = color;
-    const inner = layout.laneHeight - 1;
+    const top = y0 + 2 + PART_BAND + 3;
+    const inner = h - PART_BAND - 6;
+    const range = Math.max(hi - lo, 1);
     for (const n of notes) {
-      const y = y0 + inner * (0.12 + 0.7 * (1 - (n.pitch - lo) / range));
+      const y = top + inner * (1 - (n.pitch - lo) / range);
       ctx.fillRect(X(n.start), Math.round(y), Math.max(1.5, n.duration * px - 0.5), 2);
     }
+    // Scissors: where the cut would fall.
+    if (pv?.cut && song.parts?.[pv.cut.id]?.trackId === track.id) {
+      const cx = Math.round(X(pv.cut.at)) + 0.5;
+      ctx.save();
+      ctx.strokeStyle = T.selectNote;
+      ctx.setLineDash([3, 2]);
+      ctx.beginPath();
+      ctx.moveTo(cx, y0 + 1);
+      ctx.lineTo(cx, y0 + layout.laneHeight - 2);
+      ctx.stroke();
+      ctx.restore();
+      drawTip(ctx, cx + 8, y0 + layout.laneHeight - 24, barLabel(song, pv.cut.at));
+    }
   });
+  // Parts being dragged: their silhouette where they would land, with their notes.
+  const drag = pv?.drag;
+  if (drag && (drag.ticks !== 0 || drag.tracks !== 0 || drag.copy)) {
+    const order = tracks.map((t) => t.id);
+    let tip: { x: number; y: number; text: string } | null = null;
+    for (const id of drag.ids) {
+      const p = song.parts?.[id];
+      if (!p) continue;
+      const dest = order[order.indexOf(p.trackId) + drag.tracks];
+      const y0 = dest ? rowOf.get(dest) : undefined;
+      if (dest === undefined || y0 === undefined) continue;
+      const color = layout.colors.get(p.trackId) ?? T.text2;
+      const x = X(p.start + drag.ticks) + 1;
+      const w = Math.max(2, (p.end - p.start) * px - 2);
+      drawPartFrame(ctx, x, y0 + 2, w, h, p.name, color, "ghost");
+      const { lo, hi } = pitchRange.get(p.trackId) ?? { lo: 0, hi: 127 };
+      const range = Math.max(hi - lo, 1);
+      const top = y0 + 2 + PART_BAND + 3;
+      const inner = h - PART_BAND - 6;
+      ctx.fillStyle = color;
+      for (const n of notesByTrack.get(p.trackId) ?? []) {
+        if (n.start < p.start || n.start >= p.end) continue;
+        const y = top + inner * (1 - (n.pitch - lo) / range);
+        ctx.fillRect(X(n.start + drag.ticks), Math.round(y), Math.max(1.5, n.duration * px - 0.5), 2);
+      }
+      if (!tip) {
+        const name = song.tracks[dest]?.name ?? "";
+        tip = { x: x + w + 6, y: y0 + 18, text: `${drag.copy ? "+ " : ""}${barLabel(song, p.start + drag.ticks)} · ${name}` };
+      }
+    }
+    if (tip) drawTip(ctx, Math.min(tip.x, width - 160), tip.y, tip.text);
+  }
+}
+
+/** Where a part would land, as bar.beat (the same in both languages, like the position in the top bar). */
+function barLabel(song: Song, tick: number): string {
+  return `${barAt(song.meter, tick)}.${Math.floor((tick - barStart(song.meter, barAt(song.meter, tick))) / beatTicks(song.meter)) + 1}`;
+}
+
+/**
+ * The piano roll's view of the parts (16/12/2026): a line in `--line-on` where each part of the
+ * track starts and ends, and its name in a small label at the top (docs/design.md, 7, «Parts»).
+ */
+export function drawPartEdges(s: Surface, v: RollView, parts: readonly { start: number; end: number; name: string }[], color: string): void {
+  const { ctx, width, height } = s;
+  ctx.save();
+  ctx.font = `600 11px ${FONT.sans}`;
+  ctx.textBaseline = "middle";
+  for (const p of parts) {
+    const xa = Math.round(tickToX(v, p.start)) + 0.5;
+    const xb = Math.round(tickToX(v, p.end)) - 0.5;
+    if (xb < 0 || xa > width) continue;
+    ctx.strokeStyle = T.lineOn;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(xa, 0);
+    ctx.lineTo(xa, height);
+    ctx.moveTo(xb, 0);
+    ctx.lineTo(xb, height);
+    ctx.stroke();
+    const lx = Math.max(xa + 3, 3);
+    const lw = Math.min(ctx.measureText(p.name).width + 12, Math.max(0, xb - lx - 3));
+    if (lw < 24) continue;
+    ctx.fillStyle = T.bgCard;
+    ctx.strokeStyle = color;
+    roundRect(ctx, lx, 4, lw, 18, 4);
+    ctx.fill();
+    ctx.stroke();
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(lx, 4, lw - 4, 18);
+    ctx.clip();
+    ctx.fillStyle = T.text2;
+    ctx.fillText(p.name, lx + 6, 13.5);
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
+/** A part: body, name band, frame and name (docs/design.md, 7, «Parts»). */
+function drawPartFrame(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, name: string, color: string, state: "normal" | "selected" | "source" | "ghost"): void {
+  ctx.save();
+  const base = state === "source" ? 0.35 : 1;
+  ctx.globalAlpha = base * (state === "selected" ? 0.3 : state === "ghost" ? 0.26 : 0.16);
+  ctx.fillStyle = color;
+  roundRect(ctx, x, y, w, h, 3);
+  ctx.fill();
+  ctx.save();
+  ctx.clip();
+  ctx.globalAlpha = base * (state === "selected" ? 0.55 : 0.32);
+  ctx.fillRect(x, y, w, PART_BAND);
+  ctx.restore();
+  const strong = state === "selected" || state === "ghost";
+  ctx.globalAlpha = strong ? 1 : base * 0.6;
+  ctx.lineWidth = strong ? 1.5 : 1;
+  ctx.strokeStyle = strong ? T.selectNote : color;
+  if (state === "ghost") ctx.setLineDash([4, 3]);
+  roundRect(ctx, x + 0.5, y + 0.5, w - 1, h - 1, 3);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  if (w > 26) {
+    ctx.beginPath();
+    ctx.rect(x + 5, y, w - 8, PART_BAND);
+    ctx.clip();
+    ctx.globalAlpha = state === "source" ? 0.4 : 1;
+    ctx.fillStyle = strong ? T.text : "rgba(236,230,220,.82)";
+    ctx.font = `600 10.5px ${FONT.sans}`;
+    ctx.textBaseline = "middle";
+    ctx.fillText(name, x + 6, y + PART_BAND / 2 + 0.5);
+  }
+  ctx.restore();
+}
+
+/** A small label next to what is being dragged or cut: mono, on the menu's colour. */
+function drawTip(ctx: CanvasRenderingContext2D, x: number, y: number, text: string): void {
+  ctx.save();
+  ctx.font = `11px ${FONT.mono}`;
+  const w = ctx.measureText(text).width + 14;
+  ctx.fillStyle = T.bgMenu;
+  ctx.strokeStyle = T.lineStrong;
+  roundRect(ctx, x, y, w, 20, 5);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = T.text;
+  ctx.textBaseline = "middle";
+  ctx.fillText(text, x + 7, y + 10.5);
+  ctx.restore();
 }
 
 /**
@@ -431,22 +584,6 @@ export function drawArrangementViewport(
     roundRect(ctx, x0 + 0.75, 0.75, x1 - x0 - 1.5, h - 1.5, 3);
     ctx.stroke();
   }
-}
-
-/** Tick ranges of the arrangement blocks of a track: the sections where it has notes. */
-function trackBlocks(song: Song, notes: readonly Note[]): Array<[number, number]> {
-  const sections = orderedSections(song);
-  const first = barStart(song.meter, barAt(song.meter, notes[0]!.start));
-  const lastNote = notes.reduce((m, n) => Math.max(m, n.start + n.duration), 0);
-  const last = barStart(song.meter, barAt(song.meter, Math.max(0, lastNote - 1)) + 1);
-  if (sections.length === 0) return [[first, last]];
-  const out: Array<[number, number]> = [];
-  for (const sec of sections) {
-    const a = barStart(song.meter, sec.startBar);
-    const b = barStart(song.meter, sec.endBar + 1);
-    if (notes.some((n) => n.start < b && n.start + n.duration > a)) out.push([a, b]);
-  }
-  return out;
 }
 
 /**

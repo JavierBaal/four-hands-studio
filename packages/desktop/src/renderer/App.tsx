@@ -3,7 +3,7 @@
  * The layout follows the approved sketches; below 1000 px of width the compact layout applies.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import type { Note } from "@fourhands/core";
+import { type Note, trackParts } from "@fourhands/core";
 import { Rail } from "./components/ActivityPanel.js";
 import { SidePanel } from "./components/SidePanel.js";
 import { AiCompareBar, AiProposalBar, AiWritingBar } from "./components/AiPresence.js";
@@ -140,6 +140,8 @@ export function App({ audio, onEditor }: AppProps) {
   };
 
   /** Runs a shortcut or menu action. Returns false if it does not apply. */
+  /** Parts selected in the arrangement that still exist: while there are, the editing keys are theirs. */
+  const partsChosen = () => view.state.partSel.filter((id) => replica.song.parts?.[id]);
   const perform = useCallback(
     (action: Action): boolean => {
       switch (action) {
@@ -178,12 +180,32 @@ export function App({ audio, onEditor }: AppProps) {
           editor.paste();
           return true;
         case "duplicate":
+          if (partsChosen().length) return void actions.duplicateParts(partsChosen()), true;
           editor.duplicate();
+          return true;
+        // Parts in the arrangement (ESTUDIO_EDICION_ARREGLO.md, phase 1): D, Alt + X and the scissors.
+        case "partDuplicate":
+          if (!partsChosen().length) return false;
+          void actions.duplicateParts(partsChosen());
+          return true;
+        case "splitAtCursor": {
+          const cursor = replica.song.context.cursor;
+          const chosen = partsChosen();
+          const track = replica.song.context.activeTrackId;
+          const under = track ? trackParts(replica.song, track).find((p) => p.start < cursor && cursor < p.end) : undefined;
+          const ids = chosen.length ? chosen : under ? [under.id] : [];
+          if (!ids.length) return false;
+          void actions.splitParts(ids, cursor);
+          return true;
+        }
+        case "toolScissors":
+          view.set({ tool: "scissors" });
           return true;
         case "selectAll":
           editor.selectAll();
           return true;
         case "delete":
+          if (partsChosen().length) return actions.removeParts(partsChosen()), true;
           // With the console in sight, Supr is for the selected effect or bus, never for notes out of view.
           if (view.state.bottom === "mix") return actions.removeSelectedInConsole();
           editor.deleteSelection();
@@ -216,6 +238,7 @@ export function App({ audio, onEditor }: AppProps) {
           editor.nudge(1);
           return true;
         case "escape":
+          if (partsChosen().length) return actions.selectParts([]), true;
           editor.escape();
           return true;
         case "toggleGrid":
@@ -225,6 +248,8 @@ export function App({ audio, onEditor }: AppProps) {
           zoom(1.25);
           return true;
         case "zoomOut":
+          // G joins the selected parts (two or more); otherwise, as always, zooms out.
+          if (partsChosen().length >= 2) return void actions.mergeParts(partsChosen()), true;
           zoom(0.8);
           return true;
         case "zoomRowsIn":
@@ -418,10 +443,11 @@ export function App({ audio, onEditor }: AppProps) {
         visible: visibleStart !== null && visibleEnd !== null ? { start: visibleStart, end: visibleEnd } : null,
         lanesOpen: lanesOpenKey ? lanesOpenKey.split(",").map((x) => ({ owner: x.split("|")[0]!, key: x.split("|")[1]! })) : [],
         laneChosen: v.laneChosen,
+        partsSelected: v.partSel,
       });
     }, 300);
     return () => clearTimeout(id);
-  }, [v.noteNames, v.authorship, visibleStart, visibleEnd, lanesOpenKey, v.laneChosen?.owner, v.laneChosen?.key]);
+  }, [v.noteNames, v.authorship, visibleStart, visibleEnd, lanesOpenKey, v.laneChosen?.owner, v.laneChosen?.key, v.partSel.join()]);
 
   return (
     <ActionsCtx.Provider value={actions}>

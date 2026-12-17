@@ -192,6 +192,31 @@ For playing and recording without a MIDI keyboard. Technical detail in [architec
 - **It plays and records exactly like a MIDI keyboard** (section 8). The velocity is fixed, the one chosen with C and V; it is touched up later in the velocity lane.
 - **Holding a key sustains the note** until it is released; the system's key repeat is ignored.
 
+### 8.3 Dropping a MIDI phrase
+
+A phrase dragged out of a plugin (which hands it over as a temporary .mid) or a .mid from the file browser lands as notes, as in the DAWs (`midi-drop.ts`). Added on 16/12/2026 at Fran's request.
+
+- **On a track's row in the arrangement:** on that track, where it is let go of. **On a track's header:** on that track, at the cursor. **On the piano roll:** on the edited track, where it is let go of.
+- **Under the tracks:** one new track per track of the file with notes, with the file's instrument and its name (or the file's name).
+- **Elsewhere in the window:** on the edited track, at the cursor.
+- The start snaps to the grid when it is on; the time from the file's start is kept (a pickup stays a pickup), and whole empty bars before the first note are dropped. The file's tempo, meter and key are ignored: the song keeps its own. Its sustain pedal comes too, replacing the track's only inside the dropped stretch.
+- **One undo step** per file, and the notes are the user's (authorship). Several files go one after another, each from the bar after the previous ends. A file is recognised by its extension or, without one, by its header.
+
+### 8.4 Parts in the arrangement
+
+The phrases of each track are **parts** (architecture.md, 4.4): frames of the track's colour with their name on top. Added on 16/12/2026 (`ESTUDIO_EDICION_ARREGLO.md`, phase 1). Behaviour common to Cubase, Logic and Studio One **[común]** unless marked.
+
+- **Click on a part:** selects it, its track becomes the edited one and the piano roll goes to it if it was out of sight. **Shift + click** adds or takes away parts.
+- **Drag a part:** moves it, in time (to the piano roll's grid, but never finer than about 12 px at the arrangement's zoom, doubling up to a bar) and to other tracks; the selected parts move together. A silhouette shows where it lands, with a label of bar.beat and the track. **Alt:** copies. **Shift:** one direction only. Dropped over another part, that part is cut back or split and what was under goes, in one undo step.
+- **Edges:** dragged with the pointer at 5 px of them. They never pass the part's notes nor reach a neighbour **[consejo]**.
+- **Scissors, key 5** **[propuesta]**: a click on a part splits it there (to the grid); the cut shows as a dashed line before clicking. **Alt + X** splits the selected parts (or the edited track's part under the cursor) at the cursor. No note is cut **[consejo]**.
+- **D** duplicates the selected parts right after them (Ctrl/Cmd + D too). **G** joins two or more parts of the same track (with fewer than two selected, G zooms out as always). **Supr** deletes the selected parts with their notes. **Esc** deselects them.
+- **Double click** on a part takes the piano roll to it; on an empty place of a track, makes an empty part of a bar.
+- **Right click:** the part's menu (it never deletes by itself): Split at the cursor, Join, Duplicate, Rename, Delete.
+- **While parts are selected, those keys act on them;** a click among the piano roll's notes deselects them and the keys go back to the notes.
+- **Dragging on an empty place** still moves the piano roll's view in phase 1; whether it selects a range is decided in phase 2 **[consejo]**.
+- **In the piano roll,** a line in `--line-on` marks where each part of the track starts and ends, with its name in a small label at the top. Everything else works as before.
+
 ## 9. Windows and macOS
 
 | Windows | macOS |

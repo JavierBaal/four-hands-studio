@@ -91,7 +91,11 @@ function mostCommon(values: number[], fallback: number): number {
 // ---------------------------------------------------------------------------
 // Import
 
-export function importMidi(bytes: ArrayLike<number>, options: { title?: string } = {}): MidiImportResult {
+/**
+ * `blankNames`: a track without a name in the file keeps an empty name instead of "Pista n" (a
+ * dropped fragment names its new track after the file instead).
+ */
+export function importMidi(bytes: ArrayLike<number>, options: { title?: string; blankNames?: boolean } = {}): MidiImportResult {
   let data: MidiData;
   try {
     data = parseMidi(bytes);
@@ -250,7 +254,7 @@ export function importMidi(bytes: ArrayLike<number>, options: { title?: string }
       track.name = name.event.text;
       used.add(name);
     }
-    if (!track.name.trim()) track.name = channel === 9 ? "Percusión" : `Pista ${index + 1}`;
+    if (!track.name.trim() && !options.blankNames) track.name = channel === 9 ? "Percusión" : `Pista ${index + 1}`;
     const program = channelEvents.find((t) => t.event.type === "programChange");
     if (program && program.tick === 0 && program.event.type === "programChange") {
       track.program = program.event.programNumber;
@@ -356,7 +360,64 @@ export function importMidi(bytes: ArrayLike<number>, options: { title?: string }
 
   if (rounded) warnings.push(`Some times were rounded: the file uses ${tpb} ticks per quarter note.`);
   if (zeroLength > 0) warnings.push(`${zeroLength} zero-length notes were skipped.`);
+  // A MIDI file has no parts: the document gives the song its parts from its sections when it
+  // opens it (parts-normalize.ts, `ensureParts`), as for a song from before parts.
+  delete song.parts;
   return { song, warnings };
+}
+
+// ---------------------------------------------------------------------------
+// Fragments: a MIDI file dragged onto the song (from a plugin, a file browser…)
+
+/** One track of a dropped file, with its times measured from the fragment's start. */
+export interface MidiFragmentPart {
+  /** The track's name in the file ("" when it has none). */
+  name: string;
+  /** The file's program change; null when it has none (a plugin's phrase usually has none). */
+  program: number | null;
+  /** On MIDI channel 10. */
+  percussion: boolean;
+  notes: { pitch: number; start: number; duration: number; velocity: number; releaseVelocity?: number }[];
+  pedal: { start: number; end: number }[];
+}
+
+export interface MidiFragment {
+  /** Only the tracks that have notes, in the file's order. */
+  parts: MidiFragmentPart[];
+  /** From the fragment's start to the end of its last note. */
+  length: number;
+}
+
+/**
+ * A dropped file read as a fragment to place in the song, not as a song to open: its tempo, meter
+ * and key are left out (the song keeps its own), and the time from the file's start is kept, as
+ * the DAWs do, so a pickup stays a pickup. Whole empty bars before the first note are dropped:
+ * some plugins write the phrase where it sat in their own timeline, and it should land where the
+ * user lets go of it.
+ */
+export function midiFragment(bytes: ArrayLike<number>): MidiFragment {
+  const { song } = importMidi(bytes, { blankNames: true });
+  const tracks = orderedTracks(song)
+    .map((track) => ({ track, notes: notesOf(song, track.id) }))
+    .filter((t) => t.notes.length > 0);
+  if (tracks.length === 0) return { parts: [], length: 0 };
+  const first = Math.min(...tracks.map((t) => t.notes[0]!.start));
+  const bar = barTicks(song.meter);
+  const offset = Math.floor(first / bar) * bar;
+  let end = 0;
+  const parts = tracks.map(({ track, notes }) => {
+    const specs = notes.map((n) => {
+      end = Math.max(end, n.start + n.duration - offset);
+      const spec: MidiFragmentPart["notes"][number] = { pitch: n.pitch, start: n.start - offset, duration: n.duration, velocity: n.velocity };
+      if (n.releaseVelocity !== undefined) spec.releaseVelocity = n.releaseVelocity;
+      return spec;
+    });
+    const pedal = track.pedal
+      .map((p) => ({ start: Math.max(0, p.start - offset), end: p.end - offset }))
+      .filter((p) => p.end > p.start);
+    return { name: track.name.trim(), program: track.program, percussion: track.channel === 9, notes: specs, pedal };
+  });
+  return { parts, length: end };
 }
 
 // ---------------------------------------------------------------------------

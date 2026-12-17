@@ -6,7 +6,8 @@
 import type { GridValue } from "./roll/geometry.js";
 import type { NoteNames } from "./music.js";
 
-export type Tool = "arrow" | "pencil" | "eraser" | "zoom";
+/** `scissors` (16/12/2026) cuts parts in the arrangement; in the piano roll it works as the arrow. */
+export type Tool = "arrow" | "pencil" | "eraser" | "zoom" | "scissors";
 export type PanelTab = "track" | "sounds" | "ai";
 
 export interface ViewState {
@@ -69,6 +70,11 @@ export interface ViewState {
   laneHeights: Record<string, number>;
   /** The lane the user last touched (get_user_context). */
   laneChosen: { owner: string; key: string } | null;
+  /**
+   * Parts selected in the arrangement (ESTUDIO_EDICION_ARREGLO.md, phase 1). While there are, Supr,
+   * D, G and Alt + X act on them; a click in the piano roll gives the keys back to the notes.
+   */
+  partSel: string[];
 }
 
 export const LAYOUT_DEFAULTS = { headerWidth: 196, panelWidth: 288, arrHeight: null, rowHeight: 15, panelOpen: true, panelTab: "ai", bottom: "editor", mixArrHeight: null, mixMax: false, mixNarrow: false } as const;
@@ -252,6 +258,7 @@ export class ViewStore {
 export function initialView(lang: "es" | "en"): ViewState {
   return {
     tool: "arrow",
+    partSel: [],
     gridOn: true,
     grid: "1/8",
     pxPerTick: 90 / 3840,

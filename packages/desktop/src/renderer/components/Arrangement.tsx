@@ -8,7 +8,8 @@
  * - "Añadir pista" under the headers opens the instrument palette.
  */
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { type Song, barStart, barTicks, orderedSections, orderedTracks } from "@fourhands/core";
+import { type Part, type Song, barStart, barTicks, orderedSections, orderedTracks, partAt, partNotes, trackParts } from "@fourhands/core";
+import type { PartsView } from "../roll/draw.js";
 import { activeTrack, notesByTrack, trackColors, useActions, useApp, useSize, useSong, useView } from "../context.js";
 import { arrangementTotal, drawArrangement, drawArrangementViewport, drawAutomationRows, prepare } from "../roll/draw.js";
 import { type ArrangementRow, LANE_MAX, LANE_MIN, arrangementRows, laneHeight, rowAt } from "../roll/arrangement-rows.js";
@@ -50,6 +51,11 @@ interface HeaderDrag {
   moved: boolean;
 }
 
+/** A part being worked on in the arrangement: moved (with the parts selected with it) or one edge dragged. */
+type PartGesture =
+  | { kind: "move"; ids: string[]; hit: string; x0: number; y0: number; grabTick: number; anchor: number; row: number; moved: boolean }
+  | { kind: "resize"; id: string; edge: "start" | "end"; minStart: number; maxStart: number; minEnd: number; maxEnd: number };
+
 export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, height = null, audio }: ArrangementProps) {
   const { t, replica, view, lang } = useApp();
   useView();
@@ -61,13 +67,33 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
     return key ? (audio?.soundCatalog(lang, t("sndBuiltIn")).find((i) => i.key === key) ?? null) : null;
   };
   const laneTrack = (e: React.DragEvent) => {
+    // `.lanes` scrolls with the arrangement, so its own top already moves with the scroll: no
+    // `scrollTop` here (the canvas, kept in sight with `top: scrollTop`, is what needs it).
     const rect = e.currentTarget.getBoundingClientRect();
-    const row = rowAt(rows, e.clientY - rect.top + scrollTop);
+    const row = rowAt(rows, e.clientY - rect.top);
     return row?.kind === "track" ? (song.tracks[row.id] ?? null) : null;
   };
   const dragsSound = (e: React.DragEvent) => e.dataTransfer.types.includes(SOUND_DRAG);
+  // Files dragged in (a MIDI phrase out of a plugin, a .mid from the file browser): MIDI lands
+  // on the track under the mouse; anything else goes on to the window's own handling.
+  const dragsFiles = (e: React.DragEvent) => e.dataTransfer.types.includes("Files");
+  const dropFilesAt = (e: React.DragEvent, trackId: string | null, tick: number) => {
+    const files = [...e.dataTransfer.files];
+    if (!files.length) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setSoundOver(null);
+    void actions.dropFiles(files, { trackId, tick });
+  };
   const soundDrop = (trackId: string | null) => ({
     onDragOver: (e: React.DragEvent) => {
+      if (dragsFiles(e)) {
+        e.preventDefault();
+        e.stopPropagation();
+        e.dataTransfer.dropEffect = "copy";
+        if (soundOver !== (trackId ?? "new")) setSoundOver(trackId ?? "new");
+        return;
+      }
       if (!dragsSound(e)) return;
       e.preventDefault();
       e.stopPropagation();
@@ -76,6 +102,8 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
     },
     onDragLeave: () => setSoundOver(null),
     onDrop: (e: React.DragEvent) => {
+      // On a track's header, MIDI goes to that track at the cursor; under the tracks, new tracks.
+      if (dragsFiles(e)) return dropFilesAt(e, trackId, song.context.cursor);
       if (!dragsSound(e)) return;
       e.preventDefault();
       e.stopPropagation();
@@ -146,6 +174,12 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
   };
   const [drag, setDrag] = useState<HeaderDrag | null>(null);
   const pan = useRef<{ grabTick: number } | null>(null);
+  // Parts (ESTUDIO_EDICION_ARREGLO.md, phase 1): the gesture under way, what it shows, where the
+  // scissors would cut, and a part's name being typed.
+  const partGesture = useRef<PartGesture | null>(null);
+  const [partPreview, setPartPreview] = useState<Pick<PartsView, "drag" | "edit">>({ drag: null, edit: null });
+  const [cut, setCut] = useState<{ id: string; at: number } | null>(null);
+  const [renaming, setRenaming] = useState<{ id: string; x: number; y: number; w: number } | null>(null);
 
   /**
    * Vertical scroll of a shorter arrangement (03/11/2026). The lanes' canvas is as tall as
@@ -173,6 +207,7 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
       colors,
       trackY,
       bottom,
+      parts: { selected: new Set(vs.partSel), drag: partPreview.drag, edit: partPreview.edit, cut },
     });
     drawAutomationRows(s, song, rows, { totalTicks: total, startTick: t0, colors: autoColors, cursor: song.context.cursor, lang, preview, selected: selPoint });
     drawArrangementViewport(s, { totalTicks: total, startTick: t0, viewport: visible, height: bottom ?? SIZE.arrangeStrip + tracks.length * laneHeight });
@@ -207,6 +242,140 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
     const rect = e.currentTarget.getBoundingClientRect();
     return t0 + ((e.clientX - rect.left) / rect.width) * total;
   };
+  /**
+   * Where parts land: the piano roll's grid, but never finer than about 12 px at the arrangement's
+   * zoom (doubling up to a whole bar), so a hand that wobbles while dragging to another track does
+   * not move the phrase by an eighth. Grid off: to the tick.
+   */
+  const snapToGrid = (raw: number) => {
+    const g = view.state;
+    if (!g.gridOn) return Math.max(0, Math.round(raw));
+    const bar = barTicks(song.meter);
+    const pxPerTick = (size.width || 1) / total;
+    let step = gridTicks(g.grid);
+    while (step < bar && step * pxPerTick < 12) step = Math.min(bar, step * 2);
+    return Math.max(0, snapNearest(raw, step));
+  };
+  /** The part under the mouse, and whether the mouse is on one of its edges (5 px). */
+  const partHit = (e: { clientX: number; clientY: number; currentTarget: Element }) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const row = rowAt(rows, e.clientY - rect.top + scrollTop);
+    if (row?.kind !== "track") return null;
+    const tick = tickAt(e);
+    const part = partAt(trackParts(song, row.id), tick) ?? null;
+    if (!part) return { trackId: row.id, tick, part: null, edge: null };
+    const x = (t: number) => ((t - t0) / total) * rect.width;
+    const mx = e.clientX - rect.left;
+    const edge: "start" | "end" | null = mx - x(part.start) <= 5 ? "start" : x(part.end) - mx <= 5 ? "end" : null;
+    return { trackId: row.id, tick, part, edge };
+  };
+  /** How far each edge of a part can go: never past its notes (decision 3) nor into its neighbours. */
+  const edgeLimits = (part: Part) => {
+    const parts = trackParts(song, part.trackId);
+    const notes = partNotes(song, part);
+    const prev = parts.filter((p) => p.end <= part.start).at(-1);
+    const next = parts.find((p) => p.start >= part.end);
+    return {
+      minStart: prev?.end ?? 0,
+      maxStart: notes.length ? notes[0]!.start : part.end - 1,
+      minEnd: notes.length ? notes.at(-1)!.start + 1 : part.start + 1,
+      maxEnd: next?.start ?? Number.POSITIVE_INFINITY,
+    };
+  };
+  const trackIndexAt = (e: { clientY: number; currentTarget: Element }) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const row = rowAt(rows, e.clientY - rect.top + scrollTop);
+    return row?.kind === "track" ? tracks.findIndex((t) => t.id === row.id) : -1;
+  };
+  /** Press on a part: select it (Shift adds or takes away), then move it or one of its edges. */
+  const partDown = (e: React.PointerEvent<HTMLCanvasElement>): boolean => {
+    const hit = partHit(e);
+    if (!hit) return false;
+    if (tool === "scissors") {
+      if (hit.part) void actions.splitParts([hit.part.id], snapToGrid(hit.tick));
+      return true;
+    }
+    const part = hit.part;
+    if (!part) {
+      if (view.state.partSel.length) actions.selectParts([]);
+      return false;
+    }
+    if (selPoint) setSelPoint(null);
+    const sel = view.state.partSel.filter((id) => song.parts?.[id]);
+    let ids = sel.includes(part.id) ? sel : [part.id];
+    if (e.shiftKey) ids = sel.includes(part.id) ? sel.filter((id) => id !== part.id) : [...sel, part.id];
+    actions.selectParts(ids);
+    if (part.trackId !== active?.id) onSelectTrack(part.trackId);
+    // The piano roll goes to it when it is out of sight.
+    if (visible && (part.end <= visible.start || part.start >= visible.end)) onPan(Math.max(0, part.start), true);
+    if (e.shiftKey) return true;
+    if (hit.edge) partGesture.current = { kind: "resize", id: part.id, edge: hit.edge, ...edgeLimits(part) };
+    else partGesture.current = { kind: "move", ids, hit: part.id, x0: e.clientX, y0: e.clientY, grabTick: hit.tick, anchor: part.start, row: tracks.findIndex((t) => t.id === part.trackId), moved: false };
+    return true;
+  };
+  const partMove = (e: React.PointerEvent<HTMLCanvasElement>): boolean => {
+    const g = partGesture.current;
+    if (!g || !e.currentTarget.hasPointerCapture(e.pointerId)) return false;
+    if (g.kind === "resize") {
+      const part = song.parts?.[g.id];
+      if (!part) return true;
+      const t = snapToGrid(tickAt(e));
+      const edit =
+        g.edge === "start"
+          ? { id: g.id, start: Math.max(g.minStart, Math.min(g.maxStart, t)), end: part.end }
+          : { id: g.id, start: part.start, end: Math.min(g.maxEnd, Math.max(g.minEnd, t)) };
+      setPartPreview({ drag: null, edit });
+      return true;
+    }
+    const dx = e.clientX - g.x0;
+    const dy = e.clientY - g.y0;
+    if (!g.moved && Math.hypot(dx, dy) <= 3) return true;
+    g.moved = true;
+    const parts = g.ids.map((id) => song.parts?.[id]).filter((p): p is Part => !!p);
+    let ticks = snapToGrid(g.anchor + (tickAt(e) - g.grabTick)) - g.anchor;
+    ticks = Math.max(ticks, -Math.min(...parts.map((p) => p.start)));
+    const at = trackIndexAt(e);
+    let shift = at < 0 ? (partPreview.drag?.tracks ?? 0) : at - g.row;
+    const rowsOf = parts.map((p) => tracks.findIndex((t) => t.id === p.trackId));
+    shift = Math.max(-Math.min(...rowsOf), Math.min(tracks.length - 1 - Math.max(...rowsOf), shift));
+    // Shift: in one direction only, the one the mouse went further in.
+    if (e.shiftKey) {
+      if (Math.abs(dx) >= Math.abs(dy)) shift = 0;
+      else ticks = 0;
+    }
+    setPartPreview({ drag: { ids: g.ids, ticks, tracks: shift, copy: e.altKey }, edit: null });
+    return true;
+  };
+  const partUp = (e: React.PointerEvent<HTMLCanvasElement>): boolean => {
+    const g = partGesture.current;
+    if (!g) return false;
+    partGesture.current = null;
+    const preview = partPreview;
+    setPartPreview({ drag: null, edit: null });
+    if (g.kind === "resize") {
+      if (preview.edit) actions.resizePart(preview.edit.id, preview.edit.start, preview.edit.end);
+    } else if (g.moved && preview.drag) {
+      void actions.moveParts(preview.drag.ids as string[], preview.drag.ticks, preview.drag.tracks, e.altKey);
+    } else if (!g.moved && g.ids.length > 1) {
+      // A click on one of several selected parts keeps only that one.
+      actions.selectParts([g.hit]);
+    }
+    return true;
+  };
+  /** Without a button pressed: the pointer says what a press would do, and the scissors show the cut. */
+  const partHover = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const hit = partHit(e);
+    const style = e.currentTarget.style;
+    if (tool === "scissors") {
+      style.cursor = hit?.part ? "crosshair" : "";
+      const next = hit?.part ? { id: hit.part.id, at: snapToGrid(hit.tick) } : null;
+      if (next?.id !== cut?.id || next?.at !== cut?.at) setCut(next && next.at > hit!.part!.start && next.at < hit!.part!.end ? next : null);
+      return;
+    }
+    if (cut) setCut(null);
+    if (tool === "arrow") style.cursor = hit?.edge ? "ew-resize" : hit?.part ? "grab" : "";
+  };
+
   const lanesDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (e.button !== 0) return;
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -222,6 +391,7 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
       laneDown(e, row, rect);
       return;
     }
+    if ((tool === "arrow" || tool === "scissors") && partDown(e)) return;
     if (selPoint) setSelPoint(null);
     const track = row?.kind === "track" ? song.tracks[row.id] : undefined;
     if (track && track.id !== active?.id) onSelectTrack(track.id);
@@ -359,6 +529,30 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
   const laneContext = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
     const row = rowAt(rows, e.clientY - rect.top + scrollTop);
+    const onPart = row?.kind === "track" ? partHit(e) : null;
+    if (onPart?.part) {
+      // A part's menu (it never deletes by itself: docs/piano-roll.md, 1).
+      e.preventDefault();
+      const part = onPart.part;
+      const sel = view.state.partSel.includes(part.id) ? view.state.partSel.filter((id) => song.parts?.[id]) : [part.id];
+      actions.selectParts(sel);
+      const cursorIn = sel.some((id) => {
+        const p = song.parts![id]!;
+        return p.start < song.context.cursor && song.context.cursor < p.end;
+      });
+      const oneTrack = new Set(sel.map((id) => song.parts![id]!.trackId)).size === 1;
+      const x = ((part.start - t0) / total) * rect.width;
+      const y = rowAt(rows, e.clientY - rect.top + scrollTop)!.y;
+      actions.menu(e.clientX, e.clientY, [
+        { label: t("partSplit"), shortcut: "Alt+X", disabled: !cursorIn, run: () => void actions.splitParts(sel, song.context.cursor) },
+        { label: t("partMerge"), shortcut: "G", disabled: sel.length < 2 || !oneTrack, run: () => void actions.mergeParts(sel) },
+        { label: t("partDuplicate"), shortcut: "D", run: () => void actions.duplicateParts(sel) },
+        { label: t("partRename"), disabled: sel.length !== 1, run: () => setRenaming({ id: part.id, x: Math.max(0, x), y: y + 2, w: Math.max(120, ((part.end - part.start) / total) * rect.width) }) },
+        { separator: true },
+        { label: t("partDelete"), shortcut: t("keyDelete"), run: () => actions.removeParts(sel) },
+      ]);
+      return;
+    }
     if (row?.kind !== "lane") return;
     e.preventDefault();
     const lane = lanesOf(song, row.owner)[row.key];
@@ -376,6 +570,15 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
   const laneDouble = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
     const row = rowAt(rows, e.clientY - rect.top + scrollTop);
+    if (row?.kind === "track" && tool === "arrow") {
+      // On a part: the piano roll goes to it. On an empty place: an empty part of a bar.
+      const hit = partHit(e);
+      if (hit?.part) {
+        onSelectTrack(hit.part.trackId);
+        onPan(Math.max(0, hit.part.start), true);
+      } else if (hit) void actions.addPartAt(hit.trackId, hit.tick);
+      return;
+    }
     if (row?.kind !== "lane") return;
     const lane = lanesOf(song, row.owner)[row.key];
     if (!lane) return;
@@ -400,6 +603,8 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
       laneMove(e);
       return;
     }
+    if (partMove(e)) return;
+    if (e.buttons === 0) partHover(e);
     if (zoomBox && e.currentTarget.hasPointerCapture(e.pointerId)) {
       setZoomBox({ ...zoomBox, x1: e.clientX - e.currentTarget.getBoundingClientRect().left });
       return;
@@ -409,6 +614,7 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
   };
   const lanesUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (laneUp()) return;
+    if (partUp(e)) return;
     pan.current = null;
     if (!zoomBox) return;
     const w = e.currentTarget.getBoundingClientRect().width;
@@ -585,7 +791,7 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
         ref={boxRef}
         onWheel={lanesWheel}
         onDragOver={(e) => {
-          if (!dragsSound(e)) return;
+          if (!dragsSound(e) && !dragsFiles(e)) return;
           e.preventDefault();
           e.dataTransfer.dropEffect = "copy";
           const id = laneTrack(e)?.id ?? "new";
@@ -593,6 +799,10 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
         }}
         onDragLeave={() => setSoundOver(null)}
         onDrop={(e) => {
+          if (dragsFiles(e)) {
+            const rect = e.currentTarget.getBoundingClientRect();
+            return dropFilesAt(e, laneTrack(e)?.id ?? null, t0 + ((e.clientX - rect.left) / rect.width) * total);
+          }
           if (!dragsSound(e)) return;
           e.preventDefault();
           setSoundOver(null);
@@ -612,9 +822,12 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
           onPointerDown={lanesDown}
           onPointerMove={lanesMove}
           onPointerUp={lanesUp}
+          onPointerLeave={() => cut && setCut(null)}
           onContextMenu={laneContext}
           onDoubleClick={laneDouble}
           data-width={size.width}
+          data-t0={t0}
+          data-total={total}
         />
         <canvas ref={headRef} className="playhead-layer arrhead" style={{ top: scrollTop }} aria-hidden="true" />
         {valueTip && (
@@ -630,6 +843,20 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
               maxLength={12}
               onCommit={(v) => void commitTypedPoint(v)}
               onCancel={() => setTypingPoint(null)}
+            />
+          </div>
+        )}
+        {renaming && song.parts?.[renaming.id] && (
+          <div className="autotype partname" style={{ left: renaming.x + 2, top: renaming.y, width: renaming.w }}>
+            <InlineEdit
+              className="mixval"
+              value={song.parts[renaming.id]!.name}
+              maxLength={200}
+              onCommit={(v) => {
+                actions.renamePart(renaming.id, v);
+                setRenaming(null);
+              }}
+              onCancel={() => setRenaming(null)}
             />
           </div>
         )}

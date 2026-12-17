@@ -147,7 +147,17 @@ describe("reading (route 1: the AI reads the song without the user describing it
     for (const t of orderedTracks(session.song)) expect(text).toContain(`${t.id} ${t.name}`);
     expect(text).toMatch(/all by the user/);
     expect(text).toContain("Open interventions: none");
+    // Parts (16/12/2026): a song from before them opens with one per section where a track plays.
+    expect(text).toMatch(/parts: p\d+ Intro 1–8, p\d+ /);
     expect(text.length).toBeLessThan(6000);
+  });
+
+  it("tells the AI which parts the user selected in the arrangement (16/12/2026)", () => {
+    const cello = trackByName("cello");
+    const part = Object.values(session.song.parts!).find((p) => p.trackId === cello.id)!;
+    desk.setWindow({ noteNames: "letters", authorship: true, visible: null, partsSelected: [part.id] });
+    const text = ok("get_user_context");
+    expect(text).toContain(`Parts selected in the arrangement: ${part.id} ${part.name} on ${cello.name} (${cello.id}), c. `);
   });
 
   it("reads a section of some tracks, and pages long reads", () => {

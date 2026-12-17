@@ -327,6 +327,20 @@ export interface MidiFileSettings {
 
 export type IdPrefix = "n" | "t" | "s" | "a" | "p" | "i" | "x" | "b";
 
+/**
+ * A part (ESTUDIO_EDICION_ARREGLO.md, option B; docs/architecture.md, 4.4): a frame over a track,
+ * from `start` to `end`. Notes keep their own absolute times; a note belongs to the part of its
+ * track that contains its start. Parts of a track never overlap, and every note is in one
+ * (parts-normalize.ts keeps it so).
+ */
+export interface Part {
+  id: string;
+  trackId: string;
+  start: number;
+  end: number;
+  name: string;
+}
+
 /** The song concept: the intention and the limits, in words. */
 export interface SongConcept {
   /** "Orquesta infectada. Dura 1:12, como los créditos; se exportará a Vital y Kontakt." */
@@ -385,6 +399,11 @@ export interface Song {
   trackOrder: string[];
   tracks: Record<string, Track>;
   notes: Record<string, Note>;
+  /**
+   * Parts by id (16/12/2026). Absent only in a song from before them until it is opened in a
+   * document, which gives it its parts (parts-normalize.ts, `ensureParts`).
+   */
+  parts?: Record<string, Part>;
   sections: Record<string, Section>;
   /** Chord symbol by tick, as a string key ("15360": "Am"). */
   harmony: Record<string, string>;
@@ -407,6 +426,7 @@ export function emptySong(title = "Sin título"): Song {
     trackOrder: [],
     tracks: {},
     notes: {},
+    parts: {},
     sections: {},
     harmony: {},
     annotations: {},

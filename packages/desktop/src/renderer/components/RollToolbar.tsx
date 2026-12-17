@@ -3,7 +3,7 @@ import { barAt } from "@fourhands/core";
 import { SoundOriginIcon } from "./SidePanel.js";
 import { activeTrack, useActions, useApp, useSong, useView } from "../context.js";
 import { barRange } from "../music.js";
-import { ArrowToolIcon, EditorIcon, EraserIcon, MixIcon, PencilIcon, ZoomIcon } from "./Icons.js";
+import { ArrowToolIcon, EditorIcon, EraserIcon, MixIcon, PencilIcon, ScissorsIcon, ZoomIcon } from "./Icons.js";
 import type { Tool } from "../view.js";
 
 export interface RollToolbarProps {
@@ -79,6 +79,7 @@ export function RollToolbar({ onGridMenu }: RollToolbarProps) {
       {toolButton("pencil", t("pencil"), "2", <PencilIcon />)}
       {toolButton("eraser", t("eraser"), "3", <EraserIcon />)}
       {toolButton("zoom", t("zoomTool"), "4", <ZoomIcon />)}
+      {toolButton("scissors", t("scissorsTool"), "5", <ScissorsIcon />)}
       <span className="sep" />
       <button className={v.gridOn ? "tool" : "tgl"} onClick={(e) => onGridMenu(e.currentTarget)} aria-haspopup="menu">
         {v.gridOn ? `${t("grid")} ${v.grid}` : t("gridOff")} <span className="kbd">N</span>

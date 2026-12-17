@@ -608,7 +608,7 @@ await settle();
 await page.keyboard.press("Home");
 await settle();
 check("Home goes back to the start", (await song()).context.cursor === 0);
-check("tools are icon buttons", (await page.locator(".tool.icon svg").count()) === 4 && (await page.getByRole("button", { name: "Goma" }).count()) === 1);
+check("tools are icon buttons", (await page.locator(".tool.icon svg").count()) === 5 && (await page.getByRole("button", { name: "Goma" }).count()) === 1);
 
 // 24. Fluid movement: a dragged note follows the mouse (drift) with its snapped place as target, and
 // lands there after release; the wheel glides to where its steps add up.
@@ -838,6 +838,222 @@ await page.evaluate(() => {
 await settle();
 await page.waitForTimeout(200);
 check("a dropped ZIP becomes a skill and the window says so", (await activeNames()).includes("mi-cuarteto") && /Skill añadida: mi-cuarteto/.test(await page.locator(".notice").innerText()));
+
+// A MIDI phrase dragged out of a plugin (16/12/2026): it lands as notes where it is let go of.
+// A one-note file (C4, a quarter, at 480 ticks per beat) as a plugin writes it to a temporary file.
+async function dropMidi(selector, x, y, fileName = "frase.mid") {
+  await page.evaluate(
+    ({ selector, x, y, fileName }) => {
+      const bytes = new Uint8Array([
+        0x4d, 0x54, 0x68, 0x64, 0, 0, 0, 6, 0, 0, 0, 1, 0x01, 0xe0,
+        0x4d, 0x54, 0x72, 0x6b, 0, 0, 0, 13, 0x00, 0x90, 0x3c, 0x64, 0x83, 0x60, 0x80, 0x3c, 0x40, 0x00, 0xff, 0x2f, 0x00,
+      ]);
+      const dt = new DataTransfer();
+      dt.items.add(new File([bytes], fileName));
+      const el = document.querySelector(selector);
+      const r = el.getBoundingClientRect();
+      const at = { clientX: x ?? r.left + r.width / 2, clientY: y ?? r.bottom - 4 };
+      el.dispatchEvent(new DragEvent("dragover", { dataTransfer: dt, bubbles: true, cancelable: true, ...at }));
+      el.dispatchEvent(new DragEvent("drop", { dataTransfer: dt, bubbles: true, cancelable: true, ...at }));
+    },
+    { selector, x, y, fileName },
+  );
+  await page.waitForTimeout(250);
+}
+{
+  const midiOn = (s, track) => notesOf(s, track).filter((n) => n.pitch === 60 && n.duration === 960);
+  const before = await song();
+  const order = before.trackOrder;
+  const second = order[1];
+  // On the second track's row of the arrangement, half way along.
+  const hdr = await page.locator(".thdr").nth(1).boundingBox();
+  const lanes = await page.locator(".lanes").boundingBox();
+  await dropMidi(".lanes", lanes.x + lanes.width / 2, hdr.y + hdr.height / 2);
+  let s = await song();
+  const landed = midiOn(s, second).filter((n) => !midiOn(before, second).some((m) => m.id === n.id));
+  check("a MIDI dropped on a track's row lands on that track", landed.length === 1 && landed[0].createdBy.by === "user", JSON.stringify(landed));
+  check("…in one step, with its label", /^soltaste una nota de frase en .* \(c\. \d+\)$/.test(await lastLabel()), await lastLabel());
+  check("…and that track becomes the one being edited", s.context.activeTrackId === second);
+  await page.keyboard.press("Control+z");
+  await settle();
+  check("Ctrl+Z takes the dropped phrase away", midiOn(await song(), second).length === midiOn(before, second).length);
+  // With the arrangement scrolled (Fran, 16/12/2026: with many tracks the phrase went to a new
+  // track): it still lands on the row under the mouse.
+  await page.evaluate(() => window.fhTest.view.set({ arrHeight: 150 }));
+  await settle();
+  await page.evaluate(() => (document.querySelector(".arr").scrollTop = 60));
+  await settle();
+  const arrBox = await page.locator(".arr").boundingBox();
+  const hdrs = await page.locator(".thdr").evaluateAll((els) => els.map((el) => ({ id: el.dataset.track ?? null, r: el.getBoundingClientRect().toJSON() })));
+  const visible = hdrs.map((h, i) => ({ ...h, i })).filter((h) => h.r.top >= arrBox.y + 30 && h.r.bottom <= arrBox.y + arrBox.height);
+  const target = visible[0];
+  if (!target) check("the scrolled arrangement shows a whole track", false);
+  else {
+    const targetId = order[target.i];
+    const lanes2 = await page.locator(".lanes").boundingBox();
+    const scrolledBefore = midiOn(await song(), targetId).length;
+    await dropMidi(".lanes", lanes2.x + lanes2.width / 2, target.r.top + target.r.height / 2);
+    const s2 = await song();
+    check("with the arrangement scrolled, a MIDI lands on the row under the mouse", midiOn(s2, targetId).length === scrolledBefore + 1 && s2.trackOrder.length === order.length, `${target.i} ${s2.trackOrder.length}`);
+    await page.keyboard.press("Control+z");
+    await settle();
+  }
+  await page.evaluate(() => window.fhTest.view.set({ arrHeight: null }));
+  await settle();
+  // On the piano roll: the edited track, where it is let go of, on the grid.
+  const g = await page.locator(".pgrid canvas:not(.playhead-layer)").boundingBox();
+  const v = await page.evaluate(() => ({ startTick: window.fhTest.view.state.startTick, pxPerTick: window.fhTest.view.state.pxPerTick }));
+  await dropMidi(".pgrid", g.x + (2 * BAR + 30 - v.startTick) * v.pxPerTick, g.y + 40);
+  s = await song();
+  const edited = s.context.activeTrackId;
+  check("a MIDI dropped on the piano roll lands on its track, snapped to the grid", midiOn(s, edited).some((n) => n.start === 2 * BAR), JSON.stringify(midiOn(s, edited).map((n) => n.start)));
+  // Under the tracks: a new track named after the file.
+  await dropMidi(".thdrs", undefined, undefined, "Arpegio.mid");
+  s = await song();
+  const added = s.trackOrder.find((id) => !order.includes(id));
+  check("a MIDI dropped under the tracks makes a new track with it", added && s.tracks[added].name === "Arpegio" && midiOn(s, added).length === 1, JSON.stringify(added && s.tracks[added]));
+  await page.keyboard.press("Control+z");
+  await settle();
+  check("…and one Ctrl+Z takes track and notes away", (await song()).trackOrder.length === order.length);
+  await page.keyboard.press("Control+z");
+  await settle();
+  // A file that is neither MIDI nor a known type still goes to the sound banks.
+  check("a dropped MIDI is not sent to the sound banks", !/bancos/.test(await page.locator(".notice").innerText().catch(() => "")));
+  await page.evaluate((id) => window.fhTest.replica.setContext({ activeTrackId: id }), before.context.activeTrackId);
+  await settle();
+}
+
+// Parts in the arrangement (ESTUDIO_EDICION_ARREGLO.md, phase 1, 16/12/2026).
+{
+  await page.keyboard.press("Escape");
+  await page.evaluate(() => window.fhTest.view.set({ tool: "arrow", arrHeight: null, arrZoom: null, partSel: [] }));
+  await settle();
+  const lanesCanvas = page.locator(".lanes canvas:not(.playhead-layer)").first();
+  const geo = async () => {
+    const box = await lanesCanvas.boundingBox();
+    const t0 = Number(await lanesCanvas.getAttribute("data-t0"));
+    const total = Number(await lanesCanvas.getAttribute("data-total"));
+    const rows = await page.locator(".thdr").evaluateAll((els) => els.map((el) => el.getBoundingClientRect().toJSON()));
+    return { box, x: (tick) => box.x + ((tick - t0) / total) * box.width, y: (i) => rows[i].top + rows[i].height / 2 };
+  };
+  const partsOf = (s, trackId) => Object.values(s.parts ?? {}).filter((p) => p.trackId === trackId).sort((a, b) => a.start - b.start);
+  let s0 = await song();
+  const order = s0.trackOrder;
+  // A track (the second) and its first part with notes.
+  const ti = 1;
+  const src = order[ti];
+  const part = partsOf(s0, src).find((p) => Object.values(s0.notes).some((n) => n.trackId === src && n.start >= p.start && n.start < p.end));
+  let g = await geo();
+  const mid = (p) => g.x(p.start + (p.end - p.start) / 2);
+  // Click: selects it and its track becomes the edited one.
+  await page.mouse.click(mid(part), g.y(ti) + 8);
+  await settle();
+  check("a click on a part selects it", (await page.evaluate(() => window.fhTest.view.state.partSel)).join() === part.id);
+  check("…and its track becomes the edited one", (await song()).context.activeTrackId === src);
+  // Drag it one track down: it goes there with its notes, in one step.
+  const notesIn = (s, p, track) => Object.values(s.notes).filter((n) => n.trackId === track && n.start >= p.start && n.start < p.end).map((n) => n.id).sort();
+  const moving = notesIn(s0, part, src);
+  await page.mouse.move(mid(part), g.y(ti) + 8);
+  await page.mouse.down();
+  await page.mouse.move(mid(part) + 2, g.y(ti + 1) + 8, { steps: 6 });
+  await page.mouse.up();
+  await settle();
+  let s1 = await song();
+  check("dragging a part to the next track moves it there", s1.parts[part.id]?.trackId === order[ti + 1], JSON.stringify(s1.parts[part.id]));
+  check("…with its notes", moving.every((id) => s1.notes[id]?.trackId === order[ti + 1]));
+  check("…and its label", /^pasaste «.+» a .+ \(c\. [\d–]+\)$/.test(await lastLabel()), await lastLabel());
+  await page.keyboard.press("Control+z");
+  await settle();
+  s1 = await song();
+  check("Ctrl+Z brings it back, notes and all", s1.parts[part.id]?.trackId === src && moving.every((id) => s1.notes[id]?.trackId === src));
+  // Alt: a copy, and the original stays.
+  g = await geo();
+  await page.mouse.move(mid(part), g.y(ti) + 8);
+  await page.keyboard.down("Alt");
+  await page.mouse.down();
+  await page.mouse.move(mid(part) + 2, g.y(ti + 1) + 8, { steps: 6 });
+  await page.mouse.up();
+  await page.keyboard.up("Alt");
+  await settle();
+  s1 = await song();
+  check("Alt + drag copies the part", s1.parts[part.id]?.trackId === src && /^copiaste/.test(await lastLabel()), await lastLabel());
+  await page.keyboard.press("Control+z");
+  await settle();
+  // The scissors (5): a click inside the part splits it there; no note is cut.
+  const before = Object.keys((await song()).notes).length;
+  await page.keyboard.press("5");
+  await settle();
+  check("5 chooses the scissors", (await page.evaluate(() => window.fhTest.view.state.tool)) === "scissors");
+  await page.mouse.click(mid(part), g.y(ti) + 8);
+  await settle();
+  s1 = await song();
+  const halves = partsOf(s1, src).filter((p) => p.start >= part.start && p.end <= part.end);
+  check("a click with the scissors splits the part in two", halves.length === 2 && halves[0].end === halves[1].start, JSON.stringify(halves));
+  check("…without cutting any note", Object.keys(s1.notes).length === before);
+  check("…and its label", /^dividiste «.+» en el c\. \d+$/.test(await lastLabel()), await lastLabel());
+  await page.keyboard.press("1");
+  // G with both halves selected joins them again.
+  g = await geo();
+  if (halves.length === 2) {
+  await page.mouse.click(g.x(halves[0].start + (halves[0].end - halves[0].start) / 2), g.y(ti) + 8);
+  await page.keyboard.down("Shift");
+  await page.mouse.click(g.x(halves[1].start + (halves[1].end - halves[1].start) / 2), g.y(ti) + 8);
+  await page.keyboard.up("Shift");
+  await settle();
+  check("Shift + click adds a part to the selection", (await page.evaluate(() => window.fhTest.view.state.partSel)).length === 2);
+  await page.keyboard.press("g");
+  await settle();
+  s1 = await song();
+  check("G joins the selected parts", partsOf(s1, src).filter((p) => p.start >= part.start && p.end <= part.end).length === 1 && /^uniste 2 partes/.test(await lastLabel()), await lastLabel());
+  }
+  // Alt + X splits the selected part at the cursor.
+  const at = part.start + Math.round((part.end - part.start) / 2 / 3840) * 3840;
+  await page.evaluate((tick) => window.fhTest.replica.setContext({ cursor: tick }), at);
+  await page.mouse.click(mid(part), g.y(ti) + 8);
+  await page.keyboard.press("Alt+x");
+  await settle();
+  s1 = await song();
+  check("Alt + X splits the selected part at the cursor", partsOf(s1, src).some((p) => p.start === at), JSON.stringify(partsOf(s1, src).map((p) => [p.start, p.end])));
+  await page.keyboard.press("Control+z");
+  await settle();
+  // D duplicates it right after.
+  await page.mouse.click(mid(part), g.y(ti) + 8);
+  await page.keyboard.press("d");
+  await settle();
+  s1 = await song();
+  check("D duplicates the part right after it", partsOf(s1, src).some((p) => p.start === part.end && p.end === 2 * part.end - part.start) || /^duplicaste/.test(await lastLabel()), await lastLabel());
+  await page.keyboard.press("Control+z");
+  await settle();
+  // Supr deletes the selected part with its notes; Ctrl+Z gives them back.
+  await page.mouse.click(mid(part), g.y(ti) + 8);
+  await page.keyboard.press("Delete");
+  await settle();
+  s1 = await song();
+  check("Supr deletes the selected part and its notes", !s1.parts[part.id] && moving.every((id) => !s1.notes[id]));
+  await page.keyboard.press("Control+z");
+  await settle();
+  s1 = await song();
+  check("…and Ctrl+Z gives them back", !!s1.parts[part.id] && moving.every((id) => s1.notes[id]));
+  // Right click: the part's menu, which never deletes by itself.
+  await page.mouse.click(mid(part), g.y(ti) + 8, { button: "right" });
+  await settle();
+  const menuText = await page.locator(".menu, [role=menu]").last().innerText({ timeout: 2000 }).catch(() => "");
+  check("right click opens the part's menu", /Dividir en el cursor/.test(menuText) && /Duplicar/.test(menuText) && /Renombrar/.test(menuText) && !!(await song()).parts[part.id], menuText);
+  await page.getByText("Renombrar").click();
+  await settle();
+  await page.locator(".partname input").fill("Tema");
+  await page.keyboard.press("Enter");
+  await settle();
+  check("Renombrar names the part", (await song()).parts[part.id]?.name === "Tema", (await song()).parts[part.id]?.name);
+  // A click among the notes gives the keys back to them.
+  await page.mouse.click(mid(part), g.y(ti) + 8);
+  const gb = await page.locator(".pgrid canvas:not(.playhead-layer)").boundingBox();
+  await page.mouse.click(gb.x + gb.width - 30, gb.y + 20);
+  await settle();
+  check("a click in the piano roll deselects the parts", (await page.evaluate(() => window.fhTest.view.state.partSel)).length === 0);
+  await page.evaluate((id) => window.fhTest.replica.setContext({ activeTrackId: id, selection: [] }), s0.context.activeTrackId);
+  await settle();
+}
 
 // H4 (20/10/2026): expression and modulation lanes: draw a crescendo, a straight line with Shift, erase.
 await page.locator('.vtab [role="tab"]', { hasText: "Expresión" }).click();

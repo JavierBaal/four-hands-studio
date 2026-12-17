@@ -120,6 +120,7 @@ const track = z.object({
   automation,
 });
 
+const part = z.object({ id: z.string().regex(/^p\d+$/), trackId: z.string(), start: int.min(0), end: int.min(1), name: z.string().min(1).max(200) });
 const section = z.object({ id: z.string().regex(/^s\d+$/), name: z.string(), startBar: int.min(1), endBar: int.min(1) });
 
 const annotation = z.object({
@@ -151,6 +152,10 @@ const song = z.object({
   trackOrder: z.array(z.string()),
   tracks: z.record(z.string(), track),
   notes: z.record(z.string(), note),
+  // Parts (16/12/2026) are optional and the format version stays 2: a version from before them
+  // still opens the song (it drops the parts, and they come back from the sections), and a song
+  // without them gets them when it is opened (parts-normalize.ts, `ensureParts`).
+  parts: z.record(z.string(), part).optional(),
   sections: z.record(z.string(), section),
   harmony: z.record(z.string().regex(/^\d+$/), z.string()),
   annotations: z.record(z.string(), annotation),
@@ -305,6 +310,14 @@ function checkConsistency(s: Song): void {
   }
   for (const n of Object.values(s.notes)) if (!(n.trackId in s.tracks)) fail(`The song is damaged: note ${n.id} is on a missing track`);
   for (const sec of Object.values(s.sections)) if (sec.endBar < sec.startBar) fail(`The song is damaged: section ${sec.id} ends before it starts`);
+  // Parts: on an existing track, ending after they start, never overlapping on a track.
+  const parts = Object.values(s.parts ?? {});
+  for (const [key, p] of Object.entries(s.parts ?? {})) if (p.id !== key) fail(`The song is damaged at parts.${key}: id ${p.id}`);
+  for (const p of parts) {
+    if (!(p.trackId in s.tracks)) fail(`The song is damaged: part ${p.id} is on a missing track`);
+    if (p.end <= p.start) fail(`The song is damaged: part ${p.id} ends before it starts`);
+    if (parts.some((q) => q !== p && q.trackId === p.trackId && q.start < p.end && p.start < q.end)) fail(`The song is damaged: part ${p.id} overlaps another`);
+  }
 
   // Repair rather than refuse: counters must stay ahead of every id in use.
   const prefixes: [IdPrefix, Record<string, unknown>][] = [
@@ -312,6 +325,7 @@ function checkConsistency(s: Song): void {
     ["t", s.tracks],
     ["s", s.sections],
     ["a", s.annotations],
+    ["p", s.parts ?? {}],
   ];
   for (const [prefix, record] of prefixes) {
     const max = Math.max(0, ...Object.keys(record).map(idNumber));

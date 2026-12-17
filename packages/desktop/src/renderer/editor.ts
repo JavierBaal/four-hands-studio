@@ -179,7 +179,9 @@ export class Editor {
 
   private tool(mods: Mods): Tool {
     const s = this.view.state;
-    return s.tool === "arrow" && mods.mod ? "pencil" : s.tool;
+    // The scissors cut parts in the arrangement; over notes they are the arrow.
+    const tool = s.tool === "scissors" ? "arrow" : s.tool;
+    return tool === "arrow" && mods.mod ? "pencil" : tool;
   }
 
   private select(ids: string[]): void {

@@ -185,6 +185,13 @@ export interface TrackSpec {
   sound?: TrackSound;
   /** Palette index; by default the first colour no other track uses. */
   color?: number;
+  /**
+   * Notes the track arrives with (a dropped MIDI fragment): created in the same command, so the
+   * new track and its notes are one undo step.
+   */
+  notes?: NoteSpec[];
+  /** Sustain pedal the track arrives with, like `notes`. */
+  pedal?: PedalSpan[];
 }
 
 function checkColor(color: number): void {
@@ -242,6 +249,8 @@ export function addTrack(tx: Transaction, spec: TrackSpec): string {
   tx.set(["tracks", id], track);
   tx.set(["trackOrder"], [...tx.song.trackOrder, id]);
   if (spec.sound) updateTrack(tx, id, { sound: spec.sound });
+  if (spec.notes?.length) addNotes(tx, id, spec.notes);
+  if (spec.pedal?.length) setPedal(tx, id, spec.pedal);
   return id;
 }
 
@@ -308,6 +317,7 @@ export function removeTrack(tx: Transaction, id: string): void {
   // DI3: an effect that listened to this track's notes goes back to its own input.
   for (const x of allInserts(tx.song)) if (x.sidechain?.from === id) updateInsert(tx, x.id, { sidechain: null });
   for (const note of Object.values(tx.song.notes)) if (note.trackId === id) tx.remove(["notes", note.id]);
+  for (const part of Object.values(tx.song.parts ?? {})) if (part.trackId === id) tx.remove(["parts", part.id]);
   tx.set(["trackOrder"], tx.song.trackOrder.filter((t) => t !== id));
   tx.remove(["tracks", id]);
 }

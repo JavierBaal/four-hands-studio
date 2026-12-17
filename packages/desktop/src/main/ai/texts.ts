@@ -3,7 +3,7 @@
  * as compact text in English. Pure functions of the song, so they are tested without the app.
  * Notes themselves are formatted by the core (compact.ts).
  */
-import { DYNAMIC_BANDS, type Insert, automationSummary, busList, laneLabel, insertName, kindName, paramDefs, paramText } from "@fourhands/core";
+import { DYNAMIC_BANDS, type Insert, automationSummary, busList, trackParts, laneLabel, insertName, kindName, paramDefs, paramText } from "@fourhands/core";
 import { type EngineLevels, type EngineLoad, levelsReport } from "../../shared/mix.js";
 import { trackColorId } from "../../shared/track-colors.js";
 import {
@@ -40,6 +40,8 @@ export interface WindowInfo {
   /** F2.4: the automation lanes open in the arrangement, and the one the user last touched. */
   lanesOpen?: Array<{ owner: string; key: string }>;
   laneChosen?: { owner: string; key: string } | null;
+  /** Parts selected in the arrangement (16/12/2026). */
+  partsSelected?: string[];
 }
 
 export const DEFAULT_WINDOW: WindowInfo = { noteNames: "letters", authorship: true, visible: null };
@@ -126,6 +128,9 @@ export function overviewText(song: Song, extras: OverviewExtras = { open: [] }):
     if (track.inserts?.length) parts.push(`effects: ${chainText(track.inserts)}`);
     if (track.solo) parts.push("solo (the user is listening to it alone)");
     if (track.pedal.length) parts.push(`${track.pedal.length} pedal spans`);
+    // Parts (16/12/2026): the phrases the user moves and splits in the arrangement.
+    const phrases = trackParts(song, track.id);
+    if (phrases.length) parts.push(`parts: ${partsText(song, phrases)}`);
     if (track.output === "external") parts.push("sounds outside Four Hands (MIDI out to the user's DAW, e.g. Studio One with Kontakt): the built-in sound and its profile do not apply, ask what instrument plays it");
     if (track.output === "plugin" && track.plugin) {
       const card = extras.card?.(track);
@@ -191,6 +196,17 @@ export function overviewText(song: Song, extras: OverviewExtras = { open: [] }):
   return lines.join("\n");
 }
 
+/** Bars a part covers, for the AI ("bars 7-14"). */
+function partBars(song: Song, p: { start: number; end: number }): string {
+  return bars(barAt(song.meter, p.start), barAt(song.meter, Math.max(p.start, p.end - 1)));
+}
+
+/** A track's parts for the overview: id, name and bars, the first 12 and how many more. */
+function partsText(song: Song, list: readonly { id: string; name: string; start: number; end: number }[]): string {
+  const shown = list.slice(0, 12).map((p) => `${p.id} ${p.name} ${partBars(song, p).replace(/^c\. /, "")}`);
+  return shown.join(", ") + (list.length > 12 ? ` and ${list.length - 12} more` : "");
+}
+
 export interface ContextExtras {
   /** This client's open intervention, if any. */
   mine: { id: string; description: string } | null;
@@ -238,6 +254,15 @@ export function userContextText(song: Song, win: WindowInfo, extras: ContextExtr
     const name = (o: string) => (o === "master" ? "Master" : (song.tracks[o]?.name ?? song.buses?.[o]?.name ?? o));
     lines.push(`Automation lanes open in the arrangement: ${win.lanesOpen.map((l) => `${name(l.owner)} ${laneLabel(song, l.owner, l.key)}`).join(", ")}`);
     if (win.laneChosen) lines.push(`  The user last touched: ${name(win.laneChosen.owner)} ${laneLabel(song, win.laneChosen.owner, win.laneChosen.key)} (read_automation)`);
+  }
+  // Parts selected in the arrangement: when the user says "this phrase", it is these.
+  const chosen = (win.partsSelected ?? []).map((id) => song.parts?.[id]).filter((p) => p !== undefined);
+  if (chosen.length) {
+    lines.push(
+      `Parts selected in the arrangement: ${chosen
+        .map((p) => `${p.id} ${p.name} on ${song.tracks[p.trackId]?.name ?? p.trackId} (${p.trackId}), ${partBars(song, p)}`)
+        .join(" · ")} (read their notes with read_notes on those bars and tracks)`,
+    );
   }
   if (win.visible) {
     lines.push(`Visible in the piano roll: ${bars(barAt(song.meter, win.visible.start), barAt(song.meter, Math.max(win.visible.start, win.visible.end - 1)))}`);

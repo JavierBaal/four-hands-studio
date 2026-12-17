@@ -3,11 +3,11 @@
  * items 4–6). Draws, and passes the pointer to the Editor (editor.ts).
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { CURVE_DEFAULT, type Note, barAt, keyAt } from "@fourhands/core";
+import { CURVE_DEFAULT, type Note, barAt, keyAt, trackParts } from "@fourhands/core";
 import { activeTrack, notesByTrack, trackColors, useApp, useSize, useSong, useView } from "../context.js";
 import { durationName, noteName, scalePitchClasses } from "../music.js";
 import { hitTest } from "../roll/edit.js";
-import { drawCurve, drawGrid, drawKeyboard, drawNotes, drawPedal, drawStroke, drawVelocity, prepare } from "../roll/draw.js";
+import { drawCurve, drawGrid, drawKeyboard, drawNotes, drawPartEdges, drawPedal, drawStroke, drawVelocity, prepare } from "../roll/draw.js";
 import { T } from "../theme.js";
 import { currentProposal, proposalNotes } from "../proposals.js";
 import { type RollView, xToTick, yToPitch } from "../roll/geometry.js";
@@ -141,6 +141,9 @@ export function RollArea({ v, editor, audio, playhead, onResize, onWheel, onKeyP
       if (notes) {
         // H4: the scale of the key in force in the middle of the view.
         drawGrid(notes, v, song.meter, view.scale ? scalePitchClasses(keyAt(song, v.startTick + v.width / v.pxPerTick / 2)) : null);
+        // Parts (ESTUDIO_EDICION_ARREGLO.md, phase 1): where each part of the track starts and ends,
+        // and its name on top, so a phrase is seen here too.
+        if (track) drawPartEdges(notes, v, trackParts(song, track.id), colors.get(track.id) ?? T.text2);
         drawNotes(notes, v, {
           notes: own,
           ghosts,
@@ -254,11 +257,37 @@ export function RollArea({ v, editor, audio, playhead, onResize, onWheel, onKeyP
       <div className="keys">
         <canvas ref={keysRef} onPointerDown={(e) => onKeyPress(yToPitch(v, local(e).y))} />
       </div>
-      <div className="pgrid" ref={gridRef} aria-label={t("notesOf", { track: track?.name ?? "", from, to })} role="img">
+      <div
+        className="pgrid"
+        ref={gridRef}
+        aria-label={t("notesOf", { track: track?.name ?? "", from, to })}
+        role="img"
+        // A MIDI phrase dragged in (out of a plugin, from the file browser) lands on this track,
+        // where it is let go of (midi-drop.ts); other files go on to the window.
+        onDragOver={(e) => {
+          if (!e.dataTransfer.types.includes("Files")) return;
+          e.preventDefault();
+          e.dataTransfer.dropEffect = "copy";
+        }}
+        onDrop={(e) => {
+          const files = [...e.dataTransfer.files];
+          const canvas = notesRef.current;
+          if (!files.length || !canvas) return;
+          e.preventDefault();
+          e.stopPropagation();
+          const x = e.clientX - canvas.getBoundingClientRect().left;
+          void actionsForNotes.dropFiles(files, { trackId: track?.id ?? null, tick: xToTick(v, x) });
+        }}
+      >
         <canvas
           ref={notesRef}
           style={{ cursor: overlay.cursor }}
-          onPointerDown={(e) => (clearHover(), notesDown(e))}
+          onPointerDown={(e) => {
+            clearHover();
+            // A click among the notes gives the editing keys back to them.
+            if (view.partSel.length) actionsForNotes.selectParts([]);
+            notesDown(e);
+          }}
           onPointerMove={(e) => {
             const p = local(e);
             editor.pointerMove(p.x, p.y, mods(e));
