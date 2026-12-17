@@ -408,9 +408,9 @@ export class SongActions {
     if (paths.length) await this.dropAudio(paths, { trackId, tick: this.song.context.cursor });
   }
 
-  /** «Pista de audio…» at the end of the add-track menu (A1). */
+  /** «Pista de audio…» at the top of the add-track menu (A1), before the long list of sounds. */
   audioTrackItems(): MenuItem[] {
-    return [{ separator: true }, { label: this.t("audioAddTrack"), run: () => (this.editor.closeMenus(), void this.addAudio(null)) }];
+    return [{ label: this.t("audioAddTrack"), run: () => (this.editor.closeMenus(), void this.addAudio(null)) }, { separator: true }];
   }
 
   /** Shows or hides an audio track over the piano roll. */
@@ -1325,12 +1325,12 @@ export class SongActions {
    * First the default bank's instruments, then "Your sounds": each installed bank opens its own
    * list of presets (a bank with a single instrument is picked directly).
    */
-  paletteMenu(x: number, y: number, onPick: (choice: SoundChoice) => void, current?: Track, extra: MenuItem[] = []): void {
+  paletteMenu(x: number, y: number, onPick: (choice: SoundChoice) => void, current?: Track, extra: MenuItem[] = [], first: MenuItem[] = []): void {
     const t = this.t;
     // A track that plays a plugin has no sound of Four Hands marked.
     if (current?.output === "plugin") current = undefined;
     const pick = (choice: SoundChoice) => () => (this.editor.closeMenus(), onPick(choice));
-    const items: MenuItem[] = [{ label: t("soundsDefault"), header: true }];
+    const items: MenuItem[] = [...first, { label: t("soundsDefault"), header: true }];
     for (const g of PALETTE) {
       items.push({ label: this.lang === "es" ? g.es : g.en, header: true });
       for (const item of g.items) {

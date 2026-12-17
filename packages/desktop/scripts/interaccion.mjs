@@ -1878,9 +1878,6 @@ await menuItem((await page.evaluate(() => window.fhTest.replica.song.tracks[wind
 await settle();
 check("«Usar otra ficha…» lists the catalog's cards and links the chosen one", !!(await song()).tracks[libTrack].library && /Do1 Sustain/.test(await page.locator(".tclibsec").innerText()));
 
-console.log(`${passed} passed, ${failures.length} failed`);
-for (const f of failures) console.log("FAIL", f);
-if (errors.length) console.log("page errors", errors);
 // --- F2.4, AU3: automation lanes in the arrangement (ESTUDIO_AUTOMATIZACION.md, 5.5 and 9.1)
 {
   await page.keyboard.press("Escape");
@@ -2014,8 +2011,19 @@ if (errors.length) console.log("page errors", errors);
   await settle();
   check("«Ver sobre el piano roll» off takes its row away", (await page.locator(".rlab.guidelab").count()) === 0 && !(await song()).tracks[added[0].id].guide);
   void lastHdr;
+  // «Añadir pista» starts with «Pista de audio…», before the sounds.
+  await page.evaluate(() => (document.querySelector(".arr").scrollTop = 1e6));
+  await page.locator(".addtrack button").click();
+  await settle();
+  const first = (await page.locator(".menu, [role=menu]").last().innerText()).trim().split("\n")[0];
+  check("«Añadir pista» offers an audio track first", first === "Pista de audio…", first);
+  await page.keyboard.press("Escape");
 }
 
+// The summary at the very end, so every block above is counted.
+console.log(`${passed} passed, ${failures.length} failed`);
+for (const f of failures) console.log("FAIL", f);
+if (errors.length) console.log("page errors", errors);
 await browser.close();
 server.close();
 process.exit(failures.length || errors.length ? 1 : 0);

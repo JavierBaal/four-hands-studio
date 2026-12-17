@@ -822,7 +822,7 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
             aria-label={t("addTrack")}
             onClick={(e) => {
               const r = e.currentTarget.getBoundingClientRect();
-              actions.paletteMenu(r.left, r.bottom + 4, (choice) => void actions.addTrack(choice), undefined, actions.audioTrackItems());
+              actions.paletteMenu(r.left, r.bottom + 4, (choice) => void actions.addTrack(choice), undefined, [], actions.audioTrackItems());
             }}
           >
             {t("addTrack")}
