@@ -1,4 +1,5 @@
 #include "Engine.h"
+#include "ClipPlayer.h"
 #include "ProAudioThread.h"
 #include "SoundFontSynth.h"
 
@@ -410,6 +411,7 @@ juce::String Engine::loadInstance (int slot, std::unique_ptr<juce::AudioPluginIn
     {
         const juce::SpinLock::ScopedLockType sl (lock);
         live[(size_t) slot] = instance.get();
+        clipPlayers[(size_t) slot] = dynamic_cast<ClipPlayer*> (instance.get());
         touch (slot);
         const auto channels = juce::jmax (2, instance->getTotalNumInputChannels(), instance->getTotalNumOutputChannels());
         ensureScratch (channels, blockSize);
@@ -428,6 +430,7 @@ void Engine::unload (int slot)
     {
         const juce::SpinLock::ScopedLockType sl (lock);
         live[(size_t) slot] = nullptr;
+        clipPlayers[(size_t) slot] = nullptr;
     }
     slots[(size_t) slot].reset();
     checkLatencies();
@@ -538,6 +541,9 @@ void Engine::scheduleAt (juce::int64 at, int slot, const juce::MidiMessage& mess
         return;
     const juce::SpinLock::ScopedLockType sl (lock);
     pending.push_back ({ at, slot, message, strip });
+    if (slot < kSlots)
+        if (auto* clips = clipPlayers[(size_t) slot])
+            clips->scheduled (message);
 }
 
 void Engine::touch (int strip)
