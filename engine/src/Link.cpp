@@ -1,4 +1,6 @@
 #include "Link.h"
+#include "AudioImport.h"
+#include "ClipPlayer.h"
 
 namespace fh
 {
@@ -555,6 +557,73 @@ juce::var Link::handle (const juce::var& m, Connection& from)
             });
         });
         return obj ({ { "type", measure ? "referenceMeasuring" : "referenceLoading" }, { "id", id } });
+    }
+
+    // Audio tracks (A1; docs/audio-engine.md, 17). "audioImport" { id, source, wav, peaks }: on the
+    // loader's thread, the file is decoded to `wav` (empty: it is already a WAV and only its
+    // waveform is wanted) and its waveform written to `peaks`; events "audioImportProgress" { id,
+    // done } and then "audioImported" { id, ok, error, rate, channels, seconds }.
+    if (type == "audioImport")
+    {
+        const auto id = m["id"].toString();
+        const auto source = m["source"].toString();
+        const auto wav = m["wav"].toString();
+        const auto peaks = m["peaks"].toString();
+        if (! juce::File::isAbsolutePath (source) || ! juce::File::isAbsolutePath (peaks) || (wav.isNotEmpty() && ! juce::File::isAbsolutePath (wav)))
+            return error (type, "Full paths are needed");
+        juce::WeakReference<Link> self (this);
+        auto tell = [self] (juce::var event) {
+            juce::MessageManager::callAsync ([self, event] {
+                if (auto* link = self.get(); link != nullptr && link->current != nullptr)
+                    link->current->send (event);
+            });
+        };
+        loader.addJob ([tell, id, source, wav, peaks] {
+            double said = 0;
+            const auto done = importAudio (juce::File (source), wav.isEmpty() ? juce::File() : juce::File (wav), juce::File (peaks), [&] (double d) {
+                if (d - said >= 0.05)
+                {
+                    said = d;
+                    tell (obj ({ { "type", "event" }, { "event", "audioImportProgress" }, { "id", id }, { "done", std::round (d * 100.0) / 100.0 } }));
+                }
+                return true;
+            });
+            tell (obj ({ { "type", "event" },
+                         { "event", "audioImported" },
+                         { "id", id },
+                         { "ok", done.error.isEmpty() },
+                         { "error", done.error },
+                         { "rate", done.rate },
+                         { "channels", done.channels },
+                         { "seconds", std::round (done.seconds * 1.0e6) / 1.0e6 } }));
+        });
+        return obj ({ { "type", "audioImporting" }, { "id", id } });
+    }
+
+    // "clips" { slot, files: [path…] }: the slot plays an audio track (its clips' files, by index;
+    // ClipPlayer.h), replacing what it had. Reply "clipsSet" { slot, missing: [path…] }.
+    if (type == "clips")
+    {
+        const int slot = m["slot"];
+        if (slot < 0 || slot >= kSlots)
+            return error (type, "Invalid slot");
+        juce::StringArray files;
+        if (auto* list = m["files"].getArray())
+            for (const auto& f : *list)
+                files.add (f.toString());
+        auto* player = engine.clipPlayer (slot);
+        if (player == nullptr)
+        {
+            auto made = std::make_unique<ClipPlayer>();
+            player = made.get();
+            const auto problem = engine.loadInstance (slot, std::move (made));
+            if (problem.isNotEmpty())
+                return error (type, problem);
+        }
+        juce::Array<juce::var> missing;
+        for (const auto& f : player->setClips (files))
+            missing.add (f);
+        return obj ({ { "type", "clipsSet" }, { "slot", slot }, { "missing", missing } });
     }
 
     if (type == "referenceListen")

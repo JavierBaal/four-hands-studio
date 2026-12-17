@@ -1,9 +1,10 @@
 // Four Hands Engine: the tests of the audio tracks' player (ClipPlayer.h; docs/audio-engine.md, 16).
 //
-//   --selftest also runs clipSelfTest() (codes 100 to 104); alone, --clip-test.
+//   --selftest also runs clipSelfTest() (codes 100 to 105); alone, --clip-test.
 //   --play-clips <folder> [seconds] [from]: the listening test on a real sound card (ClipTest.h).
 #include "ClipTest.h"
 
+#include "AudioImport.h"
 #include "ClipPlayer.h"
 #include "Engine.h"
 #include "Sequencer.h"
@@ -289,6 +290,45 @@ int clipSelfTest()
         {
             std::cout << "FAIL the clips did not come from disk in time" << std::endl;
             return 104;
+        }
+    }
+    // 105: importing a FLAC file: decoded once to a 24-bit WAV of the same length and rate, and its
+    // waveform (one byte per 10 ms) loud where the file is loud and silent where it is silent.
+    {
+        const auto flac = dir.getChildFile ("source.flac");
+        {
+            flac.deleteFile();
+            std::unique_ptr<juce::OutputStream> stream = std::make_unique<juce::FileOutputStream> (flac);
+            auto options = juce::AudioFormatWriterOptions{}.withSampleRate (44100.0).withNumChannels (2).withBitsPerSample (24);
+            auto writer = juce::FlacAudioFormat().createWriterFor (stream, options);
+            juce::AudioBuffer<float> b (2, 44100);   // 1 s: silence, then 0.5 s at full level
+            b.clear();
+            for (int i = 22050; i < 44100; ++i)
+                b.setSample (1, i, (i % 2) ? 0.99f : -0.99f);
+            if (writer == nullptr || ! writer->writeFromAudioSampleBuffer (b, 0, b.getNumSamples()))
+            {
+                std::cout << "FAIL could not write the FLAC test file" << std::endl;
+                return 105;
+            }
+        }
+        const auto wav = dir.getChildFile ("Audio").getChildFile ("x.wav");
+        const auto peaks = dir.getChildFile ("Audio").getChildFile ("x.peaks");
+        int calls = 0;
+        const auto done = importAudio (flac, wav, peaks, [&] (double) { ++calls; return true; });
+        juce::AudioFormatManager f;
+        f.registerBasicFormats();
+        std::unique_ptr<juce::AudioFormatReader> back (f.createReaderFor (wav));
+        juce::MemoryBlock bytes;
+        peaks.loadFileAsData (bytes);
+        const auto* p = static_cast<const juce::uint8*> (bytes.getData());
+        const bool shape = bytes.getSize() == 100 && p[10] == 0 && p[49] == 0 && p[60] >= 250 && p[99] >= 250;
+        std::cout << "  import FLAC: " << (done.error.isEmpty() ? "ok" : done.error) << ", " << done.seconds << " s at " << done.rate << " Hz, WAV "
+                  << (back != nullptr ? juce::String (back->bitsPerSample) + " bit, " + juce::String (back->lengthInSamples) + " samples" : juce::String ("missing"))
+                  << ", waveform " << (int) bytes.getSize() << " values " << (shape ? "right" : "wrong") << std::endl;
+        if (! done.error.isEmpty() || back == nullptr || back->bitsPerSample != 24 || back->lengthInSamples != 44100 || back->sampleRate != 44100.0 || ! shape || calls == 0)
+        {
+            std::cout << "FAIL a FLAC file was not prepared as a WAV with its waveform" << std::endl;
+            return 105;
         }
     }
     dir.deleteRecursively();

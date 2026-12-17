@@ -141,6 +141,8 @@ public:
     juce::String loadInstance (int slot, std::unique_ptr<juce::AudioPluginInstance> instance);
     void unload (int slot);
     juce::String nameOf (int slot) const;
+    /** The clip player in a slot (an audio track's, A1), or null (message thread). */
+    ClipPlayer* clipPlayer (int slot) const { return slot >= 0 && slot < kSlots ? clipPlayers[(size_t) slot] : nullptr; }
     /** Opens (or brings to front) the plugin's own window. False if it has none. */
     bool showEditor (int slot);
     /** The slots whose window is on screen now: only their plugins can change from the user's hand. */
