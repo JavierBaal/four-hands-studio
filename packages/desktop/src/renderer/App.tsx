@@ -59,7 +59,7 @@ export function App({ audio, onEditor }: AppProps) {
     audio.onToStart = () => view.animate({ startTick: 0 }, 260);
     editor.onPlaceStart = (tick) => audio.placeStart(tick);
     onEditor?.(editor);
-    // Sketches (bocetos-notas): the script opens menus and windows through the actions.
+    // The harness (sketches and scripts/interaccion.mjs) reaches menus and windows through the actions.
     if (onEditor) Object.assign((window as unknown as { fhTest: object }).fhTest, { actions });
   }, [editor]);
   const song = useSong();

@@ -1,7 +1,7 @@
 /**
  * A5a (ESTUDIO_PISTAS_AUDIO.md, 12): the first time the notes of a voice are asked for, the voice
- * model has to be downloaded once. This window says so, with its size, and then shows the download.
- * Sketch (bocetos-notas): the download itself comes with the A5a.
+ * model has to be downloaded once. This window says so, with its size, and then shows the download
+ * (approved sketches notas_2 and notas_3). When it is done, the notes of the clip come by themselves.
  */
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { useActions, useApp } from "../context.js";
@@ -33,7 +33,7 @@ export function NotesModelDialog() {
           </button>
         </div>
         <div className="expbody">
-          <p className="exphint" style={{ color: "var(--text-1)", fontSize: 13 }}>{t("notesModelText", { size })}</p>
+          <p className="exptext">{t("notesModelText", { size })}</p>
           {m.stage === "downloading" ? (
             <div className="expsec">
               <div className="exph">{t("notesDownloading", { done: megabytes(m.done, lang), total: size })}</div>
@@ -43,6 +43,12 @@ export function NotesModelDialog() {
             </div>
           ) : (
             <p className="exphint">{t("notesModelWhere")}</p>
+          )}
+          {m.error && (
+            <div className="expnote warn" role="alert">
+              <span className="dot" />
+              <span>{m.error}</span>
+            </div>
           )}
         </div>
         <div className="expfoot">
@@ -55,7 +61,7 @@ export function NotesModelDialog() {
               <button className="btn" onClick={() => actions.closeNotesModel()}>
                 {t("notesNotNow")}
               </button>
-              <button className="btn pri" ref={first}>
+              <button className="btn pri" ref={first} onClick={() => void actions.downloadVoiceModel()}>
                 {t("notesDownload")}
               </button>
             </>

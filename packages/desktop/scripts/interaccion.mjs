@@ -2020,6 +2020,49 @@ check("«Usar otra ficha…» lists the catalog's cards and links the chosen one
   await page.keyboard.press("Escape");
 }
 
+// A5a (ESTUDIO_PISTAS_AUDIO.md, 12): the notes of a voice, from the clip's menu. The harness has no
+// model: it "downloads" in a few steps and hears a note every 0.75 s.
+{
+  let s = await song();
+  const voice = s.trackOrder.find((id) => s.tracks[id].name === "Voz guía - toma 3");
+  const clip = Object.values(s.parts).find((p) => p.trackId === voice && p.audio);
+  await page.evaluate(({ end }) => window.fhTest.view.set({ arrZoom: { start: 0, span: end }, arrHeight: 420 }), { end: clip.end + 3840 });
+  await page.evaluate(() => (document.querySelector(".arr").scrollTop = 0));
+  await settle();
+  const lanes = await page.locator(".lanes").boundingBox();
+  await page.locator(`.thdr[title="Voz guía - toma 3"]`).scrollIntoViewIfNeeded();
+  await settle();
+  const hdr = await page.locator(`.thdr[title="Voz guía - toma 3"]`).boundingBox();
+  const span = clip.end + 3840;
+  await page.mouse.click(lanes.x + (lanes.width * (clip.start + (clip.end - clip.start) / 2)) / span, hdr.y + hdr.height / 2, { button: "right" });
+  await settle();
+  const item = page.locator(".menu, [role=menu]").last().getByText("Sacar notas de la voz", { exact: true });
+  check("an audio clip's menu offers «Sacar notas de la voz»", (await item.count()) === 1);
+  await item.click();
+  await page.waitForTimeout(200);
+  const dlg = page.locator('[role=dialog][aria-label="Sacar notas de la voz"]');
+  check("the first time, a window says the model is downloaded once, and its size", (await dlg.count()) === 1 && /236 MB/.test(await dlg.innerText()), await dlg.innerText().catch(() => ""));
+  const order = s.trackOrder.length;
+  await dlg.getByRole("button", { name: "Descargar" }).click();
+  await page.waitForTimeout(800);
+  s = await song();
+  const made = s.trackOrder[s.trackOrder.indexOf(voice) + 1];
+  const notes = Object.values(s.notes).filter((n) => n.trackId === made);
+  check("…once downloaded, the window goes and the notes come in a track right under the voice", (await dlg.count()) === 0 && s.trackOrder.length === order + 1 && s.tracks[made].name === "Voz guía - toma 3 · notas", s.tracks[made]?.name);
+  check("…with a choir, the user's notes, at the clip's bar", s.tracks[made].program === 52 && notes.length > 10 && notes.every((n) => n.createdBy.by === "user" && n.start >= clip.start && n.start < clip.end), `${notes.length}`);
+  check("…in one step, with its label, and the new track active", /^sacaste \d+ notas de Voz guía - toma 3$/.test(await lastLabel()) && s.context.activeTrackId === made, await lastLabel());
+  check("the clip shows no progress any more", (await page.evaluate(() => window.fhTest.actions.notesWorking)) === null);
+  // The second time the model is there: straight to the notes.
+  await page.evaluate((id) => window.fhTest.actions.notesFromVoice(id), clip.id);
+  await page.waitForTimeout(400);
+  s = await song();
+  check("with the model downloaded, the notes come with no window", (await dlg.count()) === 0 && s.trackOrder.length === order + 2);
+  await page.keyboard.press("Control+z");
+  await page.keyboard.press("Control+z");
+  await page.waitForTimeout(300);
+  check("each reading undoes in one step", (await song()).trackOrder.length === order);
+}
+
 // The summary at the very end, so every block above is counted.
 console.log(`${passed} passed, ${failures.length} failed`);
 for (const f of failures) console.log("FAIL", f);

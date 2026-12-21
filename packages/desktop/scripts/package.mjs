@@ -11,6 +11,7 @@
 //   soundfonts/   MuseScore_General.sf3, Sonatina_Symphonic_Orchestra.sf2, YDP-GrandPiano-20160804.sf2
 //   fourhands-mcp-<version>.mcpb   the bridge, for Help > Connect with Claude
 //   licenses/     the licences of Four Hands, the engine and the sound banks
+//   onnxruntime/  ONNX Runtime for the notes of a voice (A5a), this system's binaries only
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -54,7 +55,7 @@ const mcpb = fs.existsSync(bridgeDir) ? fs.readdirSync(bridgeDir).filter((f) => 
 if (!mcpb) fail("the bridge is not built: run `npm run build:bridge` first");
 
 // The app: a fresh build, staged with a package.json of its own. Everything it runs is bundled in
-// dist/, so the staged app has no node_modules.
+// dist/, except ONNX Runtime (native), which goes beside it as a resource (below).
 console.log("Building the app…");
 execFileSync(process.execPath, [path.join(pkgDir, "build.mjs")], { cwd: pkgDir, stdio: "inherit" });
 const out = path.join(pkgDir, "out");
@@ -84,6 +85,20 @@ fs.writeFileSync(
   ),
 );
 
+// A5a: ONNX Runtime (MIT) for the notes of a voice is native, so it is not bundled: its two
+// packages go beside the app as a resource, with only this system's binaries (the package carries
+// every system's, some 300 MB). Not in a node_modules folder: electron-builder leaves those out of
+// what it copies. The voice's thread loads them from there (src/main/voice/voice-worker.ts).
+const onnx = path.join(out, "onnxruntime");
+fs.rmSync(onnx, { recursive: true, force: true });
+for (const [name, parts] of [
+  ["onnxruntime-common", ["package.json", "dist"]],
+  ["onnxruntime-node", ["package.json", "dist", path.join("bin", "napi-v6", process.platform, process.arch)]],
+]) {
+  const from = path.join(repo, "node_modules", name);
+  for (const part of parts) fs.cpSync(path.join(from, part), path.join(onnx, name, part), { recursive: true });
+}
+
 // Licences shown with the installed app.
 const licenses = path.join(out, "licenses");
 fs.rmSync(licenses, { recursive: true, force: true });
@@ -97,6 +112,7 @@ fs.cpSync(path.join(pkgDir, "third-party", "lamejs"), path.join(licenses, "lamej
 const extraResources = [
   { from: path.join(bridgeDir, mcpb), to: mcpb },
   { from: licenses, to: "licenses" },
+  { from: onnx, to: "onnxruntime" },
 ];
 if (engineDir) extraResources.push({ from: engineDir, to: "engine", filter: [ENGINE_EXE] });
 if (soundDir) extraResources.push({ from: soundDir, to: "soundfonts", filter: SOUND_BANKS });
@@ -118,7 +134,8 @@ await builder({
     npmRebuild: false,
     asar: true,
     // F2.4: LAME (LGPL-3.0) stays a file the user can replace, and the thread that loads it beside it.
-    asarUnpack: ["dist/lame/**", "dist/mp3-worker.mjs"],
+    // A5a: the voice's thread too, so it loads ONNX Runtime from the resources beside it.
+    asarUnpack: ["dist/lame/**", "dist/mp3-worker.mjs", "dist/voice-worker.mjs"],
     extraResources,
     fileAssociations: [{ ext: "fourhands", name: "Four Hands Studio song", description: "Four Hands Studio song", role: "Editor" }],
     win: { target: target === "dir" ? "dir" : "nsis", icon: path.join(pkgDir, "installer", "icon.png") },

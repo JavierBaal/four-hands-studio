@@ -29,6 +29,9 @@ await Promise.all([
   build({ ...common, entryPoints: [path.join(src, "main", "main.ts")], outfile: path.join(out, "main.mjs"), platform: "node", format: "esm", target: "node22", external: ["electron"], banner: { js: "import { createRequire as __fhCreateRequire } from 'node:module'; const require = __fhCreateRequire(import.meta.url);" } }),
   // F2.4: the MP3 on a thread of its own. LAME (LGPL-3.0) is not in it: it is loaded from dist/lame.
   build({ ...common, entryPoints: [path.join(src, "main", "export", "mp3-worker.ts")], outfile: path.join(out, "mp3-worker.mjs"), platform: "node", format: "esm", target: "node22" }),
+  // A5a: the notes of a voice on a thread of their own. ONNX Runtime is native: it stays a package
+  // beside the app (node_modules in development, unpacked from the asar when installed).
+  build({ ...common, entryPoints: [path.join(src, "main", "voice", "voice-worker.ts")], outfile: path.join(out, "voice-worker.mjs"), platform: "node", format: "esm", target: "node22", external: ["onnxruntime-node"] }),
   build({ ...common, entryPoints: [path.join(src, "main", "preload.ts")], outfile: path.join(out, "preload.cjs"), platform: "node", format: "cjs", target: "node22", external: ["electron"] }),
   windowBundle(path.join(out, "renderer")),
   // Blind listening of SoundFonts (Ayuda > Escucha a ciegas de sonidos).

@@ -16,3 +16,4 @@ export * from "./changes.js";
 export * from "./summary.js";
 export * from "./parts.js";
 export * from "./audio-clips.js";
+export * from "./voice-notes.js";

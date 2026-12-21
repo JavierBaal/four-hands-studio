@@ -6,7 +6,7 @@
  */
 import { parseAnalysis } from "../shared/analysis.js";
 import type { AnalysisContext } from "./ai/listen.js";
-import { BrowserWindow, Menu, app, dialog, ipcMain, session, shell, type MenuItemConstructorOptions } from "electron";
+import { BrowserWindow, Menu, app, dialog, ipcMain, net, session, shell, type MenuItemConstructorOptions } from "electron";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -39,6 +39,9 @@ import { AudioLibrary, type ImportJob, isAudioPath } from "./audio-library.js";
 import { measureRender } from "./export/measure.js";
 import { defaultExportFolder } from "./export/files.js";
 import type { Mp3Message } from "./export/mp3-worker.js";
+import { ModelStore, VOICE_MODEL } from "./voice/voice-model.js";
+import type { VoiceJob, VoiceMessage } from "./voice/voice-worker.js";
+import type { VoiceNotesResult } from "../shared/protocol.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url)); // packages/desktop/dist
 const packageDir = path.resolve(here, "..");
@@ -290,6 +293,38 @@ const audioJob: ImportJob = async (source, wav, peaks, progress) => {
 };
 let audioLib: AudioLibrary | null = null;
 const audioLibrary = () => (audioLib ??= new AudioLibrary(audioDir(), audioJob));
+
+// A5a: the voice model, downloaded once to Documentos\Four Hands\Modelos (voice/voice-model.ts).
+// FH_VOICE_MODEL names a model file to use instead (tests, and trying the app before the download).
+let voiceStore: ModelStore | null = null;
+const voiceModel = () => (voiceStore ??= new ModelStore(path.join(songsDir(), "Modelos"), { ...VOICE_MODEL, url: process.env.FH_VOICE_MODEL_URL ?? VOICE_MODEL.url }, (url, init) => net.fetch(url, init)));
+const voiceModelPath = (): string | null => {
+  const given = process.env.FH_VOICE_MODEL;
+  if (given) return fs.existsSync(given) ? given : null;
+  return voiceModel().ready() ? voiceModel().path : null;
+};
+
+/** The notes of a voice in `seconds` of a WAV from `offset`, on a thread of its own (voice/voice-worker.ts). */
+function readVoice(job: VoiceJob, progress: (done: number) => void): Promise<VoiceNotesResult> {
+  return new Promise((resolve) => {
+    // Off the asar, like the MP3's thread: ONNX Runtime is a native module beside it (scripts/package.mjs).
+    const worker = new Worker(path.join(unpacked(here + path.sep).slice(0, -1), "voice-worker.mjs"), { workerData: job });
+    let settled = false;
+    const end = (r: VoiceNotesResult) => {
+      if (settled) return;
+      settled = true;
+      resolve(r);
+      void worker.terminate();
+    };
+    worker.on("message", (m: VoiceMessage) => {
+      if (m.kind === "progress") progress(m.done);
+      else if (m.kind === "done") end({ ok: true, notes: m.notes });
+      else end({ ok: false, error: m.message });
+    });
+    worker.on("error", (e) => end({ ok: false, error: e.message }));
+    worker.on("exit", (code) => end({ ok: false, error: `The voice thread stopped (${code})` }));
+  });
+}
 /** F2.2 part B: the engine's last load reading (the window asks every second), for get_levels. */
 let lastLoad: EngineLoad | null = null;
 /**
@@ -1462,6 +1497,31 @@ function registerIpc(): void {
   ipcMain.handle(CH.audioPeaks, (_e, file: unknown) => (typeof file === "string" ? audioLibrary().peaks(file) : null));
   ipcMain.handle(CH.audioReveal, (_e, file: unknown) => {
     if (typeof file === "string" && audioLibrary().has(file)) shell.showItemInFolder(audioLibrary().wavPath(file));
+  });
+  // A5a: the notes of a voice. The model first (downloaded once), then the clip's stretch.
+  ipcMain.handle(CH.voiceModel, () => ({ ready: voiceModelPath() !== null, bytes: VOICE_MODEL.bytes }));
+  ipcMain.handle(CH.voiceModelDownload, async () => {
+    const started = Date.now();
+    try {
+      await voiceModel().download((p) => win?.webContents.send(CH.voiceModelProgress, p));
+      appendLog({ type: "voice_model", ok: true, ms: Date.now() - started });
+      return { ok: true };
+    } catch (e) {
+      const error = e instanceof Error ? e.message : String(e);
+      appendLog({ type: "voice_model", ok: false, error });
+      return error === "cancelled" ? { ok: false, cancelled: true } : { ok: false, error };
+    }
+  });
+  ipcMain.on(CH.voiceModelCancel, () => voiceModel().cancel());
+  ipcMain.handle(CH.voiceNotes, async (_e, file: unknown, offset: unknown, seconds: unknown): Promise<VoiceNotesResult> => {
+    if (typeof file !== "string" || !audioLibrary().has(file) || typeof offset !== "number" || typeof seconds !== "number") return { ok: false, error: "That audio is not in the audio folder" };
+    const model = voiceModelPath();
+    if (!model) return { ok: false, error: "The voice model is not downloaded" };
+    const started = Date.now();
+    const ort = app.isPackaged ? path.join(process.resourcesPath, "onnxruntime") : null;
+    const r = await readVoice({ model, wav: audioLibrary().wavPath(file), offset, seconds, ort }, (done) => win?.webContents.send(CH.voiceNotesProgress, done));
+    appendLog({ type: "voice_notes", ok: r.ok, seconds, ms: Date.now() - started, ...(r.ok ? { notes: r.notes.length } : { error: r.error }) });
+    return r;
   });
   ipcMain.on(CH.audioClips, (_e, slot: unknown, files: unknown) => {
     if (typeof slot !== "number" || !Array.isArray(files)) return;

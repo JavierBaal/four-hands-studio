@@ -484,6 +484,8 @@ input.inline.mixval { height: 16px; padding: 0 2px; font-size: 10px; text-align:
 .expsegb + .expsegb { border-left: 1px solid var(--line-strong); }
 .expsegb.on { background: var(--bg-control-hover); color: var(--text); }
 .exphint { color: var(--text-2); font-size: 12px; margin: 0; }
+/* A5a: the voice model's window says what it downloads in the dialog's own text. */
+.exptext { margin: 0; }
 .expcol .exphint { margin-left: 26px; }
 .exptwo { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .expinput, .setinput { height: 32px; border-radius: 8px; border: 1px solid var(--line-control); background: var(--bg-app); color: var(--text); padding: 0 10px; font: inherit; min-width: 0; }
