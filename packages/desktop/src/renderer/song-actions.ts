@@ -257,6 +257,25 @@ export class SongActions {
   /** F2.4: the Exportar audio window (File › Exportar audio…, Ctrl+E). */
   exportOpen = false;
 
+  /**
+   * A5a (ESTUDIO_PISTAS_AUDIO.md, 12): the voice model's window (asked the first time) and a
+   * clip whose notes are being read, with how far it is.
+   */
+  notesModel: { stage: "ask" | "downloading"; done: number; total: number } | null = null;
+  notesWorking: { partId: string; done: number } | null = null;
+
+  /** Sketch only (bocetos-notas): opens the model's window; the download and the reading come with the A5a. */
+  notesFromVoice(_partId: string): void {
+    this.notesModel = { stage: "ask", done: 0, total: 236_000_000 };
+    this.editor.closeMenus();
+    this.changed();
+  }
+
+  closeNotesModel(): void {
+    this.notesModel = null;
+    this.changed();
+  }
+
   openExport(open: boolean): void {
     this.exportOpen = open;
     if (open) {

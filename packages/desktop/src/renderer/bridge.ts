@@ -249,6 +249,9 @@ function harnessHash(name: string): string {
   return (h >>> 0).toString(16).padStart(8, "0").repeat(2);
 }
 function harnessPeaks(file: string): Uint8Array {
+  // Sketches (bocetos-notas): the real waveform of a voice, when the sketch script gives it.
+  const given = (globalThis as { __sketchPeaks?: Record<string, number[]> }).__sketchPeaks?.[file];
+  if (given) return Uint8Array.from(given);
   // 40 s, one byte per 10 ms: phrases with breaths, like a voice.
   const seed = parseInt(file.slice(0, 6), 16) || 1;
   const out = new Uint8Array(4000);
