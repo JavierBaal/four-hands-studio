@@ -166,13 +166,21 @@ describe.skipIf(!model || !refs)("the notes of an instrument with the real netwo
         // All of dettato's, and besides them only what was already sounding at the start, which it loses.
         const want = ref.tracks[i]!.notes;
         const left = [...want];
+        const apartBy: Array<{ end: number; velocity: number }> = [];
         const more = rows(k).filter((n) => {
           const at = left.findIndex((m) => m[2] === n[2] && Math.abs(m[0] - n[0]) <= 0.02);
-          if (at >= 0) left.splice(at, 1);
-          return at < 0;
+          if (at < 0) return true;
+          const [m] = left.splice(at, 1);
+          apartBy.push({ end: Math.abs(m![1] - n[1]), velocity: Math.abs(m![3] - n[3]) });
+          return false;
         });
+        const far = (f: (d: { end: number; velocity: number }) => number) => apartBy.map(f).sort((a, b) => b - a).slice(0, 6);
+        console.log(`${name} · whole, ${INSTRUMENTS[k.instrument]!.id}: ends furthest apart ${JSON.stringify(far((d) => +d.end.toFixed(3)))}, velocities ${JSON.stringify(far((d) => d.velocity))}`);
         console.log(`${name} · whole, ${INSTRUMENTS[k.instrument]!.id}: ${want.length} of dettato's, ${left.length} missing, more: ${JSON.stringify(more.map((n) => [n[0], n[2]]))}`);
         expect(left).toEqual([]);
+        // The app's resampler is not dettato's: a long note's end may fall to another frame.
+        expect(apartBy.filter((d) => d.end > 0.03).length / apartBy.length).toBeLessThan(0.03);
+        expect(Math.max(...apartBy.map((d) => d.velocity))).toBeLessThanOrEqual(2);
         expect(more.filter((n) => n[0] > 0)).toEqual([]);
       });
     } finally {
