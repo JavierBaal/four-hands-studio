@@ -572,7 +572,9 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
         // A1: a clip's file, in the audio folder.
         ...(part.audio && sel.length === 1 ? [{ label: t("audioReveal"), run: () => actions.revealAudio(part.audio!.file) }] : []),
         // A5a: the notes of the voice, as a new MIDI track under it.
-        ...(part.audio && sel.length === 1 ? [{ label: t("notesFromVoice"), run: () => void actions.notesFromVoice(part.id) }] : []),
+        ...(part.audio && sel.length === 1 ? [{ label: t("notesFromVoice"), run: () => void actions.notesFrom("voice", part.id) }] : []),
+        // A5b: those of an instrument, a track of each one heard.
+        ...(part.audio && sel.length === 1 ? [{ label: t("notesFromInstrument"), run: () => void actions.notesFrom("instrument", part.id) }] : []),
         { separator: true },
         { label: t("partDelete"), shortcut: t("keyDelete"), run: () => actions.removeParts(sel) },
       ]);

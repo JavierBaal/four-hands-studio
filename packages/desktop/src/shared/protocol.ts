@@ -273,13 +273,13 @@ export const CH = {
   audioPeaks: "fh:audio-peaks",
   audioReveal: "fh:audio-reveal",
   audioClips: "fh:audio-clips",
-  // A5a: the notes of a voice (main/voice/).
-  voiceModel: "fh:voice-model",
-  voiceModelDownload: "fh:voice-model-download",
-  voiceModelProgress: "fh:voice-model-progress",
-  voiceModelCancel: "fh:voice-model-cancel",
-  voiceNotes: "fh:voice-notes",
-  voiceNotesProgress: "fh:voice-notes-progress",
+  // A5a, A5b: the notes of an audio clip (main/notes-reader.ts).
+  notesModel: "fh:notes-model",
+  notesModelDownload: "fh:notes-model-download",
+  notesModelProgress: "fh:notes-model-progress",
+  notesModelCancel: "fh:notes-model-cancel",
+  readNotes: "fh:read-notes",
+  notesWorking: "fh:notes-working",
   // F2.4: export to WAV and MP3.
   exportDefaults: "fh:export-defaults",
   exportPickFolder: "fh:export-pick-folder",
@@ -334,14 +334,14 @@ export type AddedAudio =
   | { ok: true; file: string; name: string; length: number; rate: number; channels: number }
   | { ok: false; name: string; error: string };
 
-/** A5a: whether the voice model is on this computer, and how big its download is. */
-export interface VoiceModelState {
+/** A5a, A5b: whether a notes model is on this computer, and how big its download is. */
+export interface NotesModelState {
   ready: boolean;
   bytes: number;
 }
 
-/** A5a: the notes read in a stretch of a file, in seconds from the stretch's start. */
-export type VoiceNotesResult = { ok: true; notes: Array<{ pitch: number; start: number; end: number }> } | { ok: false; error: string };
+/** The clip whose notes are being read, by the user or by their AI, and how far, from 0 to 1; null when it ends. */
+export type NotesWorking = { partId: string; done: number } | null;
 
 /** How far the files being added are (A1): `index` in the list, `done` from 0 to 1. */
 export interface AudioProgress {

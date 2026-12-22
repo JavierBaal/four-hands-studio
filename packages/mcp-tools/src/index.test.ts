@@ -61,8 +61,17 @@ describe("tool definitions", () => {
 
   it("every write tool needs an intervention", () => {
     for (const n of NEED_INTERVENTION) expect(Object.keys(byName[n]?.inputSchema ?? {}), n).toContain("intervention_id");
-    // + begin_intervention and export_audio (it writes a file, not the song).
-    expect(TOOLS.length).toBe(READ_ONLY.length + NEED_INTERVENTION.length + 2);
+    // + begin_intervention, export_audio (it writes a file, not the song) and get_clip_notes (the
+    // user's notes, in a step of their own).
+    expect(TOOLS.length).toBe(READ_ONLY.length + NEED_INTERVENTION.length + 3);
+  });
+
+  it("get_clip_notes transcribes and never composes, and leaves the download to the user (A5b)", () => {
+    const t = byName.get_clip_notes!;
+    expect(t.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: false });
+    expect(t.description).toMatch(/never composes/);
+    expect(t.description).toMatch(/The notes are the user's/);
+    expect(t.description).toMatch(/only the user can download it/);
   });
 
   it("export_audio writes files only, never over an earlier export, and does not normalise (F2.4)", () => {

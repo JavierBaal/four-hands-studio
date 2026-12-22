@@ -5,6 +5,8 @@ import { PPQ, USER, barStart, formatNotes, notesOf, orderedTracks } from "@fourh
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { AiState, PatchMessage, SoundBankInfo } from "../../shared/protocol.js";
 import type { ExportResult } from "../../shared/export.js";
+import { heardCommands, type ReadNotesResult } from "../../shared/heard.js";
+import { translator } from "../../shared/i18n.js";
 import { SongSession } from "../session.js";
 import { AiDesk, type ToolReply } from "./desk.js";
 import { SkillLibrary } from "./skills.js";
@@ -47,6 +49,11 @@ let apply: "direct" | "proposal" = "direct";
 const measureCalls: unknown[] = [];
 let measureAnswer: { ok: true; seconds: number; ms: number } | { ok: false; error: string } = { ok: false, error: "playing" };
 
+/** A5b: what get_clip_notes asked to read, and what the reading gives. */
+const clipCalls: unknown[] = [];
+let clipModel = true;
+let clipAnswer: () => Promise<ReadNotesResult> = async () => ({ ok: true, tracks: [] });
+
 async function open(file = DILATACION): Promise<void> {
   session = await SongSession.open(
     { songsDir: path.join(root, "Four Hands"), backupsDir: path.join(root, "copias"), untitledName: "Sin título", autosaveDelayMs: 5, now: () => clock },
@@ -80,6 +87,14 @@ async function open(file = DILATACION): Promise<void> {
     exportAudio: async (choices) => {
       exportCalls.push(choices);
       return exportAnswer;
+    },
+    clipNotes: {
+      model: () => ({ ready: clipModel, bytes: 111_723_080 }),
+      read: (kind, partId, file, offset, seconds) => {
+        clipCalls.push({ kind, partId, file, offset, seconds });
+        return clipAnswer();
+      },
+      commands: (song, clip, offset, tracks) => ({ ...heardCommands(song, clip, offset, tracks, translator("es"), "es"), label: "sacó las notas" }),
     },
     measureMix: async (bars) => {
       measureCalls.push(bars);
@@ -173,7 +188,7 @@ describe("reading (route 1: the AI reads the song without the user describing it
     expect(text).toContain("shown over the piano roll");
     const clip = Object.values(session.song.parts!).find((p) => p.trackId === voz.id)!;
     desk.setWindow({ noteNames: "letters", authorship: true, visible: null, partsSelected: [clip.id] });
-    expect(ok("get_user_context")).toContain("(an audio clip of «Voz.wav»: no notes)");
+    expect(ok("get_user_context")).toContain("(an audio clip of «Voz.wav»: no notes; get_clip_notes writes them down)");
     const iv = begin("Probar la pista de audio");
     expect(fail("add_notes", { intervention_id: iv, track: voz.id, notes: "C4 1.1 1/4" })).toMatch(/audio track/);
     ok("end_intervention", { intervention_id: iv });
@@ -1347,5 +1362,93 @@ describe("library cards (05/11/2026)", () => {
     expect(missing.ok ? "" : missing.error).toMatch(/No reference called 'Trailer'.*Orquestal, Otra/);
     expect(desk.call("c1", "get_song_overview", {}).ok && (desk.call("c1", "get_song_overview", {}) as { text: string }).text).toMatch(/Reference track: Orquestal \(also: Otra\)/);
     session.handle({ type: "undo" });
+  });
+});
+
+describe("get_clip_notes: the notes of an audio clip (A5b, ESTUDIO_PISTAS_AUDIO.md, 13.7)", () => {
+  const PIANO_AND_STRINGS: ReadNotesResult = {
+    ok: true,
+    tracks: [
+      { instrument: "piano", program: 0, notes: [{ pitch: 60, start: 0, end: 1, velocity: 70 }, { pitch: 64, start: 1, end: 2, velocity: 50 }] },
+      { instrument: "string_ensemble", program: 48, notes: [{ pitch: 48, start: 0, end: 4, velocity: 90 }] },
+    ],
+  };
+  let clip = "";
+  let audio = "";
+  beforeEach(() => {
+    clipCalls.length = 0;
+    clipModel = true;
+    clipAnswer = async () => PIANO_AND_STRINGS;
+    [audio] = session.run("pista", [{ type: "addTrack", spec: { name: "Maqueta", kind: "audio" } }]) as [string];
+    [clip] = (session.run("audio", [{ type: "addClips", trackId: audio, at: barStart(session.song.meter, 9), files: [{ file: "a.wav", name: "Maqueta.wav", length: 10 }] }]) as [string[]])[0] as [string];
+  });
+  const ask = (args: Record<string, unknown>) => desk.callAsync("c1", "get_clip_notes", args);
+
+  it("puts a track per instrument under the clip, the user's notes, and the history says the AI took them out", async () => {
+    const before = session.song.trackOrder.length;
+    const r = await ask({ clip, source: "instrument" });
+    expect(r.ok ? r.text : r.error).toMatch(/3 notes of p\d+ «Maqueta.*» in 2 new tracks under it, in one undo step/);
+    expect(r.ok ? r.text : "").toMatch(/a tempo change moves them apart/);
+    expect(clipCalls).toEqual([{ kind: "instrument", partId: clip, file: "a.wav", offset: 0, seconds: 10 }]);
+    const at = session.song.trackOrder.indexOf(audio);
+    const made = session.song.trackOrder.slice(at + 1, at + 3).map((id) => session.song.tracks[id]!);
+    expect(made.map((k) => k.name)).toEqual([`${session.song.parts![clip]!.name} · Piano`, `${session.song.parts![clip]!.name} · Cuerdas`]);
+    const notes = notesOf(session.song, made[0]!.id);
+    expect(notes.map((n) => [n.pitch, n.velocity, n.createdBy.by])).toEqual([
+      [60, 70, "user"],
+      [64, 50, "user"],
+    ]);
+    expect(notes[0]!.start).toBe(barStart(session.song.meter, 9));
+    const last = session.history.at(-1)!;
+    expect([last.actor.by, last.author.by, last.label]).toEqual(["ai", "user", "sacó las notas"]);
+    session.handle({ type: "undo" });
+    expect(session.song.trackOrder.length).toBe(before);
+  });
+
+  it("the log says how long the reading took, not how long the answer did", async () => {
+    clipAnswer = async () => ((clock += 90_000), PIANO_AND_STRINGS);
+    await ask({ clip, source: "instrument" });
+    expect(logs.at(-1)).toMatchObject({ type: "ai_call", tool: "get_clip_notes", ok: true, ms: 90_000 });
+  });
+
+  it("does not download the model: it tells the AI to ask the user", async () => {
+    clipModel = false;
+    const r = await ask({ clip, source: "voice" });
+    expect(r.ok ? "" : r.error).toMatch(/one download of 112 MB, and only the user can start it: .*«Sacar notas de la voz»/);
+    expect(clipCalls).toEqual([]);
+  });
+
+  it("finds the clip by name, and says what is wrong with what it cannot read", async () => {
+    expect((await ask({ clip: session.song.parts![clip]!.name.toUpperCase(), source: "voice" })).ok).toBe(true);
+    const text = async (args: Record<string, unknown>) => ((r) => (r.ok ? "" : r.error))(await ask(args));
+    expect(await text({ clip: "p999", source: "voice" })).toMatch(/There is no audio clip 'p999'. Clips: p\d+/);
+    expect(await text({ clip, source: "drums" })).toMatch(/source is 'voice'/);
+    const midi = Object.values(session.song.parts!).find((p) => !p.audio)!;
+    expect(await text({ clip: midi.id, source: "voice" })).toMatch(/its notes are already notes/);
+    clipAnswer = async () => ({ ok: false, error: "busy" });
+    expect(await text({ clip, source: "voice" })).toMatch(/one at a time.*Nothing was written/);
+  });
+
+  it("does not split an open intervention in two undo steps", async () => {
+    begin();
+    const r = await ask({ clip, source: "voice" });
+    expect(r.ok ? "" : r.error).toMatch(/is open.*end_intervention first/);
+    expect(clipCalls).toEqual([]);
+  });
+
+  it("writes nothing when nothing was heard, or the clip or the song are gone when it ends", async () => {
+    const revision = session.song.revision;
+    clipAnswer = async () => ({ ok: true, tracks: [] });
+    const none = await ask({ clip, source: "voice" });
+    expect(none.ok ? none.text : "").toMatch(/heard no notes/);
+    expect(session.song.revision).toBe(revision);
+    clipAnswer = async () => (session.run("borrar", [{ type: "removeTrack", id: audio }]), PIANO_AND_STRINGS);
+    const gone = await ask({ clip, source: "voice" });
+    expect(gone.ok ? "" : gone.error).toMatch(/deleted the clip/);
+    session.handle({ type: "undo" });
+    clipAnswer = async () => (await session.newSong(), PIANO_AND_STRINGS);
+    const other = await ask({ clip, source: "voice" });
+    expect(other.ok ? "" : other.error).toMatch(/opened another song/);
+    expect(Object.keys(session.song.notes)).toEqual([]);
   });
 });

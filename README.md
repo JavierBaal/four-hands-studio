@@ -25,7 +25,7 @@ It is aimed at composers who write slowly and on purpose (film, series, concert,
 Claude Desktop ──stdio──▶ Four Hands bridge (.mcpb) ──local WebSocket──▶ Four Hands app ──▶ audio engine (JUCE)
 ```
 
-The app holds the song. Your mouse and keyboard and the AI's tools go through the same command layer, so every change, yours or the AI's, is a signed, undoable step. The AI has 49 tools to read, write, analyze and measure, and none of them composes: composing is up to you and your AI. More in [docs/architecture.md](docs/architecture.md) and [docs/mcp.md](docs/mcp.md).
+The app holds the song. Your mouse and keyboard and the AI's tools go through the same command layer, so every change, yours or the AI's, is a signed, undoable step. The AI has 50 tools to read, write, analyze and measure, and none of them composes: composing is up to you and your AI. More in [docs/architecture.md](docs/architecture.md) and [docs/mcp.md](docs/mcp.md).
 
 The first time you open Four Hands, it opens **Invasion**, a demo song with fourteen tracks, group buses, reverbs and a delay, written four-handed with Claude. Its history shows each of Claude's interventions.
 

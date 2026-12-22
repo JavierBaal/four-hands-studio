@@ -88,7 +88,7 @@ fs.writeFileSync(
 // A5a: ONNX Runtime (MIT) for the notes of a voice is native, so it is not bundled: its two
 // packages go beside the app as a resource, with only this system's binaries (the package carries
 // every system's, some 300 MB). Not in a node_modules folder: electron-builder leaves those out of
-// what it copies. The voice's thread loads them from there (src/main/voice/voice-worker.ts).
+// what it copies. The voice's thread loads them from there (src/main/ort.ts).
 const onnx = path.join(out, "onnxruntime");
 fs.rmSync(onnx, { recursive: true, force: true });
 for (const [name, parts] of [
@@ -134,8 +134,8 @@ await builder({
     npmRebuild: false,
     asar: true,
     // F2.4: LAME (LGPL-3.0) stays a file the user can replace, and the thread that loads it beside it.
-    // A5a: the voice's thread too, so it loads ONNX Runtime from the resources beside it.
-    asarUnpack: ["dist/lame/**", "dist/mp3-worker.mjs", "dist/voice-worker.mjs"],
+    // A5a: the threads that read notes too, so they load ONNX Runtime from the resources beside it.
+    asarUnpack: ["dist/lame/**", "dist/mp3-worker.mjs", "dist/voice-worker.mjs", "dist/instrument-worker.mjs"],
     extraResources,
     fileAssociations: [{ ext: "fourhands", name: "Four Hands Studio song", description: "Four Hands Studio song", role: "Editor" }],
     win: { target: target === "dir" ? "dir" : "nsis", icon: path.join(pkgDir, "installer", "icon.png") },

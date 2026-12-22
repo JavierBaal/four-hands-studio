@@ -15,7 +15,7 @@
 import { z } from "zod";
 
 /** Bumped whenever a tool, its parameters or its meaning changes. The app refuses other bridges. */
-export const TOOLS_VERSION = 33;
+export const TOOLS_VERSION = 34;
 
 /**
  * Track colours by name (H3.2). The app's palette (desktop/src/shared/track-colors.ts) has the same
@@ -231,6 +231,24 @@ export const TOOLS: readonly ToolDefinition[] = [
       title: z.string().max(200).optional().describe("The title in the files and their name; default the song's title"),
       stems: z.union([z.enum(["groups", "tracks", "sum"]), z.array(z.string().max(200)).max(500)]).optional().describe("Also write stems: 'groups', 'tracks', 'sum' or names of tracks and buses"),
       with_mix: z.boolean().optional().describe("With stems: also the mix (default true)"),
+    },
+    annotations: write,
+  },
+  {
+    name: "get_clip_notes",
+    title: "Get a clip's notes",
+    description:
+      "Writes down the notes of an audio clip, as «Sacar notas de la voz» and «Sacar notas del instrumento» in its menu do, so you can read what the user recorded: " +
+      "a model on the user's computer listens to the stretch the clip plays and transcribes it; it never composes. " +
+      "'source': 'voice' (one voice, sung or hummed: one track, every note at the same velocity) or 'instrument' (a track per instrument it hears, with velocities; best with one instrument alone, worse with a whole mix; no drums). " +
+      "The new MIDI tracks go under the clip's track, lined up with it, in one undo step of their own: no intervention, and end yours first. " +
+      "The notes are the user's (what they played or sang), and the history says you took them out. Then read them with read_notes. " +
+      "Use it when the user wants you to work from a recording, not on every clip you see; look first whether its notes are already in a track under it. " +
+      "It takes from a few seconds to some minutes, depending on the clip and the computer, and the user sees how far it is on the clip. If the call runs out of time, do not repeat it: the tracks arrive anyway (get_song_overview). " +
+      "If the model is not downloaded it says so: only the user can download it.",
+    inputSchema: {
+      clip: z.string().max(200).describe("The audio clip: its id (get_song_overview lists them, 'p3') or its name"),
+      source: z.enum(["voice", "instrument"]).describe("What is in it: 'voice' or 'instrument'"),
     },
     annotations: write,
   },

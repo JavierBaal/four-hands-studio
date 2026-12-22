@@ -25,7 +25,7 @@ Está pensada para quien compone despacio y con intención (cine, series, músic
 Claude Desktop ──stdio──▶ puente de Four Hands (.mcpb) ──WebSocket local──▶ app Four Hands ──▶ motor de audio (JUCE)
 ```
 
-La canción vive en la app. Tu ratón y tu teclado y las herramientas de la IA pasan por la misma capa de comandos, así que cada cambio, tuyo o de la IA, es un paso firmado que se puede deshacer. La IA tiene 49 herramientas para leer, escribir, analizar y medir, y ninguna compone: componer es cosa tuya y de tu IA. Más en [docs/architecture.md](docs/architecture.md) y [docs/mcp.md](docs/mcp.md) (en inglés).
+La canción vive en la app. Tu ratón y tu teclado y las herramientas de la IA pasan por la misma capa de comandos, así que cada cambio, tuyo o de la IA, es un paso firmado que se puede deshacer. La IA tiene 50 herramientas para leer, escribir, analizar y medir, y ninguna compone: componer es cosa tuya y de tu IA. Más en [docs/architecture.md](docs/architecture.md) y [docs/mcp.md](docs/mcp.md) (en inglés).
 
 La primera vez que abres Four Hands se abre **Invasion**, una canción de demostración con catorce pistas, buses de grupo, reverbs y un delay, escrita a cuatro manos con Claude. Su historial muestra cada intervención de Claude.
 

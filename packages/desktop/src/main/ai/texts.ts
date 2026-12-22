@@ -115,7 +115,7 @@ export function overviewText(song: Song, extras: OverviewExtras = { open: [] }):
     // A1: an audio track plays audio clips; there are no notes in it to read.
     if (track.kind === "audio") {
       const clips = trackParts(song, track.id).filter((p) => p.audio);
-      const parts = [`${track.id} ${track.name} · audio track (it plays audio files the user added; it has no notes: you cannot read or write notes in it)`];
+      const parts = [`${track.id} ${track.name} · audio track (it plays audio files the user added; it has no notes: you cannot read or write notes in it; get_clip_notes writes down a clip's notes in tracks of their own)`];
       parts.push(clips.length ? `clips: ${clipsText(song, clips)}` : "no clips yet");
       parts.push(mixText(track, song), `color ${trackColorId(track.color)}`);
       if (track.inserts?.length) parts.push(`effects: ${chainText(track.inserts)}`);
@@ -282,7 +282,7 @@ export function userContextText(song: Song, win: WindowInfo, extras: ContextExtr
   if (chosen.length) {
     lines.push(
       `Parts selected in the arrangement: ${chosen
-        .map((p) => `${p.id} ${p.name} on ${song.tracks[p.trackId]?.name ?? p.trackId} (${p.trackId}), ${partBars(song, p)}${p.audio ? ` (an audio clip of «${p.audio.name}»: no notes)` : ""}`)
+        .map((p) => `${p.id} ${p.name} on ${song.tracks[p.trackId]?.name ?? p.trackId} (${p.trackId}), ${partBars(song, p)}${p.audio ? ` (an audio clip of «${p.audio.name}»: no notes; get_clip_notes writes them down)` : ""}`)
         .join(" · ")} (read their notes with read_notes on those bars and tracks)`,
     );
   }
