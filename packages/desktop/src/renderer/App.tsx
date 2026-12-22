@@ -20,6 +20,7 @@ import { KeyGuide } from "./components/KeyGuide.js";
 import { Notice } from "./components/SoundsHelp.js";
 import { Settings } from "./components/Settings.js";
 import { ExportDialog } from "./components/ExportDialog.js";
+import { NotesModelDialog } from "./components/NotesModelDialog.js";
 import { SongActions } from "./song-actions.js";
 import { Editor } from "./editor.js";
 import { type RollView, centerOnPitches, clampScrollY, stepRow, zoomAt, zoomRowsAt } from "./roll/geometry.js";
@@ -58,6 +59,8 @@ export function App({ audio, onEditor }: AppProps) {
     audio.onToStart = () => view.animate({ startTick: 0 }, 260);
     editor.onPlaceStart = (tick) => audio.placeStart(tick);
     onEditor?.(editor);
+    // The harness (sketches and scripts/interaccion.mjs) reaches menus and windows through the actions.
+    if (onEditor) Object.assign((window as unknown as { fhTest: object }).fhTest, { actions });
   }, [editor]);
   const song = useSong();
   const v = useView();
@@ -535,6 +538,7 @@ export function App({ audio, onEditor }: AppProps) {
       <EffectWindow audio={audio} />
       <Settings audio={audio} />
       <ExportDialog audio={audio} />
+      <NotesModelDialog />
       <Notice />
     </div>
     </ActionsCtx.Provider>

@@ -25,10 +25,13 @@ Runtime dependencies bundled with the app and the bridge. All are permissive.
 | [zod](https://zod.dev) | MIT |
 | [ws](https://github.com/websockets/ws) | MIT |
 | [fflate](https://github.com/101arrowz/fflate) | MIT |
+| [ONNX Runtime](https://onnxruntime.ai) (`onnxruntime-node`, `onnxruntime-common`), for the notes of a voice; native, so it ships beside the app (`resources/onnxruntime`) and is not bundled | MIT |
 | [IBM Plex Sans and IBM Plex Mono](https://github.com/IBM/plex) (via @fontsource) | SIL Open Font License 1.1 |
 | The MCP SDK's own dependencies (express, hono, ajv, jose and others) | MIT, ISC, BSD-2-Clause, BSD-3-Clause |
 
 **One exception, approved for MP3 export (F2.4, docs/audio-engine.md, 10):** [lamejs](https://github.com/BreezyStack/lamejs) (`@breezystack/lamejs` 1.2.7), a JavaScript port of the [LAME](https://lame.sourceforge.io) MP3 encoder, under the **GNU LGPL-3.0**. It is not bundled into the app: it ships unmodified as its own file, `dist/lame/lamejs.mjs` (in the installed app, `resources/app.asar.unpacked/dist/lame/`), loaded only when an MP3 is made, so it can be replaced with a modified version. Its licence texts (LGPL-3.0 and the GPL-3.0 it refers to) are next to it and in the installer's `licenses/lamejs` folder ([packages/desktop/third-party/lamejs](packages/desktop/third-party/lamejs)).
+
+**The voice model (A5a), downloaded once, not shipped:** [SOME](https://github.com/openvpi/SOME) (Singing-Oriented MIDI Extractor) by the OpenVPI team, **MIT**, its checkpoint `0119_continuous256_5spk` exported to ONNX with its weights stored at half precision, giving the same notes. It is published as the release `voice-model-v1` of this repository, with its licence, and the app downloads it to `Documentos\Four Hands\Modelos` the first time the user asks for the notes of a voice, checking its SHA-256. The part of SOME's code that runs in the app (cutting a voice at its silences, laying out the notes) is a TypeScript port in `packages/desktop/src/main/voice/`, under SOME's MIT licence.
 
 The full list, with versions, is in `package-lock.json`; `npm ls --omit=dev` shows it. The app's build writes each bundled package's licence comments to `*.LEGAL.txt` files next to the bundles.
 

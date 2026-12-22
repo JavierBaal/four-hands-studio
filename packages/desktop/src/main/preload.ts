@@ -95,6 +95,12 @@ const CH = {
   audioPeaks: "fh:audio-peaks",
   audioReveal: "fh:audio-reveal",
   audioClips: "fh:audio-clips",
+  voiceModel: "fh:voice-model",
+  voiceModelDownload: "fh:voice-model-download",
+  voiceModelProgress: "fh:voice-model-progress",
+  voiceModelCancel: "fh:voice-model-cancel",
+  voiceNotes: "fh:voice-notes",
+  voiceNotesProgress: "fh:voice-notes-progress",
   // F2.4: export to WAV and MP3.
   exportDefaults: "fh:export-defaults",
   exportPickFolder: "fh:export-pick-folder",
@@ -212,4 +218,10 @@ contextBridge.exposeInMainWorld("fh", {
   audioPeaks: (file: string) => ipcRenderer.invoke(CH.audioPeaks, file),
   revealAudio: (file: string) => ipcRenderer.invoke(CH.audioReveal, file),
   audioClips: (slot: number, files: string[]) => ipcRenderer.send(CH.audioClips, slot, files),
+  voiceModel: () => ipcRenderer.invoke(CH.voiceModel),
+  downloadVoiceModel: () => ipcRenderer.invoke(CH.voiceModelDownload),
+  onVoiceModelProgress: (l: (v: unknown) => void) => listen(CH.voiceModelProgress, l),
+  cancelVoiceModel: () => ipcRenderer.send(CH.voiceModelCancel),
+  voiceNotes: (file: string, offset: number, seconds: number) => ipcRenderer.invoke(CH.voiceNotes, file, offset, seconds),
+  onVoiceNotesProgress: (l: (v: unknown) => void) => listen(CH.voiceNotesProgress, l),
 });

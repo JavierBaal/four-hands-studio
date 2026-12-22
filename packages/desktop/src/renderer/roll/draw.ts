@@ -358,6 +358,8 @@ export interface ArrangementLayout {
   peaks?: (file: string) => Uint8Array | null | undefined;
   /** A1: files being prepared: on a track (one after another), or under the tracks (a row each). */
   pending?: { trackId: string | null; tick: number; names: string[]; done: number[]; label: (done: number) => string; newColor: string } | null;
+  /** A5a: a clip whose notes are being read: a bar along its foot and how far it is. */
+  working?: { partId: string; done: number; label: (done: number) => string } | null;
 }
 
 /**
@@ -532,6 +534,23 @@ export function drawArrangement(s: Surface, song: Song, tracks: readonly Track[]
       drawTip(ctx, x + 6, y0 + PART_BAND + 6, pend.label(done));
     });
   }
+  drawWorking(ctx, layout, song, X, rowOf, h);
+}
+
+function drawWorking(ctx: CanvasRenderingContext2D, layout: ArrangementLayout, song: Song, X: (tick: number) => number, rowOf: Map<string, number>, h: number): void {
+  const w = layout.working;
+  const part = w ? song.parts?.[w.partId] : undefined;
+  if (!w || !part) return;
+  const y0 = rowOf.get(part.trackId);
+  if (y0 === undefined) return;
+  const color = layout.colors.get(part.trackId) ?? T.text2;
+  const x = X(part.start) + 1;
+  const width = Math.max(2, X(part.end) - X(part.start) - 2);
+  ctx.save();
+  ctx.fillStyle = color;
+  ctx.fillRect(x + 1, y0 + 2 + h - 3, (width - 2) * w.done, 2);
+  ctx.restore();
+  drawTip(ctx, x + 6, y0 + PART_BAND + 6, w.label(w.done));
 }
 
 /** Where a part would land, as bar.beat (the same in both languages, like the position in the top bar). */

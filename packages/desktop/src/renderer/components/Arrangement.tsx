@@ -216,6 +216,7 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
       parts: { selected: new Set(vs.partSel), drag: partPreview.drag, edit: partPreview.edit, cut },
       ...(audio ? { peaks: (file: string) => audio.peaks(file) } : {}),
       pending: pending ? { ...pending, label: (done: number) => t("audioPreparing", { pct: Math.round(done * 100) }), newColor: trackColor(tracks.length) } : null,
+      working: actions.notesWorking ? { ...actions.notesWorking, label: (done: number) => t("notesWorking", { pct: Math.round(done * 100) }) } : null,
     });
     drawAutomationRows(s, song, rows, { totalTicks: total, startTick: t0, colors: autoColors, cursor: song.context.cursor, lang, preview, selected: selPoint });
     drawArrangementViewport(s, { totalTicks: total, startTick: t0, viewport: visible, height: bottom ?? SIZE.arrangeStrip + tracks.length * laneHeight });
@@ -570,6 +571,8 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
         { label: t("partRename"), disabled: sel.length !== 1, run: () => setRenaming({ id: part.id, x: Math.max(0, x), y: y + 2, w: Math.max(120, ((part.end - part.start) / total) * rect.width) }) },
         // A1: a clip's file, in the audio folder.
         ...(part.audio && sel.length === 1 ? [{ label: t("audioReveal"), run: () => actions.revealAudio(part.audio!.file) }] : []),
+        // A5a: the notes of the voice, as a new MIDI track under it.
+        ...(part.audio && sel.length === 1 ? [{ label: t("notesFromVoice"), run: () => void actions.notesFromVoice(part.id) }] : []),
         { separator: true },
         { label: t("partDelete"), shortcut: t("keyDelete"), run: () => actions.removeParts(sel) },
       ]);

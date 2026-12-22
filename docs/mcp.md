@@ -123,7 +123,7 @@ All read-only; none needs an intervention.
 | `list_skills` | Name, description and origin (built-in or the user's) of the active skills. Cheap: metadata only |
 | `load_skill` | A skill's instructions and its list of reference files; with `file`, one reference |
 
-**Audio tracks (A1, 17/12/2026).** `get_song_overview` lists an audio track as such, with its clips (where each sounds, how many seconds of which file, from where in it) and whether the user shows it over the piano roll; `get_user_context` says when a selected part is an audio clip. An audio track has no notes: the note tools refuse it. `summarize` names the clips that sound in each stretch. Reading the notes inside an audio file is phase A5.
+**Audio tracks (A1, 17/12/2026).** `get_song_overview` lists an audio track as such, with its clips (where each sounds, how many seconds of which file, from where in it) and whether the user shows it over the piano roll; `get_user_context` says when a selected part is an audio clip. An audio track has no notes: the note tools refuse it. `summarize` names the clips that sound in each stretch. Reading the notes inside an audio file is the user's step: «Sacar notas de la voz» (A5a) makes a MIDI track under the voice, which the AI reads with the note tools as any other; a tool for the AI to ask for it comes with the tools for parts and clips.
 
 ## 5. Interventions and proposals
 

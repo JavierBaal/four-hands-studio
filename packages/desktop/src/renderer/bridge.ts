@@ -12,7 +12,7 @@ import type { ReferencesWindowState } from "../shared/references.js";
 import { harnessReferenceSeed } from "./harness-references.js";
 import type { ReferenceAction } from "./references-store.js";
 import type { ExportDefaults, ExportPlan, ExportProgress, ExportRangeKind, ExportRequest, ExportResult, ExportedStem } from "../shared/export.js";
-import { type AddedAudio, type AudioProgress, type AiApply, type AiState, type AiTone, DEFAULT_AI_APPLY, DEFAULT_AI_TONE, type FileState, type FolderKind, type Folders, type MenuAction, type ToolKind, NO_AI, type PatchMessage, type Reply, type Request, type SkillCardInfo, type SkillImportResult, type Snapshot, type SoundBankInfo, type ViewInfo, undoStateOf } from "../shared/protocol.js";
+import { type AddedAudio, type AudioProgress, type AiApply, type AiState, type AiTone, DEFAULT_AI_APPLY, DEFAULT_AI_TONE, type FileState, type FolderKind, type Folders, type MenuAction, type ToolKind, NO_AI, type PatchMessage, type Reply, type Request, type SkillCardInfo, type SkillImportResult, type Snapshot, type SoundBankInfo, type ViewInfo, type VoiceModelState, type VoiceNotesResult, undoStateOf } from "../shared/protocol.js";
 
 export interface AppInfo {
   soundFont: string | null;
@@ -168,6 +168,15 @@ export interface Bridge {
   revealAudio(file: string): Promise<void>;
   /** The files an audio track's slot plays, by index (the engine's clip player). */
   audioClips(slot: number, files: string[]): void;
+  /** A5a: whether the voice model is downloaded, and its size. */
+  voiceModel(): Promise<VoiceModelState>;
+  /** Downloads the voice model once; resolves when done, cancelled or failed. */
+  downloadVoiceModel(): Promise<{ ok: boolean; error?: string; cancelled?: boolean }>;
+  onVoiceModelProgress(listener: (p: { done: number; total: number }) => void): () => void;
+  cancelVoiceModel(): void;
+  /** The notes of the voice in `seconds` of a file of the audio folder from `offset`. */
+  voiceNotes(file: string, offset: number, seconds: number): Promise<VoiceNotesResult>;
+  onVoiceNotesProgress(listener: (done: number) => void): () => void;
   /** F2.4: export to WAV and MP3. The window's last choices and the default folder. */
   exportDefaults(): Promise<ExportDefaults>;
   /** The system's folder dialog; null if cancelled. */
@@ -242,6 +251,9 @@ const refs = { library: refSeed.library, inSong: refSeed.inSong, active: refSeed
 const refListeners = new Set<(s: ReferencesWindowState) => void>();
 // A1: the harness's audio files: a name's hash, a waveform made from it, the clips each slot got.
 const audioListeners = new Set<(p: AudioProgress) => void>();
+const voiceModelListeners = new Set<(p: { done: number; total: number }) => void>();
+const voiceNotesListeners = new Set<(done: number) => void>();
+const harnessVoice = { ready: false };
 const harnessClips = new Map<number, string[]>();
 function harnessHash(name: string): string {
   let h = 2166136261;
@@ -472,6 +484,25 @@ const libraryListeners = new Set<(c: LibraryCatalog) => void>();
     audioPeaks: async (file) => harnessPeaks(file),
     revealAudio: async () => {},
     audioClips: (slot, files) => harnessClips.set(slot, [...files]),
+    // A5a: the harness has no model: it "downloads" in a few steps and hears a few notes.
+    voiceModel: async () => ({ ready: harnessVoice.ready, bytes: 235_896_074 }),
+    downloadVoiceModel: async () => {
+      for (let done = 0; done <= 235_896_074; done += 47_179_215) {
+        for (const l of voiceModelListeners) l({ done, total: 235_896_074 });
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      harnessVoice.ready = true;
+      return { ok: true };
+    },
+    onVoiceModelProgress: (l) => on(voiceModelListeners, l),
+    cancelVoiceModel: () => {},
+    voiceNotes: async (_file, _offset, seconds) => {
+      for (const done of [0.25, 0.5, 0.75, 1]) for (const l of voiceNotesListeners) l(done);
+      const notes = [];
+      for (let t = 0.5; t + 0.4 < seconds; t += 0.75) notes.push({ pitch: 57 + (Math.round(t * 4) % 5), start: t, end: t + 0.5 });
+      return { ok: true as const, notes };
+    },
+    onVoiceNotesProgress: (l) => on(voiceNotesListeners, l),
     // F2.4: the harness exports in a few steps, as the engine would (scripts/capturas.mjs).
     exportDefaults: async () => ({ ...exportState.defaults }),
     exportPickFolder: async () => "D:\\Mezclas",

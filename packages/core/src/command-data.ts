@@ -45,7 +45,8 @@ export type CommandData =
   | { type: "updateNotes"; changes: NoteChange[] }
   | { type: "moveNotes"; ids: string[]; ticks?: number; semitones?: number }
   | { type: "deleteNotes"; ids: string[] }
-  | { type: "addTrack"; spec: TrackSpec }
+  /** `index`: its place in the track order (by default, last), in the same step (A5a: notes under their voice). */
+  | { type: "addTrack"; spec: TrackSpec; index?: number }
   | { type: "updateTrack"; id: string; changes: TrackChanges }
   | { type: "removeTrack"; id: string }
   | { type: "moveTrack"; id: string; index: number }
@@ -109,8 +110,11 @@ export function runCommand(tx: Transaction, c: CommandData): CommandResult {
     case "deleteNotes":
       deleteNotes(tx, c.ids);
       return null;
-    case "addTrack":
-      return addTrack(tx, c.spec);
+    case "addTrack": {
+      const id = addTrack(tx, c.spec);
+      if (c.index !== undefined) moveTrack(tx, id, c.index);
+      return id;
+    }
     case "updateTrack":
       updateTrack(tx, c.id, c.changes);
       return null;
