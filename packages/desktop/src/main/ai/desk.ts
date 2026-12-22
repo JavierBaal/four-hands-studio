@@ -28,6 +28,10 @@ import { type ChainTarget, type Insert, type InsertKind, type InsertSpec, DYNAMI
 import { TRACK_PALETTE, trackColorByName, trackColorId } from "../../shared/track-colors.js";
 import {
   type Authorship,
+  type CommandData,
+  type Part,
+  USER,
+  runCommands,
   CommandError,
   type NoteChange,
   type NoteSpec,
@@ -110,6 +114,7 @@ import type { SongSession } from "../session.js";
 import type { EnginePlugin } from "../../shared/engine.js";
 import type { BankPreset } from "../../shared/soundbank-info.js";
 import { type LibraryCard, type LibraryStore, cardText, emptyCard, newCardId, parseKeyswitches, parseRange, parseResponse } from "../../shared/library-cards.js";
+import { type NotesKind, type ReadNotesResult, type ReadTrack, isNotesKind } from "../../shared/heard.js";
 import { SkillError, type SkillSource, skillText, skillsFooter, skillsListText } from "./skills.js";
 import type { ExportResult, ExportedStems, StemRequest, WavQuality } from "../../shared/export.js";
 import { type SumCheck, checkSum, resolveStems, stemChoices } from "../../shared/stems.js";
@@ -169,6 +174,15 @@ export interface AiDeskOptions {
   /** F2.4, second part: renders the song or some bars offline and measures them (analyze_mix with render). */
   measureMix?: (bars?: { from: number; to: number }) => Promise<{ ok: true; seconds: number; ms: number } | { ok: false; error: string }>;
   exportAudio?: (choices: { range: "song" | "loop"; wav: WavQuality | null; mp3: boolean; title?: string | undefined; stems?: StemRequest | undefined }) => Promise<ExportResult>;
+  /**
+   * A5b: get_clip_notes. Whether a notes model is on this computer, reading a clip with it, and the
+   * commands (with their undo step's label, in the app's language) that put what was read in the song.
+   */
+  clipNotes?: {
+    model: (kind: NotesKind) => { ready: boolean; bytes: number };
+    read: (kind: NotesKind, partId: string, file: string, offset: number, seconds: number) => Promise<ReadNotesResult>;
+    commands: (song: Song, partId: string, offset: number, tracks: readonly ReadTrack[]) => { commands: CommandData[]; notes: number; label: string };
+  };
   now?: () => number;
   /** 5 minutes (docs/mcp.md, 5.1). */
   autoCloseMs?: number;
@@ -542,6 +556,18 @@ export class AiDesk {
     const list = tracks.map((t) => `${t.id} ${t.name}`).join(", ");
     if (found.length > 1) throw new MusicError(`'${text}' could be several tracks (${found.map((t) => `${t.id} ${t.name}`).join(", ")}): use the id`);
     throw new MusicError(`There is no track '${text}'. ${list ? `Tracks: ${list}` : "The song has no tracks: create one with add_track"}`);
+  }
+
+  /** An audio clip by id ("p3") or by name. */
+  private clip(text: string): { id: string; name: string; audio: NonNullable<Part["audio"]> } {
+    const clips = Object.values(this.song.parts ?? {}).flatMap((p) => (p.audio ? [{ id: p.id, name: p.name, audio: p.audio }] : []));
+    const byId = clips.find((c) => c.id === text.trim());
+    if (byId) return byId;
+    const found = clips.filter((c) => fold(c.name) === fold(text));
+    if (found.length === 1) return found[0]!;
+    if (found.length > 1) throw new MusicError(`'${text}' could be several clips (${found.map((c) => c.id).join(", ")}): use the id`);
+    if (this.song.parts?.[text.trim()]) throw new MusicError(`${text.trim()} is not an audio clip: its notes are already notes, read them with read_notes`);
+    throw new MusicError(`There is no audio clip '${text}'. ${clips.length ? `Clips: ${clips.map((c) => `${c.id} ${c.name}`).join(", ")}` : "The song has no audio clips"}`);
   }
 
   private tracks(args: Record<string, unknown>, key = "tracks"): string[] | undefined {
@@ -2097,6 +2123,39 @@ export class AiDesk {
       // Stems are WAV at the quality asked for, even when the mix is MP3 only.
       const result = await this.options.exportAudio({ range, wav: format === "mp3" ? null : wav, mp3: format !== "wav", title: this.str(args, "title", false), stems });
       return exportText(result, range, stems ? checkSum(this.song, new Set(stems.keys)) : undefined);
+    },
+
+    // A5b: the notes of an audio clip, as its menu does (ESTUDIO_PISTAS_AUDIO.md, 13.7).
+    get_clip_notes: async (conn, args) => {
+      const notes = this.options.clipNotes;
+      if (!notes) throw new MusicError("This copy of Four Hands cannot read the notes of an audio");
+      const kind = this.str(args, "source")!;
+      if (!isNotesKind(kind)) throw new MusicError("source is 'voice' (one voice, sung or hummed) or 'instrument'");
+      const clip = this.clip(this.str(args, "clip")!);
+      // Its own undo step: it would split in two the one of an intervention under way.
+      const mine = this.openOf(conn.client);
+      if (mine) throw new MusicError(`Your intervention ${mine.id} is open, and these notes are an undo step of their own: call end_intervention first`);
+      const { file, offset, seconds } = clip.audio;
+      const model = notes.model(kind);
+      if (!model.ready)
+        throw new MusicError(
+          `The ${kind} model is not on this computer yet. It is one download of ${Math.round(model.bytes / 1e6)} MB, and only the user can start it: ask them to right-click the clip and choose «${kind === "voice" ? "Sacar notas de la voz" : "Sacar notas del instrumento"}» ("${kind === "voice" ? "Get the notes of the voice" : "Get the notes of the instrument"}" in English), which also gets the notes of that clip`,
+        );
+      const document = this.session.document;
+      const read = await notes.read(kind, clip.id, file, offset, seconds);
+      if (!read.ok) throw new MusicError(read.error === "busy" ? "Four Hands is already reading the notes of a clip: one at a time. Wait for its tracks to appear" : `The notes of ${clip.name} could not be read (${read.error})`);
+      if (this.session.document !== document) throw new MusicError("The user opened another song while the clip was being read");
+      if (!this.song.parts?.[clip.id]?.audio) throw new MusicError(`The user deleted the clip ${clip.id} while it was being read`);
+      const made = notes.commands(this.song, clip.id, offset, read.tracks);
+      if (made.commands.length === 0) return `Four Hands heard no notes in ${clip.id} «${clip.name}» with the ${kind} model. Nothing was written.`;
+      if (this.song.trackOrder.length + made.commands.length > MAX_TRACKS) throw new MusicError(`The song would have more than ${MAX_TRACKS} tracks, the most it can have`);
+      // What the user played or sang is theirs; the history says the AI took it out.
+      const ids = document.transact({ actor: ai(conn.client), author: USER, label: made.label }, (tx) => runCommands(tx, made.commands)) as string[];
+      const count = (id: string) => Object.values(this.song.notes).filter((n) => n.trackId === id).length;
+      return [
+        `${plural(made.notes, "note")} of ${clip.id} «${clip.name}» in ${plural(ids.length, "new track")} under it, in one undo step: ${ids.map((id) => `${id} "${this.song.tracks[id]!.name}" (${plural(count(id), "note")})`).join(", ")}. ${this.rev()}`,
+        "They are the user's notes: what they played or sang. A model wrote them down and can mishear (an octave off, a missed or extra note, the wrong instrument): read them with read_notes, and ask before correcting them.",
+      ].join("\n");
     },
 
     list_effect_parameters: async (_conn, args) => {

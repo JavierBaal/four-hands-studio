@@ -5,6 +5,7 @@
  * runtime cannot do the grouper's Fourier transform.
  */
 import type { InferenceSession, Tensor as OrtTensor } from "onnxruntime-node";
+import type { Ort } from "../ort.js";
 import type { InstrumentModels } from "./instrument-notes.js";
 import { EVIDENCE } from "./evidence.js";
 import { SCALARS } from "./grouper.js";
@@ -12,7 +13,6 @@ import { DEPTH } from "./taps.js";
 import type { Layer } from "./tracks.js";
 import { MAPS, WINDOW, type MapName } from "./transcriber.js";
 
-type Ort = typeof import("onnxruntime-node");
 
 /** The model's files, as read. */
 export interface InstrumentFiles {
@@ -43,20 +43,29 @@ const floats = (o: InferenceSession.OnnxValueMapType, name: string) => (o[name] 
 export interface Networks extends InstrumentModels {
   /** Whether the first network ran on the graphics card. */
   onCard: () => boolean;
+  /** Why the card was tried and left, if it was. */
+  cardError: () => string | null;
   release(): Promise<void>;
 }
 
 /** `card`: whether to try the graphics card (Windows, through DirectML). */
 export async function openNetworks({ InferenceSession, Tensor }: Ort, files: InstrumentFiles, card: boolean): Promise<Networks> {
-  const cpu = (file: Uint8Array) => InferenceSession.create(file, { executionProviders: ["cpu"] });
+  // Memory asked for piece by piece: by default ONNX Runtime plans one block of over two gigabytes for
+  // the first network, and Electron (its allocator, on Linux at least) ends the whole app at that.
+  const cpu = (file: Uint8Array) => InferenceSession.create(file, { executionProviders: ["cpu"], enableCpuMemArena: false, enableMemPattern: false });
   const naming = namingLayers(files.naming);
   let onCard = card;
+  let cardError: string | null = null;
+  const leaveCard = (e: unknown) => {
+    onCard = false;
+    cardError = e instanceof Error ? e.message : String(e);
+  };
   let transcriber: InferenceSession;
   try {
     transcriber = card ? await InferenceSession.create(files.transcriber, { executionProviders: ["dml"] }) : await cpu(files.transcriber);
   } catch (e) {
     if (!card) throw e;
-    onCard = false;
+    leaveCard(e);
     transcriber = await cpu(files.transcriber);
   }
   const repairer = await cpu(files.repairer);
@@ -69,13 +78,14 @@ export async function openNetworks({ InferenceSession, Tensor }: Ort, files: Ins
   return {
     naming,
     onCard: () => onCard,
+    cardError: () => cardError,
     transcriber: async (window) => {
       try {
         return await listen(window);
       } catch (e) {
         // A card without memory enough fails here, not when it opens: the processor takes over.
         if (!onCard) throw e;
-        onCard = false;
+        leaveCard(e);
         await transcriber.release().catch(() => {});
         transcriber = await cpu(files.transcriber);
         return listen(window);

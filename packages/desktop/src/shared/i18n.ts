@@ -908,6 +908,10 @@ const es = {
   audioReveal: "Mostrar en la carpeta",
   // A5a (ESTUDIO_PISTAS_AUDIO.md, 12): the notes of a voice, from the clip's menu.
   notesFromVoice: "Sacar notas de la voz",
+  // A5b (ESTUDIO_PISTAS_AUDIO.md, 13): the notes of an instrument, with a model of its own.
+  notesFromInstrument: "Sacar notas del instrumento",
+  notesInstrumentText: "Para leer las notas de un instrumento, Four Hands usa otro modelo, que también se descarga una sola vez ({size}). Después funciona en tu ordenador, sin internet.",
+  notesInstrumentTrack: "{name} · {instrument}",
   notesTrackName: "{name} · notas",
   notesWorking: "Sacando notas… {pct} %",
   notesModelTitle: "Sacar notas de la voz",
@@ -932,6 +936,7 @@ const es = {
   hAudioAddTrack: "añadiste {file} en una pista nueva",
   hAudioAddTracks: "añadiste {count} audios en pistas nuevas",
   hVoiceNotes: "sacaste {count} notas de {name}",
+  hNotesByAi: "sacó {count} notas de {name}",
   hAudioGuide: "cambiaste qué audio se ve sobre el piano roll",
   keyShift: "Mayús",
   // F2.4: export to WAV and MP3
@@ -1916,6 +1921,9 @@ const en: Strings = {
   audioAdd: "Add audio…",
   audioReveal: "Show in folder",
   notesFromVoice: "Get the notes of the voice",
+  notesFromInstrument: "Get the notes of the instrument",
+  notesInstrumentText: "To read the notes of an instrument, Four Hands uses another model, also downloaded once ({size}). After that it runs on your computer, with no internet.",
+  notesInstrumentTrack: "{name} · {instrument}",
   notesTrackName: "{name} · notes",
   notesWorking: "Getting the notes… {pct} %",
   notesModelTitle: "Get the notes of the voice",
@@ -1940,6 +1948,7 @@ const en: Strings = {
   hAudioAddTrack: "added {file} on a new track",
   hAudioAddTracks: "added {count} audio files on new tracks",
   hVoiceNotes: "got {count} notes from {name}",
+  hNotesByAi: "got {count} notes from {name}",
   hAudioGuide: "changed which audio shows over the piano roll",
   keyShift: "Shift",
   // F2.4: export to WAV and MP3

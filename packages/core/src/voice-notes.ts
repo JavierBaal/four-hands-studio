@@ -1,6 +1,7 @@
 /**
- * The notes of a voice (A5a, ESTUDIO_PISTAS_AUDIO.md, 12): what the app reads in an audio clip,
- * in seconds of its file, becomes a MIDI track under the clip's audio track, at the song's tempo.
+ * The notes of a voice or an instrument (A5a and A5b, ESTUDIO_PISTAS_AUDIO.md, 12 and 13): what
+ * the app reads in an audio clip, in seconds of its file, becomes MIDI tracks under the clip's
+ * audio track, at the song's tempo.
  * The reading itself happens outside the core (a model in the app); this only places its notes.
  */
 import type { TrackSpec, NoteSpec } from "./commands.js";
@@ -13,6 +14,16 @@ export interface HeardNote {
   pitch: number;
   start: number;
   end: number;
+  /** How strong it was played, when the model says (the instrument one does). */
+  velocity?: number;
+}
+
+/** What was heard of one voice or instrument: a track to be. */
+export interface HeardTrack {
+  name: string;
+  /** General MIDI sound, from 0. */
+  program: number;
+  notes: readonly HeardNote[];
 }
 
 /** General MIDI «Choir Aahs»: the sound the notes of a voice arrive with (approved sketch notas_5). */
@@ -21,14 +32,15 @@ export const VOICE_NOTES_PROGRAM = 52;
 export const VOICE_NOTES_VELOCITY = 80;
 
 /**
- * Where the notes heard in an audio clip go: a new track spec, with the notes at the song's tempo,
- * and its place in the track order, right under the clip's track (approved sketch notas_5).
+ * Where the notes heard in an audio clip go: a new track spec per voice or instrument, with the
+ * notes at the song's tempo, and its place in the track order, right under the clip's track and
+ * one after another (approved sketches notas_5 and instrumento_5). To be added in this order.
  *
  * Only what the clip plays counts: its offset into the file, its seconds and, when the next part
  * covers it, its end. A note that starts before the clip is cut at its start; one that ends after
- * it, at its end. A note that keeps nothing is left out.
+ * it, at its end. A note that keeps nothing is left out, and so is a track with no notes.
  */
-export function voiceNotesTrack(song: Song, partId: string, heard: readonly HeardNote[], name: string): { spec: TrackSpec; index: number } {
+export function heardTracks(song: Song, partId: string, heard: readonly HeardTrack[]): Array<{ spec: TrackSpec; index: number }> {
   const part = song.parts?.[partId];
   if (!part?.audio) throw new Error(`Not an audio clip: ${partId}`);
   const track = song.tracks[part.trackId];
@@ -37,17 +49,23 @@ export function voiceNotesTrack(song: Song, partId: string, heard: readonly Hear
   const base = secondsAt(song, part.start);
   // The clip may be cut short by the next part on its track (clip-ends.ts): its end in the song.
   const until = Math.min(base + seconds, secondsAt(song, part.end));
-  const notes: NoteSpec[] = [];
-  for (const n of heard) {
-    const a = Math.max(base, base + n.start - offset);
-    const b = Math.min(until, base + n.end - offset);
-    if (!(b > a)) continue;
-    const start = Math.round(tickAtSeconds(song, a));
-    const end = Math.round(tickAtSeconds(song, b));
-    if (end <= start) continue;
-    notes.push({ pitch: Math.min(127, Math.max(0, Math.round(n.pitch))), start, duration: end - start, velocity: VOICE_NOTES_VELOCITY });
+  const first = song.trackOrder.indexOf(part.trackId) + 1;
+  const out: Array<{ spec: TrackSpec; index: number }> = [];
+  for (const h of heard) {
+    const notes: NoteSpec[] = [];
+    for (const n of h.notes) {
+      const a = Math.max(base, base + n.start - offset);
+      const b = Math.min(until, base + n.end - offset);
+      if (!(b > a)) continue;
+      const start = Math.round(tickAtSeconds(song, a));
+      const end = Math.round(tickAtSeconds(song, b));
+      if (end <= start) continue;
+      const velocity = Math.min(127, Math.max(1, Math.round(n.velocity ?? VOICE_NOTES_VELOCITY)));
+      notes.push({ pitch: Math.min(127, Math.max(0, Math.round(n.pitch))), start, duration: end - start, velocity });
+    }
+    if (notes.length === 0) continue;
+    notes.sort((x, y) => x.start - y.start || x.pitch - y.pitch);
+    out.push({ spec: { name: h.name, program: h.program, notes }, index: first + out.length });
   }
-  notes.sort((x, y) => x.start - y.start || x.pitch - y.pitch);
-  const index = song.trackOrder.indexOf(part.trackId) + 1;
-  return { spec: { name, program: VOICE_NOTES_PROGRAM, notes }, index };
+  return out;
 }

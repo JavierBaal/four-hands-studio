@@ -37,8 +37,36 @@ function inMemory(): Blocks {
   };
 }
 
+/** The process is in the name, to know later whose they were. */
+const TEMP = "four-hands-notes-";
+
+/**
+ * Takes away the temporary files of readings that were cut short (the app closed, the thread
+ * ended): they are over a gigabyte each. Those of another app still open stay. To be called with
+ * no reading under way.
+ */
+export function removeLeftovers(): void {
+  const alive = (pid: number) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch (e) {
+      return (e as NodeJS.ErrnoException).code === "EPERM";
+    }
+  };
+  try {
+    for (const name of fs.readdirSync(os.tmpdir())) {
+      if (!name.startsWith(TEMP)) continue;
+      const pid = Number(name.slice(TEMP.length).split("-")[0]);
+      if (pid === process.pid || !alive(pid)) fs.rmSync(path.join(os.tmpdir(), name), { recursive: true, force: true });
+    }
+  } catch {
+    // Someone holds it, or there is no reading the folder: it is only tidying.
+  }
+}
+
 function inFile(): Blocks {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "four-hands-"));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), `${TEMP}${process.pid}-`));
   const fd = fs.openSync(path.join(dir, "notes.tmp"), "w+");
   const size = BLOCK * KEYS * DEPTH * 2;
   let buf = Buffer.alloc(BLOCK * DEPTH * 2);

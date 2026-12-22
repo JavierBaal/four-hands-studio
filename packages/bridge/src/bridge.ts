@@ -105,10 +105,11 @@ function connect(): Promise<WebSocket> {
 
 /**
  * The app answers within 5 s; exporting renders the whole song (F2.4), and so does measuring without
- * playing (analyze_mix with render, F2.4 second part): they get 20 minutes.
+ * playing (analyze_mix with render, F2.4 second part), and reading a clip's notes runs a model over it
+ * (get_clip_notes, A5b): they get 20 minutes.
  */
 const callTimeoutMs = (tool: string, args: unknown) =>
-  tool === "export_audio" || (tool === "analyze_mix" && !!args && typeof args === "object" && (args as { render?: unknown }).render === true) ? 20 * 60_000 : 5000;
+  tool === "export_audio" || tool === "get_clip_notes" || (tool === "analyze_mix" && !!args && typeof args === "object" && (args as { render?: unknown }).render === true) ? 20 * 60_000 : 5000;
 
 async function callApp(tool: string, args: unknown): Promise<AppResult> {
   let sock: WebSocket;

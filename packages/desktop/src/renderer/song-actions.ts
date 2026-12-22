@@ -36,7 +36,9 @@ import { activeTrack } from "./context.js";
 import type { Editor, MenuItem } from "./editor.js";
 import { PALETTE, type PaletteItem, instrumentName, paletteName } from "../shared/instruments.js";
 import { barRange, keyName } from "./music.js";
-import { type ClipFile, MidiFileError, type Part, clipName, isAudioTrack, midiFragment, partAt, trackParts, voiceNotesTrack } from "@fourhands/core";
+import { type ClipFile, MidiFileError, type Part, clipName, isAudioTrack, midiFragment, partAt, trackParts } from "@fourhands/core";
+import { heardCommands, type NotesKind } from "../shared/heard.js";
+import type { NotesWorking } from "../shared/protocol.js";
 import { type MidiDropTarget, baseName, isMidiFile, planMidiDrop } from "./midi-drop.js";
 import { gridTicks, snapNearest } from "./roll/geometry.js";
 import type { Replica } from "./replica.js";
@@ -143,7 +145,13 @@ export class SongActions {
     private readonly audio: AudioLayer | null = null,
     private readonly bridge: Bridge | null = null,
     private readonly viewStore: ViewStore | null = null,
-  ) {}
+  ) {
+    // Also when the user's AI asked for it (get_clip_notes): the clip shows it the same.
+    this.bridge?.onNotesWorking((w) => {
+      this.notesWorking = w;
+      this.changed();
+    });
+  }
 
   // -------------------------------------------------------------------------
   // Sonidos: the browser is the door to a track's sound
@@ -258,47 +266,48 @@ export class SongActions {
   exportOpen = false;
 
   /**
-   * A5a (ESTUDIO_PISTAS_AUDIO.md, 12; approved sketches notas_*): the voice model's window, asked
-   * the first time, and a clip whose notes are being read, with how far it is.
+   * A5a and A5b (ESTUDIO_PISTAS_AUDIO.md, 12 and 13; approved sketches notas_* and instrumento_*):
+   * a notes model's window, asked the first time, and the clip whose notes are being read, by the
+   * user or by their AI, with how far it is.
    */
-  notesModel: { stage: "ask" | "downloading"; done: number; total: number; partId: string; error?: string } | null = null;
-  notesWorking: { partId: string; done: number } | null = null;
+  notesModel: { kind: NotesKind; stage: "ask" | "downloading"; done: number; total: number; partId: string; error?: string } | null = null;
+  notesWorking: NotesWorking = null;
 
-  /** «Sacar notas de la voz»: the model first, if it is not here yet; then the clip's notes. */
-  async notesFromVoice(partId: string): Promise<void> {
+  /** «Sacar notas de la voz» and «del instrumento»: the model first, if it is not here yet; then the clip's notes. */
+  async notesFrom(kind: NotesKind, partId: string): Promise<void> {
     this.editor.closeMenus();
     if (!this.bridge || !this.song.parts?.[partId]?.audio) return;
     if (this.notesWorking) return this.say(this.t("notesBusy"));
-    const model = await this.bridge.voiceModel();
+    const model = await this.bridge.notesModel(kind);
     if (!model.ready) {
-      this.notesModel = { stage: "ask", done: 0, total: model.bytes, partId };
+      this.notesModel = { kind, stage: "ask", done: 0, total: model.bytes, partId };
       this.changed();
       return;
     }
-    await this.readVoice(partId);
+    await this.readNotes(kind, partId);
   }
 
   /** «Descargar» in the model's window: with its progress; then the clip it was asked for. */
-  async downloadVoiceModel(): Promise<void> {
+  async downloadNotesModel(): Promise<void> {
     const m = this.notesModel;
     if (!this.bridge || !m || m.stage === "downloading") return;
-    this.notesModel = { stage: "downloading", done: 0, total: m.total, partId: m.partId };
+    this.notesModel = { kind: m.kind, stage: "downloading", done: 0, total: m.total, partId: m.partId };
     this.changed();
-    const stop = this.bridge.onVoiceModelProgress((p) => {
+    const stop = this.bridge.onNotesModelProgress((p) => {
       if (this.notesModel?.stage !== "downloading") return;
       this.notesModel = { ...this.notesModel, done: p.done, total: p.total };
       this.changed();
     });
     let r;
     try {
-      r = await this.bridge.downloadVoiceModel();
+      r = await this.bridge.downloadNotesModel(m.kind);
     } finally {
       stop();
     }
     if (r.ok) {
       this.notesModel = null;
       this.changed();
-      await this.readVoice(m.partId);
+      await this.readNotes(m.kind, m.partId);
     } else if (r.cancelled) {
       this.notesModel = null;
       this.changed();
@@ -310,43 +319,39 @@ export class SongActions {
 
   /** Esc, the cross, «Ahora no» or «Cancelar»: a download on its way stops. */
   closeNotesModel(): void {
-    if (this.notesModel?.stage === "downloading") this.bridge?.cancelVoiceModel();
+    if (this.notesModel?.stage === "downloading") this.bridge?.cancelNotesModel();
     this.notesModel = null;
     this.changed();
   }
 
   /**
    * The notes of a clip, read on a thread of the main process while the user goes on working,
-   * then a MIDI track under its voice, one undo step (core: voiceNotesTrack). The clip is read as
-   * it is when asked; if it was trimmed meanwhile, its new edges cut the notes.
+   * then a MIDI track per voice or instrument under it, one undo step (shared/heard.ts). The clip
+   * is read as it is when asked; if it was trimmed meanwhile, its new edges cut the notes.
    */
-  private async readVoice(partId: string): Promise<void> {
+  private async readNotes(kind: NotesKind, partId: string): Promise<void> {
     const part = this.song.parts?.[partId];
     if (!this.bridge || !part?.audio) return;
+    // Its AI may have started one while the model came.
+    if (this.notesWorking) return this.say(this.t("notesBusy"));
     const { file, offset, seconds } = part.audio;
+    const name = part.name;
     this.notesWorking = { partId, done: 0 };
     this.changed();
-    const stop = this.bridge.onVoiceNotesProgress((done) => {
-      if (this.notesWorking?.partId !== partId) return;
-      this.notesWorking = { partId, done };
-      this.changed();
-    });
     let r;
     try {
-      r = await this.bridge.voiceNotes(file, offset, seconds);
+      r = await this.bridge.readNotes(kind, partId, file, offset, seconds);
     } finally {
-      stop();
       this.notesWorking = null;
       this.changed();
     }
-    const now = this.song.parts?.[partId];
-    if (!r.ok) return this.say(this.t("notesFailed", { name: part.name, error: r.error }));
+    if (!r.ok) return this.say(this.t("notesFailed", { name, error: r.error }));
     // Deleted meanwhile: nothing to put the notes under.
+    const now = this.song.parts?.[partId];
     if (!now?.audio) return;
-    const heard = r.notes.map((n) => ({ pitch: n.pitch, start: n.start + offset, end: n.end + offset }));
-    const { spec, index } = voiceNotesTrack(this.song, partId, heard, this.t("notesTrackName", { name: now.name }));
-    if (!spec.notes?.length) return this.say(this.t("notesNone", { name: now.name }));
-    const reply = await this.run(this.h("hVoiceNotes", { count: spec.notes.length, name: now.name }), [{ type: "addTrack", spec, index }]);
+    const { commands, notes } = heardCommands(this.song, partId, offset, r.tracks, (key, params) => this.t(key, params), this.lang);
+    if (commands.length === 0) return this.say(this.t("notesNone", { name: now.name }));
+    const reply = await this.run(this.h("hVoiceNotes", { count: notes, name: now.name }), commands);
     if (reply.ok) await this.replica.setContext({ activeTrackId: reply.results[0] as string, selection: [] });
   }
 

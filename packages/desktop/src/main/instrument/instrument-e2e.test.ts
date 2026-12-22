@@ -1,8 +1,8 @@
 /**
  * The instrument notes stage by stage and from end to end, with the real networks, against what
  * dettato's own program gives for the same recordings (A5b, ESTUDIO_PISTAS_AUDIO.md, 13.3).
- * Recordings are personal, so they are not in the repository: FH_INSTRUMENT_MODEL is a folder with
- * the networks and FH_INSTRUMENT_REFS one with a folder per recording: audio.wav, ref.json and each
+ * Recordings are personal, so they are not in the repository: FH_INSTRUMENT_MODEL is the
+ * model's file and FH_INSTRUMENT_REFS one with a folder per recording: audio.wav, ref.json and each
  * stage's numbers. The first network's answers may be there too (win0.f32…), which saves waiting
  * for it. Without them this is skipped.
  */
@@ -15,6 +15,7 @@ import { evidence, EVIDENCE } from "./evidence.js";
 import { ask, noteFeatures, SCALARS } from "./grouper.js";
 import { instrumentNotes } from "./instrument-notes.js";
 import { INSTRUMENTS } from "./instruments.js";
+import { unpackInstrumentModel } from "./model-file.js";
 import { openNetworks, type Networks } from "./networks.js";
 import { repair } from "./repairer.js";
 import { DEPTH, KEYS } from "./taps.js";
@@ -59,9 +60,7 @@ function unmatched(a: Array<[number, number, number, number]>, b: Array<[number,
 const rows = (t: InstrumentTrack): Array<[number, number, number, number]> => t.notes.map((n) => [n.start, n.end, n.pitch, n.velocity]);
 
 async function open(): Promise<Networks> {
-  const read = (f: string) => new Uint8Array(buffer(path.join(model!, f)));
-  const ort = await import("onnxruntime-node");
-  return openNetworks(ort, { transcriber: read("transcriber.onnx"), repairer: read("repairer.onnx"), grouper: read("grouper.onnx"), naming: new Float32Array(buffer(path.join(model!, "naming.f32"))) }, false);
+  return openNetworks(await import("onnxruntime-node"), unpackInstrumentModel(new Uint8Array(buffer(model!))), false);
 }
 
 /** The first network's answers as they were written down, in their order. */

@@ -1,7 +1,7 @@
 /**
- * A5a (ESTUDIO_PISTAS_AUDIO.md, 12): the first time the notes of a voice are asked for, the voice
- * model has to be downloaded once. This window says so, with its size, and then shows the download
- * (approved sketches notas_2 and notas_3). When it is done, the notes of the clip come by themselves.
+ * A5a and A5b (ESTUDIO_PISTAS_AUDIO.md, 12 and 13): the first time the notes of a voice or of an
+ * instrument are asked for, its model has to be downloaded once. This window says so, with its
+ * size, and then shows the download (approved sketches notas_2, notas_3 and instrumento_2). When it is done, the notes of the clip come by themselves.
  */
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { useActions, useApp } from "../context.js";
@@ -23,17 +23,18 @@ export function NotesModelDialog() {
   }, [m?.stage]);
   if (!m) return null;
   const size = megabytes(m.total, lang);
+  const title = t(m.kind === "instrument" ? "notesFromInstrument" : "notesModelTitle");
   return (
     <div className="setveil" onPointerDown={(e) => e.target === e.currentTarget && actions.closeNotesModel()}>
-      <div className="expdlg" role="dialog" aria-label={t("notesModelTitle")}>
+      <div className="expdlg" role="dialog" aria-label={title}>
         <div className="exphead">
-          <h2>{t("notesModelTitle")}</h2>
+          <h2>{title}</h2>
           <button className="ibtn" aria-label={t("close")} title={`${t("close")} (Esc)`} onClick={() => actions.closeNotesModel()}>
             <CloseIcon />
           </button>
         </div>
         <div className="expbody">
-          <p className="exptext">{t("notesModelText", { size })}</p>
+          <p className="exptext">{t(m.kind === "instrument" ? "notesInstrumentText" : "notesModelText", { size })}</p>
           {m.stage === "downloading" ? (
             <div className="expsec">
               <div className="exph">{t("notesDownloading", { done: megabytes(m.done, lang), total: size })}</div>
@@ -61,7 +62,7 @@ export function NotesModelDialog() {
               <button className="btn" onClick={() => actions.closeNotesModel()}>
                 {t("notesNotNow")}
               </button>
-              <button className="btn pri" ref={first} onClick={() => void actions.downloadVoiceModel()}>
+              <button className="btn pri" ref={first} onClick={() => void actions.downloadNotesModel()}>
                 {t("notesDownload")}
               </button>
             </>

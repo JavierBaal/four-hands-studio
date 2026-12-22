@@ -5,46 +5,19 @@
  *
  * In:  workerData { model, wav, offset, seconds, ort }; `ort` is the folder with ONNX Runtime's two
  *      packages when the app is installed (beside it, as a resource), null in development.
- * Out: { kind: "progress", done } … then { kind: "done", notes } or { kind: "error", message }
+ * Out: { kind: "progress", done } … then { kind: "done", tracks } or { kind: "error", message }
  */
+import { VOICE_NOTES_PROGRAM } from "@fourhands/core";
 import fs from "node:fs";
-import { createRequire } from "node:module";
-import path from "node:path";
 import { parentPort, workerData } from "node:worker_threads";
+import type { NotesJob, NotesMessage } from "../notes-reader.js";
+import { loadOrt } from "../ort.js";
 import { voiceNotes } from "./voice-notes.js";
 import { readWavMono } from "./wav.js";
 
-export interface VoiceJob {
-  model: string;
-  wav: string;
-  offset: number;
-  seconds: number;
-  ort: string | null;
-}
+const post = (m: NotesMessage) => parentPort?.postMessage(m);
 
-export type VoiceMessage = { kind: "progress"; done: number } | { kind: "done"; notes: Array<{ pitch: number; start: number; end: number }> } | { kind: "error"; message: string };
-
-const post = (m: VoiceMessage) => parentPort?.postMessage(m);
-
-type Ort = typeof import("onnxruntime-node");
-
-/**
- * ONNX Runtime. Installed, its packages are not in a node_modules folder (scripts/package.mjs),
- * so the name its own code asks for, "onnxruntime-common", is pointed at the package beside it.
- */
-async function loadOrt(dir: string | null): Promise<Ort> {
-  if (!dir) return import("onnxruntime-node");
-  const require = createRequire(import.meta.url);
-  const Module = require("node:module") as { _resolveFilename: (request: string, ...rest: unknown[]) => string };
-  const common = require.resolve(path.join(dir, "onnxruntime-common"));
-  const resolve = Module._resolveFilename;
-  Module._resolveFilename = function (request: string, ...rest: unknown[]) {
-    return request === "onnxruntime-common" ? common : resolve.call(this, request, ...rest);
-  };
-  return require(path.join(dir, "onnxruntime-node")) as Ort;
-}
-
-async function run(job: VoiceJob): Promise<void> {
+async function run(job: NotesJob): Promise<void> {
   const { InferenceSession, Tensor } = await loadOrt(job.ort);
   const audio = readWavMono(fs.readFileSync(job.wav), job.offset, job.seconds);
   const session = await InferenceSession.create(job.model, { executionProviders: ["cpu"] });
@@ -59,10 +32,10 @@ async function run(job: VoiceJob): Promise<void> {
       },
       (done) => post({ kind: "progress", done }),
     );
-    post({ kind: "done", notes });
+    post({ kind: "done", tracks: [{ instrument: null, program: VOICE_NOTES_PROGRAM, notes }] });
   } finally {
     await session.release();
   }
 }
 
-run(workerData as VoiceJob).catch((e: unknown) => post({ kind: "error", message: e instanceof Error ? e.message : String(e) }));
+run(workerData as NotesJob).catch((e: unknown) => post({ kind: "error", message: e instanceof Error ? e.message : String(e) }));

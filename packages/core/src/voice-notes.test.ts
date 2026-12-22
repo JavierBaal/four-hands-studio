@@ -6,7 +6,7 @@ import { SongDocument } from "./document.js";
 import { USER, emptySong } from "./model.js";
 import { addPart, trackParts, updatePart } from "./parts.js";
 import { PPQ } from "./time.js";
-import { VOICE_NOTES_PROGRAM, voiceNotesTrack, type HeardNote } from "./voice-notes.js";
+import { VOICE_NOTES_PROGRAM, VOICE_NOTES_VELOCITY, heardTracks, type HeardNote } from "./voice-notes.js";
 
 // At 120 BPM a second is half a bar: 2 beats, 2 × PPQ ticks.
 const BAR = 4 * PPQ;
@@ -23,8 +23,8 @@ function setup(at = 8 * BAR, length = 10) {
 
 /** Adds the track as the app does: one command with the new track and its place, one undo step. */
 function addVoiceNotes(doc: SongDocument, clip: string, heard: HeardNote[]) {
-  const { spec, index } = voiceNotesTrack(doc.song, clip, heard, "Toma 3 · notas");
-  const [id] = doc.transact({ actor: USER, label: "notas" }, (tx) => runCommands(tx, [{ type: "addTrack", spec, index }])) as string[];
+  const made = heardTracks(doc.song, clip, [{ name: "Toma 3 · notas", program: VOICE_NOTES_PROGRAM, notes: heard }]);
+  const [id] = doc.transact({ actor: USER, label: "notas" }, (tx) => runCommands(tx, made.map((m) => ({ type: "addTrack", ...m })))) as string[];
   return id!;
 }
 
@@ -108,7 +108,24 @@ describe("the notes of a voice (ESTUDIO_PISTAS_AUDIO.md, A5a)", () => {
   it("only an audio clip has notes to read", () => {
     const { doc, piano } = setup();
     const [part] = doc.transact({ actor: USER, label: "parte" }, (tx) => [addPart(tx, { trackId: piano, start: 0, end: BAR })]) as string[];
-    expect(() => voiceNotesTrack(doc.song, part!, [], "x")).toThrow(/Not an audio clip/);
+    expect(() => heardTracks(doc.song, part!, [])).toThrow(/Not an audio clip/);
     expect(trackParts(doc.song, piano)).toHaveLength(1);
+  });
+
+  it("a recording of several instruments makes a track of each, one after another under it, with their sounds and velocities (A5b)", () => {
+    const { doc, voz, piano, clip } = setup();
+    const made = heardTracks(doc.song, clip, [
+      { name: "Toma 3 · Piano", program: 0, notes: [{ pitch: 60, start: 0, end: 1, velocity: 45 }] },
+      { name: "Toma 3 · Flauta", program: 73, notes: [{ pitch: 72, start: 20, end: 21 }] }, // past the clip: no track
+      { name: "Toma 3 · Cuerdas", program: 48, notes: [{ pitch: 55, start: 0, end: 4, velocity: 200 }, { pitch: 50, start: 0, end: 4 }] },
+    ]);
+    const [keys, strings] = doc.transact({ actor: USER, label: "notas" }, (tx) => runCommands(tx, made.map((m) => ({ type: "addTrack", ...m })))) as string[];
+    expect(doc.song.trackOrder).toEqual([voz, keys, strings, piano]);
+    expect([doc.song.tracks[keys!]!.program, doc.song.tracks[strings!]!.program]).toEqual([0, 48]);
+    const velocities = (id: string) => Object.values(doc.song.notes).filter((n) => n.trackId === id).sort((a, b) => a.pitch - b.pitch).map((n) => n.velocity);
+    expect(velocities(keys!)).toEqual([45]);
+    expect(velocities(strings!)).toEqual([VOICE_NOTES_VELOCITY, 127]);
+    doc.undo(USER);
+    expect(doc.song.trackOrder).toEqual([voz, piano]);
   });
 });

@@ -32,6 +32,7 @@ export interface ModelProgress {
 /** Fetching a URL as a stream of bytes (Electron's `net.fetch` in the app, a fake in the tests). */
 export type Fetch = (url: string, init: { signal: AbortSignal }) => Promise<{ ok: boolean; status: number; headers: { get(name: string): string | null }; body: ReadableStream<Uint8Array> | null }>;
 
+/** One model of the folder. The voice's and the instruments' (instrument/model-file.ts) each have theirs. */
 export class ModelStore {
   private downloading: { promise: Promise<void>; abort: AbortController } | null = null;
 

@@ -2053,7 +2053,7 @@ check("«Usar otra ficha…» lists the catalog's cards and links the chosen one
   check("…in one step, with its label, and the new track active", /^sacaste \d+ notas de Voz guía - toma 3$/.test(await lastLabel()) && s.context.activeTrackId === made, await lastLabel());
   check("the clip shows no progress any more", (await page.evaluate(() => window.fhTest.actions.notesWorking)) === null);
   // The second time the model is there: straight to the notes.
-  await page.evaluate((id) => window.fhTest.actions.notesFromVoice(id), clip.id);
+  await page.evaluate((id) => window.fhTest.actions.notesFrom("voice", id), clip.id);
   await page.waitForTimeout(400);
   s = await song();
   check("with the model downloaded, the notes come with no window", (await dlg.count()) === 0 && s.trackOrder.length === order + 2);
@@ -2061,6 +2061,27 @@ check("«Usar otra ficha…» lists the catalog's cards and links the chosen one
   await page.keyboard.press("Control+z");
   await page.waitForTimeout(300);
   check("each reading undoes in one step", (await song()).trackOrder.length === order);
+
+  // A5b (13): those of an instrument, a track per instrument heard, with a model of its own.
+  await page.mouse.click(lanes.x + (lanes.width * (clip.start + (clip.end - clip.start) / 2)) / span, hdr.y + hdr.height / 2, { button: "right" });
+  await settle();
+  const other = page.locator(".menu, [role=menu]").last().getByText("Sacar notas del instrumento", { exact: true });
+  check("an audio clip's menu offers «Sacar notas del instrumento» too", (await other.count()) === 1);
+  await other.click();
+  await page.waitForTimeout(200);
+  const dlg2 = page.locator('[role=dialog][aria-label="Sacar notas del instrumento"]');
+  check("…its model is another download, with its own size", (await dlg2.count()) === 1 && /112 MB/.test(await dlg2.innerText()), await dlg2.innerText().catch(() => ""));
+  await dlg2.getByRole("button", { name: "Descargar" }).click();
+  await page.waitForTimeout(800);
+  s = await song();
+  const at = s.trackOrder.indexOf(voice);
+  const pair = s.trackOrder.slice(at + 1, at + 3).map((id) => s.tracks[id]);
+  check("…a track per instrument comes right under the audio, named after it, with its sound", (await dlg2.count()) === 0 && s.trackOrder.length === order + 2 && pair.map((x) => x.name).join("|") === "Voz guía - toma 3 · Piano|Voz guía - toma 3 · Cuerdas" && pair.map((x) => x.program).join() === "0,48", pair.map((x) => `${x.name} ${x.program}`).join("|"));
+  const heard = Object.values(s.notes).filter((n) => n.trackId === s.trackOrder[at + 1]);
+  check("…with the strength of its notes, the user's", heard.length > 10 && heard.every((n) => n.velocity === 70 && n.createdBy.by === "user"));
+  await page.keyboard.press("Control+z");
+  await page.waitForTimeout(300);
+  check("…and all of them undo in one step", (await song()).trackOrder.length === order);
 }
 
 // The summary at the very end, so every block above is counted.

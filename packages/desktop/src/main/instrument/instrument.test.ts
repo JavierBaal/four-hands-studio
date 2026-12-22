@@ -1,6 +1,7 @@
 /** The instrument notes without the networks (A5b): each step on numbers made up for it. */
 import fs from "node:fs";
 import os from "node:os";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { evidence, EVIDENCE } from "./evidence.js";
 import { noteWindows, type Answers, type NoteFeatures, type Table } from "./grouper.js";
@@ -8,7 +9,7 @@ import { instrumentNotes, type InstrumentModels } from "./instrument-notes.js";
 import { credit, INSTRUMENTS } from "./instruments.js";
 import { asHalf, erf, HALF, lowerBound, rint, toHalf } from "./numbers.js";
 import { repair, type RepairerModel } from "./repairer.js";
-import { DEPTH, KEYS, TapAverage } from "./taps.js";
+import { DEPTH, KEYS, TapAverage, removeLeftovers } from "./taps.js";
 import { bestPairs, instrumentTracks, joinNearest, type Layer } from "./tracks.js";
 import { hear, MAPS, readNotes, WINDOW, type MapName, type Maps, type TranscriberModel } from "./transcriber.js";
 import { RATE, retune, tuning } from "./tuning.js";
@@ -111,12 +112,21 @@ describe("the transcriber's pass", () => {
       taps.close();
       return out;
     };
-    const left = () => fs.readdirSync(os.tmpdir()).filter((f) => f.startsWith("four-hands-")).length;
+    const left = () => fs.readdirSync(os.tmpdir()).filter((f) => f.startsWith(`four-hands-notes-${process.pid}-`)).length;
     const before = left();
     // One window, then five frames of one and five of both, then only the second.
     expect(run(false)).toEqual([1, 15, 3]);
     expect(run(true)).toEqual([1, 15, 3]);
     expect(left()).toBe(before);
+  });
+
+  it("takes away what a reading cut short left, and not what another app is using", () => {
+    const make = (pid: number) => fs.mkdtempSync(path.join(os.tmpdir(), `four-hands-notes-${pid}-`));
+    // Ours, one of a process that no longer exists, and one of a process that does (our parent).
+    const [mine, dead, other] = [make(process.pid), make(2 ** 30), make(process.ppid)];
+    removeLeftovers();
+    expect([mine, dead, other].map((d) => fs.existsSync(d))).toEqual([false, false, true]);
+    fs.rmSync(other!, { recursive: true });
   });
 
   it("covers the recording with windows of 8 seconds every 2", async () => {
