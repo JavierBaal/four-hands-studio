@@ -1388,6 +1388,7 @@ describe("get_clip_notes: the notes of an audio clip (A5b, ESTUDIO_PISTAS_AUDIO.
     const before = session.song.trackOrder.length;
     const r = await ask({ clip, source: "instrument" });
     expect(r.ok ? r.text : r.error).toMatch(/3 notes of p\d+ «Maqueta.*» in 2 new tracks under it, in one undo step/);
+    expect(r.ok ? r.text : "").toMatch(/a tempo change moves them apart/);
     expect(clipCalls).toEqual([{ kind: "instrument", partId: clip, file: "a.wav", offset: 0, seconds: 10 }]);
     const at = session.song.trackOrder.indexOf(audio);
     const made = session.song.trackOrder.slice(at + 1, at + 3).map((id) => session.song.tracks[id]!);
@@ -1402,6 +1403,12 @@ describe("get_clip_notes: the notes of an audio clip (A5b, ESTUDIO_PISTAS_AUDIO.
     expect([last.actor.by, last.author.by, last.label]).toEqual(["ai", "user", "sacó las notas"]);
     session.handle({ type: "undo" });
     expect(session.song.trackOrder.length).toBe(before);
+  });
+
+  it("the log says how long the reading took, not how long the answer did", async () => {
+    clipAnswer = async () => ((clock += 90_000), PIANO_AND_STRINGS);
+    await ask({ clip, source: "instrument" });
+    expect(logs.at(-1)).toMatchObject({ type: "ai_call", tool: "get_clip_notes", ok: true, ms: 90_000 });
   });
 
   it("does not download the model: it tells the AI to ask the user", async () => {

@@ -395,23 +395,23 @@ export class AiDesk {
     const asyncHandler = this.asyncHandlers[tool];
     if (!asyncHandler) return this.call(connectionId, tool, rawArgs);
     const args = (rawArgs && typeof rawArgs === "object" ? rawArgs : {}) as Record<string, unknown>;
+    const started = this.now();
     let text: string;
     try {
       text = await asyncHandler(this.connections.get(connectionId) ?? { id: connectionId, client: "unknown", name: "IA" }, args);
     } catch (error) {
-      return this.call(connectionId, tool, rawArgs, error);
+      return this.call(connectionId, tool, rawArgs, error, undefined, started);
     }
-    return this.call(connectionId, tool, rawArgs, undefined, text);
+    return this.call(connectionId, tool, rawArgs, undefined, text, started);
   }
 
-  call(connectionId: string, tool: string, rawArgs: unknown, failed?: unknown, answered?: string): ToolReply {
+  call(connectionId: string, tool: string, rawArgs: unknown, failed?: unknown, answered?: string, started = this.now()): ToolReply {
     const conn = this.connections.get(connectionId) ?? { id: connectionId, client: "unknown", name: "IA" };
     const args = (rawArgs && typeof rawArgs === "object" ? rawArgs : {}) as Record<string, unknown>;
     const handler = answered !== undefined || failed !== undefined ? () => {
       if (failed !== undefined) throw failed;
       return answered!;
     } : this.handlers[tool];
-    const started = this.now();
     let reply: ToolReply;
     if (!handler) reply = { ok: false, error: `Four Hands does not know the tool '${tool}'. Update the connection with Claude from Four Hands.` };
     else {
@@ -2155,6 +2155,8 @@ export class AiDesk {
       return [
         `${plural(made.notes, "note")} of ${clip.id} «${clip.name}» in ${plural(ids.length, "new track")} under it, in one undo step: ${ids.map((id) => `${id} "${this.song.tracks[id]!.name}" (${plural(count(id), "note")})`).join(", ")}. ${this.rev()}`,
         "They are the user's notes: what they played or sang. A model wrote them down and can mishear (an octave off, a missed or extra note, the wrong instrument): read them with read_notes, and ask before correcting them.",
+        // Seen in Fran's test (22/12/2026): five clips read, then the tempo changed, and all read again.
+        `They were placed at the song's tempo as it is now. The audio keeps its own time and notes keep their bars, so a tempo change moves them apart: if the song is not at the recording's tempo yet, set it before getting the notes of any other clip, and get these again after it.`,
       ].join("\n");
     },
 
