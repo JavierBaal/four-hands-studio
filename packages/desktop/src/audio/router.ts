@@ -50,6 +50,11 @@ export interface EngineSequencer {
   shift(): number;
   /** Seconds from the engine's position to its speakers. */
   latency(): number;
+  /**
+   * How many times an audio track's slot has been given its files: after each one its clips are
+   * silent until the next plan (engine/src/Sequencer.h, clipsChanged), so the player sends one.
+   */
+  clips?(): number;
 }
 
 /** A MIDI output port (Web MIDI's MIDIOutput has this shape). */
@@ -109,6 +114,8 @@ export interface EnginePort {
   play?(message: EnginePlay): void;
   planUpdate?(plan: EnginePlan): void;
   playStop?(): void;
+  /** How many times an audio track's slot has been given its files (EngineSequencer.clips). */
+  clips?(): number;
 }
 
 /** Volume, pan and reverb send: the engine's strip does them for a plugin (F2.2, 03/11/2026). */
@@ -204,6 +211,7 @@ export class SoundRouter implements SoundOut {
       },
       shift: () => (this.options.delayMs?.() ?? 0) / 1000 - engine.latency(),
       latency: () => engine.latency(),
+      clips: () => engine.clips?.() ?? 0,
     };
   }
 

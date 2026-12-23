@@ -10,7 +10,9 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { type FileTempo, tempoInName } from "../shared/clip-fit.js";
 import type { AddedAudio } from "../shared/protocol.js";
+import type { HeardInFile } from "./tempo/tempo.js";
 
 export type { AddedAudio } from "../shared/protocol.js";
 
@@ -32,12 +34,16 @@ export interface EngineImport {
 /** The engine's half: decode `source` to `wav` (empty: only the waveform) and write `peaks`. */
 export type ImportJob = (source: string, wav: string, peaks: string, progress: (done: number) => void) => Promise<EngineImport>;
 
+/** The tempo heard in a WAV of the folder (tempo/tempo-worker.ts), or null when it has no beat. */
+export type TempoJob = (wav: string) => Promise<HeardInFile | null>;
 
 interface Meta {
   name: string;
   seconds: number;
   rate: number;
   channels: number;
+  /** The tempo heard in it, once it has been listened to (null: no beat). */
+  heard?: HeardInFile | null;
 }
 
 /** The first 16 hex digits of the SHA-256 of a file's content: its name in the audio folder. */
@@ -56,7 +62,33 @@ export class AudioLibrary {
   constructor(
     readonly dir: string,
     private readonly job: ImportJob,
+    private readonly listen: TempoJob = async () => null,
   ) {}
+
+  /** A file's own tempo: what `name` says, or what is heard in it (once: it is kept beside it). */
+  async tempo(file: string, name: string): Promise<FileTempo | null> {
+    const named = tempoInName(name);
+    if (named !== null) return { bpm: named, from: "name", loop: true };
+    if (!this.has(file)) return null;
+    const id = path.basename(file, ".wav");
+    const meta = await this.readMeta(id);
+    let heard = meta?.heard;
+    if (heard === undefined) {
+      try {
+        heard = await this.listen(this.wavPath(file));
+      } catch {
+        return null;
+      }
+      if (meta) await fs.promises.writeFile(this.metaPath(id), JSON.stringify({ ...meta, heard }, null, 2)).catch(() => {});
+    }
+    return heard ? { ...heard, from: "heard" } : null;
+  }
+
+  /** What `add` says of a file, with its tempo. */
+  private async added(file: string, name: string, meta: Meta): Promise<AddedAudio> {
+    const tempo = await this.tempo(file, name);
+    return { ok: true, file, name, length: meta.seconds, rate: meta.rate, channels: meta.channels, ...(tempo ? { tempo } : {}) };
+  }
 
   wavPath(file: string): string {
     return path.join(this.dir, path.basename(file));
@@ -99,7 +131,7 @@ export class AudioLibrary {
       const known = await this.readMeta(id);
       if (known && fs.existsSync(wav) && fs.existsSync(peaks)) {
         progress(1);
-        return { ok: true, file, name, length: known.seconds, rate: known.rate, channels: known.channels };
+        return await this.added(file, name, known);
       }
       await fs.promises.mkdir(this.dir, { recursive: true });
       const isWav = path.extname(source).toLowerCase() === ".wav";
@@ -112,7 +144,7 @@ export class AudioLibrary {
       const meta: Meta = { name, seconds: done.seconds, rate: done.rate, channels: done.channels };
       await fs.promises.writeFile(this.metaPath(id), JSON.stringify(meta, null, 2));
       progress(1);
-      return { ok: true, file, name, length: done.seconds, rate: done.rate, channels: done.channels };
+      return await this.added(file, name, meta);
     } catch (e) {
       return { ok: false, name, error: e instanceof Error ? e.message : String(e) };
     }

@@ -8,13 +8,14 @@
  * - "Añadir pista" under the headers opens the instrument palette.
  */
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { type Part, type Song, barStart, barTicks, isAudioTrack, orderedSections, orderedTracks, partAt, partNotes, secondsAt, tickAtSeconds, trackParts } from "@fourhands/core";
+import { type Part, type Song, barStart, barTicks, bpmAt, clipTickAt, clipWarp, isAudioTrack, orderedSections, orderedTracks, partAt, partNotes, trackParts } from "@fourhands/core";
 import type { PartsView } from "../roll/draw.js";
 import { activeTrack, notesByTrack, trackColors, useActions, useApp, useSize, useSong, useView } from "../context.js";
 import { arrangementTotal, drawArrangement, drawArrangementViewport, drawAutomationRows, prepare } from "../roll/draw.js";
 import { type ArrangementRow, LANE_MAX, LANE_MIN, arrangementRows, laneHeight, rowAt } from "../roll/arrangement-rows.js";
 import { addPoint, drawStroke, eraseBetween, fromFraction, movePoint, pointAt, snapTick, toFraction } from "../roll/automation-edit.js";
 import type { AutoPoint } from "@fourhands/core";
+import { formatBpm } from "../../shared/clip-fit.js";
 import { busList, findInsert, insertName, laneValueAt, laneValueText, lanesOf, paramDefs, parseLaneKey } from "@fourhands/core";
 import { staticValue } from "../../shared/automation.js";
 import { SIZE, T, trackColor } from "../theme.js";
@@ -197,6 +198,7 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
   useEffect(() => {
     if (height === null) setScrollTop(0);
   }, [height]);
+  const clips = Object.values(song.parts ?? {}).filter((p) => p.audio);
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -216,7 +218,15 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
       parts: { selected: new Set(vs.partSel), drag: partPreview.drag, edit: partPreview.edit, cut },
       ...(audio ? { peaks: (file: string) => audio.peaks(file) } : {}),
       pending: pending ? { ...pending, label: (done: number) => t("audioPreparing", { pct: Math.round(done * 100) }), newColor: trackColor(tracks.length) } : null,
-      working: actions.notesWorking ? { ...actions.notesWorking, label: (done: number) => t("notesWorking", { pct: Math.round(done * 100) }) } : null,
+      working: [
+        ...clips.flatMap((p) => {
+          const fit = audio?.fitOf(p);
+          return fit ? [{ partId: p.id, done: fit.state === "working" ? fit.done : 0, label: (done: number) => (fit.state === "failed" ? t("fitFailed") : t("fitWorking", { pct: Math.round(done * 100) })) }] : [];
+        }),
+        ...(actions.notesWorking ? [{ ...actions.notesWorking, label: (done: number) => t("notesWorking", { pct: Math.round(done * 100) }) }] : []),
+      ],
+      // A4a: from which tempo to which, when they are not the same.
+      badge: (p: Part) => (p.audio && clipWarp(song, p) ? t("fitBadge", { from: formatBpm(p.audio.bpm!, lang), to: formatBpm(bpmAt(song, p.start), lang) }) : null),
     });
     drawAutomationRows(s, song, rows, { totalTicks: total, startTick: t0, colors: autoColors, cursor: song.context.cursor, lang, preview, selected: selPoint });
     drawArrangementViewport(s, { totalTicks: total, startTick: t0, viewport: visible, height: bottom ?? SIZE.arrangeStrip + tracks.length * laneHeight });
@@ -286,12 +296,12 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
     const next = parts.find((p) => p.start >= part.end);
     // A1: a clip's edges go as far as its file does, trimming without losing audio.
     if (part.audio) {
-      const at = secondsAt(song, part.start);
+      const placed = { start: part.start, audio: part.audio };
       return {
-        minStart: Math.max(prev?.end ?? 0, Math.ceil(tickAtSeconds(song, Math.max(0, at - part.audio.offset)))),
+        minStart: Math.max(prev?.end ?? 0, Math.ceil(clipTickAt(song, placed, 0))),
         maxStart: part.end - 1,
         minEnd: part.start + 1,
-        maxEnd: Math.min(next?.start ?? Number.POSITIVE_INFINITY, Math.floor(tickAtSeconds(song, at - part.audio.offset + part.audio.length))),
+        maxEnd: Math.min(next?.start ?? Number.POSITIVE_INFINITY, Math.floor(clipTickAt(song, placed, part.audio.length))),
       };
     }
     return {

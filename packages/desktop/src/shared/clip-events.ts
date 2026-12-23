@@ -3,14 +3,16 @@
  * clip player hears them. Each start and end is a three-byte MIDI message the sequencer places at
  * its sample, as it places notes (engine/src/ClipPlayer.h): CC 102–106 the offset in the file in
  * microseconds (seven bits each), CC 107–108 which file of the track, a note-on starts it on a
- * voice, a note-off ends that voice.
+ * voice, a note-off ends that voice. A clip that follows the song's tempo plays its stretched copy
+ * (clip-fit.ts), and the offsets are in that copy.
  */
-import { type Part, type Song, isAudioTrack, secondsAt, trackParts } from "@fourhands/core";
+import { type Part, type Song, clipSoundingSecond, isAudioTrack, trackParts } from "@fourhands/core";
+import { clipPlays } from "./clip-fit.js";
 
 /** The files an audio track plays, in the order the engine numbers them (by name: stable). */
 export function clipFiles(song: Song, trackId: string): string[] {
   const files = new Set<string>();
-  for (const p of trackParts(song, trackId)) if (p.audio) files.add(p.audio.file);
+  for (const p of trackParts(song, trackId)) if (p.audio) files.add(clipPlays(song, p).file);
   return [...files].sort();
 }
 
@@ -51,15 +53,10 @@ function clipsOf(song: Song, stripOf: (trackId: string) => number | null): ClipI
     if (strip === null) continue;
     const files = clipFiles(song, id);
     trackParts(song, id).forEach((part, i) => {
-      if (part.audio) out.push({ part, strip, clip: files.indexOf(part.audio.file), voice: i % 128 });
+      if (part.audio) out.push({ part, strip, clip: files.indexOf(clipPlays(song, part).file), voice: i % 128 });
     });
   }
   return out;
-}
-
-/** Seconds of a clip's file at a song tick inside it. */
-function offsetAt(song: Song, part: Part, tick: number): number {
-  return part.audio!.offset + secondsAt(song, tick) - secondsAt(song, part.start);
 }
 
 /**
@@ -70,7 +67,7 @@ export function clipEvents(song: Song, stripOf: (trackId: string) => number | nu
   const out: ClipEvent[] = [];
   for (const c of clipsOf(song, stripOf)) {
     if (c.part.start < from || c.part.start >= to) continue;
-    for (const data of clipStartBytes(c.clip, c.part.audio!.offset, c.voice)) out.push({ tick: c.part.start, strip: c.strip, data });
+    for (const data of clipStartBytes(c.clip, clipSoundingSecond(song, c.part, c.part.start), c.voice)) out.push({ tick: c.part.start, strip: c.strip, data });
     out.push({ tick: Math.min(c.part.end, cutAt), strip: c.strip, data: clipStopBytes(c.voice) });
   }
   return out;
@@ -86,7 +83,7 @@ export function clipsSoundingAt(song: Song, stripOf: (trackId: string) => number
   const ends: ClipEvent[] = [];
   for (const c of clipsOf(song, stripOf)) {
     if (!(c.part.start < tick && tick < c.part.end)) continue;
-    for (const data of clipStartBytes(c.clip, offsetAt(song, c.part, tick), c.voice)) starts.push({ tick, strip: c.strip, data });
+    for (const data of clipStartBytes(c.clip, clipSoundingSecond(song, c.part, tick), c.voice)) starts.push({ tick, strip: c.strip, data });
     ends.push({ tick: Math.min(c.part.end, cutAt), strip: c.strip, data: clipStopBytes(c.voice) });
   }
   return { starts, ends };

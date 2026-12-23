@@ -2,7 +2,7 @@
  * Canvas drawing of the piano roll, the keyboard, the velocity lane and the arrangement lanes
  * (docs/architecture.md, 8), with the colours and sizes of docs/design.md (2.9, 4, 5).
  */
-import { type AutoPoint, type Meter, type Note, type Song, type Track, barAt, barStart, barTicks, beatTicks, keyAt, laneValueAt, lanesOf, parseLaneKey, songEnd, trackParts, isAudioTrack, secondsAt } from "@fourhands/core";
+import { type AutoPoint, type Meter, type Note, type Song, type Track, barAt, barStart, barTicks, beatTicks, keyAt, laneValueAt, lanesOf, parseLaneKey, songEnd, trackParts, isAudioTrack, clipSecondAt, type Part } from "@fourhands/core";
 import { scaleMarks, toFraction } from "./automation-edit.js";
 import type { ArrangementRow } from "./arrangement-rows.js";
 import { staticValue } from "../../shared/automation.js";
@@ -358,8 +358,10 @@ export interface ArrangementLayout {
   peaks?: (file: string) => Uint8Array | null | undefined;
   /** A1: files being prepared: on a track (one after another), or under the tracks (a row each). */
   pending?: { trackId: string | null; tick: number; names: string[]; done: number[]; label: (done: number) => string; newColor: string } | null;
-  /** A5a: a clip whose notes are being read: a bar along its foot and how far it is. */
-  working?: { partId: string; done: number; label: (done: number) => string } | null;
+  /** A5a: clips whose notes are being read, and A4a, clips being stretched to the song's tempo: a bar along its foot and how far it is. */
+  working?: { partId: string; done: number; label: (done: number) => string }[];
+  /** A4a: what a clip that follows the song's tempo says after its name ("106 → 90 BPM"). */
+  badge?: (part: Part) => string | null;
 }
 
 /**
@@ -443,7 +445,7 @@ export function drawArrangement(s: Surface, song: Song, tracks: readonly Track[]
       const edited = pv?.edit?.id === p.id ? pv.edit : p;
       const moving = pv?.drag?.ids.includes(p.id) && !pv.drag.copy && (pv.drag.ticks !== 0 || pv.drag.tracks !== 0);
       const state = moving ? "source" : pv?.selected.has(p.id) ? "selected" : "normal";
-      drawPartFrame(ctx, X(edited.start) + 1, y0 + 2, Math.max(2, (edited.end - edited.start) * px - 2), h, p.name, color, state);
+      drawPartFrame(ctx, X(edited.start) + 1, y0 + 2, Math.max(2, (edited.end - edited.start) * px - 2), h, partLabel(p, layout), color, state);
     }
     // A1: an audio track's parts show their waveform instead of notes.
     if (isAudioTrack(track)) {
@@ -451,8 +453,9 @@ export function drawArrangement(s: Surface, song: Song, tracks: readonly Track[]
         if (!p.audio) continue;
         const edited = pv?.edit?.id === p.id ? pv.edit : p;
         // While an edge moves, the box shows the stretch of the file it would play.
-        const offset = p.audio.offset + secondsAt(song, edited.start) - secondsAt(song, p.start);
-        const seconds = secondsAt(song, edited.end) - secondsAt(song, edited.start);
+        const placed = { start: p.start, audio: p.audio };
+        const offset = clipSecondAt(song, placed, edited.start);
+        const seconds = clipSecondAt(song, placed, edited.end) - offset;
         drawClipWave(ctx, X(edited.start) + 2, y0 + 2 + PART_BAND + 2, Math.max(1, (edited.end - edited.start) * px - 4), h - PART_BAND - 4, color, layout.peaks?.(p.audio.file), offset, seconds);
       }
     }
@@ -492,7 +495,7 @@ export function drawArrangement(s: Surface, song: Song, tracks: readonly Track[]
       const color = layout.colors.get(p.trackId) ?? T.text2;
       const x = X(p.start + drag.ticks) + 1;
       const w = Math.max(2, (p.end - p.start) * px - 2);
-      drawPartFrame(ctx, x, y0 + 2, w, h, p.name, color, "ghost");
+      drawPartFrame(ctx, x, y0 + 2, w, h, partLabel(p, layout), color, "ghost");
       const { lo, hi } = pitchRange.get(p.trackId) ?? { lo: 0, hi: 127 };
       if (p.audio) drawClipWave(ctx, x + 1, y0 + 2 + PART_BAND + 2, w - 2, h - PART_BAND - 4, color, layout.peaks?.(p.audio.file), p.audio.offset, p.audio.seconds, 0.6);
       const range = Math.max(hi - lo, 1);
@@ -534,13 +537,17 @@ export function drawArrangement(s: Surface, song: Song, tracks: readonly Track[]
       drawTip(ctx, x + 6, y0 + PART_BAND + 6, pend.label(done));
     });
   }
-  drawWorking(ctx, layout, song, X, rowOf, h);
+  for (const w of layout.working ?? []) drawWorking(ctx, w, layout, song, X, rowOf, h);
 }
 
-function drawWorking(ctx: CanvasRenderingContext2D, layout: ArrangementLayout, song: Song, X: (tick: number) => number, rowOf: Map<string, number>, h: number): void {
-  const w = layout.working;
-  const part = w ? song.parts?.[w.partId] : undefined;
-  if (!w || !part) return;
+const partLabel = (p: Part, layout: ArrangementLayout): string => {
+  const badge = layout.badge?.(p);
+  return badge ? `${p.name}  ·  ${badge}` : p.name;
+};
+
+function drawWorking(ctx: CanvasRenderingContext2D, w: NonNullable<ArrangementLayout["working"]>[number], layout: ArrangementLayout, song: Song, X: (tick: number) => number, rowOf: Map<string, number>, h: number): void {
+  const part = song.parts?.[w.partId];
+  if (!part) return;
   const y0 = rowOf.get(part.trackId);
   if (y0 === undefined) return;
   const color = layout.colors.get(part.trackId) ?? T.text2;

@@ -70,6 +70,7 @@ async function open(file = DILATACION): Promise<void> {
       { program: 52, bankMSB: 0, name: "Choir Aahs", profile: { low: 0, high: 96, attack: 0.01, release: 1.7, sustain: "holds", fade: null } },
       { program: 46, bankMSB: 0, name: "Harp", profile: { low: 0, high: 108, attack: 0, release: 9.6, sustain: "fades", fade: 10.2 } },
     ],
+    clipTempo: async (_file, name) => (/voz/i.test(name) ? null : { bpm: 106, from: "heard", loop: false }),
     skills: new SkillLibrary({ builtIn: REPO_SKILLS, user: path.join(root, "Four Hands", "Skills") }),
     libraries: () => (cards ??= new LibraryCatalogFile(path.join(root, "libraries.json"))),
     now: () => clock,
@@ -184,7 +185,7 @@ describe("reading (route 1: the AI reads the song without the user describing it
     const voz = trackByName("Voz guía");
     const text = ok("get_song_overview");
     expect(text).toContain(`${voz.id} Voz guía · audio track (it plays audio files the user added; it has no notes`);
-    expect(text).toMatch(/clips: p\d+ Voz 9–\d+ \(41\.0 s of «Voz\.wav» from 0:00\.0\) · /);
+    expect(text).toMatch(/clips: p\d+ Voz 9–\d+ \(41\.0 s of «Voz\.wav» from 0:00\.0; at its own speed\) · /);
     expect(text).toContain("shown over the piano roll");
     const clip = Object.values(session.song.parts!).find((p) => p.trackId === voz.id)!;
     desk.setWindow({ noteNames: "letters", authorship: true, visible: null, partsSelected: [clip.id] });
@@ -1362,6 +1363,57 @@ describe("library cards (05/11/2026)", () => {
     expect(missing.ok ? "" : missing.error).toMatch(/No reference called 'Trailer'.*Orquestal, Otra/);
     expect(desk.call("c1", "get_song_overview", {}).ok && (desk.call("c1", "get_song_overview", {}) as { text: string }).text).toMatch(/Reference track: Orquestal \(also: Otra\)/);
     session.handle({ type: "undo" });
+  });
+});
+
+describe("set_clip: an audio clip and the song's tempo (A4a, ESTUDIO_PISTAS_AUDIO.md, 14.2)", () => {
+  let ids: string[] = [];
+  let iv = "";
+  beforeEach(() => {
+    const [audio] = session.run("pista", [{ type: "addTrack", spec: { name: "Maqueta", kind: "audio" } }]) as [string];
+    ids = (session.run("audio", [
+      {
+        type: "addClips",
+        trackId: audio,
+        at: 0,
+        files: ["Piano.wav", "Cuerdas.wav", "Voz.wav"].map((name, i) => ({ file: `${i}.wav`, name, length: 10 })),
+      },
+    ]) as [string[]])[0];
+    iv = begin("Encajar el audio");
+  });
+  const set = (args: Record<string, unknown>) => desk.callAsync("c1", "set_clip", { intervention_id: iv, ...args });
+  const audioOf = (i: number) => session.song.parts![ids[i]!]!.audio!;
+
+  it("follows the tempo with what Four Hands hears, says it, and is one undo step", async () => {
+    const r = await set({ clips: [ids[0], "Cuerdas"], follow_tempo: true });
+    expect(r.ok ? r.text : r.error).toMatch(/own tempo 106 BPM, heard by Four Hands; follows the song's tempo.*adjusting the audio now/s);
+    expect([audioOf(0), audioOf(1)]).toEqual([expect.objectContaining({ bpm: 106, bpmFrom: "heard", follow: true }), expect.objectContaining({ follow: true })]);
+    expect(ok("get_song_overview")).toMatch(/own tempo 106 BPM/);
+    session.handle({ type: "undo" });
+    expect(audioOf(0).follow).toBeUndefined();
+  });
+
+  it("without a beat to hear it asks for the tempo and changes nothing; given one, it is the AI's", async () => {
+    const r = await set({ clips: [ids[0], "Voz"], follow_tempo: true });
+    expect(r.ok ? "" : r.error).toMatch(/hears no beat in p\d+ «Voz»: give 'bpm'/);
+    expect(audioOf(0).follow).toBeUndefined();
+    await set({ clips: ids, follow_tempo: true, bpm: 106 });
+    expect(audioOf(2)).toMatchObject({ bpm: 106, bpmFrom: "ai", follow: true });
+    await set({ clips: ids, follow_tempo: false });
+    expect(audioOf(2)).toMatchObject({ bpm: 106 });
+    expect(audioOf(2).follow).toBeUndefined();
+  });
+
+  it("refuses what it cannot do", async () => {
+    for (const [args, why] of [
+      [{ clips: ids }, /Say what to change/],
+      [{ clips: ids, bpm: 1000 }, /from 20 to 400/],
+      [{ clips: ["Bajo"], follow_tempo: true }, /no audio clip 'Bajo'/],
+      [{ clips: [], follow_tempo: true }, /list of clip ids/],
+    ] as const) {
+      const r = await set(args);
+      expect(r.ok ? "" : r.error).toMatch(why);
+    }
   });
 });
 

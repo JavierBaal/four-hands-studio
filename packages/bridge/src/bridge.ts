@@ -109,7 +109,7 @@ function connect(): Promise<WebSocket> {
  * (get_clip_notes, A5b): they get 20 minutes.
  */
 const callTimeoutMs = (tool: string, args: unknown) =>
-  tool === "export_audio" || tool === "get_clip_notes" || (tool === "analyze_mix" && !!args && typeof args === "object" && (args as { render?: unknown }).render === true) ? 20 * 60_000 : 5000;
+  tool === "export_audio" || tool === "set_clip" || tool === "get_clip_notes" || (tool === "analyze_mix" && !!args && typeof args === "object" && (args as { render?: unknown }).render === true) ? 20 * 60_000 : 5000;
 
 async function callApp(tool: string, args: unknown): Promise<AppResult> {
   let sock: WebSocket;

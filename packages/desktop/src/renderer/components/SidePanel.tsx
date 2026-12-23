@@ -3,8 +3,9 @@
  * and name, Pista (the active track's card), Sonidos (the browser, part 3) and IA (the activity panel). Below 1000 px it opens over the piano roll from the rail and
  * closes with Esc or its arrow.
  */
-import { useEffect, useSyncExternalStore } from "react";
-import { type Track, isAudioTrack, trackParts } from "@fourhands/core";
+import { useEffect, useState, useSyncExternalStore } from "react";
+import { CLIP_BPM_MAX, CLIP_BPM_MIN, type Part, type Track, bpmAt, clipWarp, isAudioTrack, trackParts } from "@fourhands/core";
+import { formatBpm } from "../../shared/clip-fit.js";
 import type { AudioLayer } from "../audio-layer.js";
 import { activeTrack, useActions, useApp, useSong, useView } from "../context.js";
 import { TRACK_PALETTE, trackColor, trackColorIndex } from "../theme.js";
@@ -211,6 +212,7 @@ function AudioSource({ audio, trackId }: { audio: AudioLayer; trackId: string })
           })}
         </div>
       )}
+      <ClipFit audio={audio} own={clips} />
       <label className="tcguide" title={t("audioGuideTip")}>
         <input type="checkbox" checked={!!track.guide} onChange={(e) => actions.setGuide(trackId, e.currentTarget.checked)} />
         {t("audioGuide")}
@@ -222,4 +224,125 @@ function AudioSource({ audio, trackId }: { audio: AudioLayer; trackId: string })
       </div>
     </section>
   );
+}
+
+/**
+ * A4a (ESTUDIO_PISTAS_AUDIO.md, 14.2; the sketches tempo_2, 3 and 6): the chosen clips' own tempo,
+ * and whether they follow the song's. With one clip on the track there is nothing to choose.
+ */
+function ClipFit({ audio, own }: { audio: AudioLayer; own: readonly Part[] }) {
+  const { t, lang } = useApp();
+  const actions = useActions();
+  const song = useSong();
+  const chosen = useView().partSel.flatMap((id) => song.parts?.[id] ?? []).filter((p) => p.audio);
+  const parts = chosen.length ? chosen : own.length === 1 ? own : [];
+  const [typed, setTyped] = useState<string | null>(null);
+  const ids = parts.map((p) => p.id).join(",");
+  useEffect(() => setTyped(null), [ids]);
+  if (!parts.length) return null;
+
+  // Each clip's tempo: the one written in the song; if none, what its name says or is heard in it;
+  // and for audio without a beat, the song's own where the clip starts.
+  const clips = parts.map((p) => {
+    const a = p.audio!;
+    const under = bpmAt(song, p.start);
+    if (a.bpm !== undefined) return { part: p, bpm: a.bpm, from: a.bpmFrom ?? ("user" as const), under };
+    const file = audio.tempoOf(a.file, a.name);
+    if (file === undefined) return { part: p, bpm: null, from: null, under };
+    return file ? { part: p, bpm: file.bpm, from: file.from, under } : { part: p, bpm: Math.round(under * 100) / 100, from: "song" as const, under };
+  });
+  const hearing = clips.some((c) => c.bpm === null);
+  const one = clips[0]!;
+  const sameBpm = !hearing && clips.every((c) => c.bpm === one.bpm);
+  const sameFrom = clips.every((c) => c.from === one.from);
+  const following = clips.filter((c) => c.part.audio!.follow).length;
+
+  const say = (bpm: number) => {
+    if (!(bpm >= CLIP_BPM_MIN && bpm <= CLIP_BPM_MAX)) return actions.say(t("fitBadTempo", { min: CLIP_BPM_MIN, max: CLIP_BPM_MAX }));
+    actions.setClipTempo(clips.map((c) => ({ id: c.part.id, bpm })));
+  };
+  const commit = (input: HTMLInputElement) => {
+    if (typed === null) return;
+    setTyped(null);
+    const bpm = Number(input.value.trim().replace(",", "."));
+    if (input.value.trim() && !(sameBpm && bpm === one.bpm)) say(bpm);
+  };
+  const times = (by: number) => {
+    if (clips.some((c) => c.bpm! * by < CLIP_BPM_MIN || c.bpm! * by > CLIP_BPM_MAX)) return actions.say(t("fitBadTempo", { min: CLIP_BPM_MIN, max: CLIP_BPM_MAX }));
+    actions.setClipTempo(clips.map((c) => ({ id: c.part.id, bpm: c.bpm! * by })));
+  };
+  const follow = (on: boolean) =>
+    actions.setClipTempo(
+      // What was only heard is written down now: the clip goes by it from here on.
+      clips.map((c) => (on ? { id: c.part.id, follow: true, ...(c.part.audio!.bpm === undefined ? { bpm: c.bpm!, ...(c.from === "heard" || c.from === "name" ? { bpmFrom: c.from } : {}) } : {}) } : { id: c.part.id, follow: false })),
+    );
+
+  // What following does to them, when it is the same for all.
+  const failed = parts.map((p) => audio.fitOf(p)).find((f) => f?.state === "failed");
+  const steady = (p: Part, bpm: number) => {
+    const map = clipWarp(song, p)?.map;
+    return !map || (map.length === 2 && Math.abs(bpmAt(song, p.start) - (bpm * p.audio!.length) / map[1]![1]) < 0.01);
+  };
+  const effect = () => {
+    if (following < clips.length || !sameBpm || clips.some((c) => Math.abs(c.under - one.under) > 0.005)) return null;
+    if (!clips.every((c) => steady(c.part, c.bpm!))) return t("fitChanges");
+    const to = one.under;
+    if (!clipWarp(song, one.part)) return t("fitSame", { bpm: formatBpm(to, lang) });
+    const pct = Math.max(1, Math.round(Math.abs(to / one.bpm! - 1) * 100));
+    return t(to < one.bpm! ? "fitSlower" : "fitFaster", { from: formatBpm(one.bpm!, lang), to: formatBpm(to, lang), pct });
+  };
+  const says = effect();
+  const value = hearing ? "" : sameBpm ? formatBpm(one.bpm!, lang) : "";
+  return (
+    <div className="clipfit">
+      <p className="ah">{parts.length > 1 ? t("fitClips", { n: parts.length }) : t("fitClip")}</p>
+      <div className="card">
+        <div className="tcclipname">{parts.length > 1 ? parts.map((p) => p.name).join(", ") : one.part.name}</div>
+        <div className="fitrow">
+          <label htmlFor="fit-tempo">{t("fitTempo")}</label>
+          <span className="fitfield">
+            <input
+              id="fit-tempo"
+              className="mono"
+              inputMode="decimal"
+              value={typed ?? value}
+              placeholder={hearing ? "…" : sameBpm ? "" : t("fitMixed")}
+              disabled={hearing}
+              onChange={(e) => setTyped(e.currentTarget.value)}
+              onBlur={(e) => commit(e.currentTarget)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") commit(e.currentTarget);
+                if (e.key === "Escape") setTyped(null);
+              }}
+            />
+            <button className="btn" title={t("fitHalf")} disabled={hearing} onClick={() => times(0.5)}>
+              ÷2
+            </button>
+            <button className="btn" title={t("fitDouble")} disabled={hearing} onClick={() => times(2)}>
+              ×2
+            </button>
+          </span>
+          {hearing ? <span className="fitfrom">{t("fitHearing")}</span> : sameFrom && <span className="fitfrom">{tempoFrom(t, one.from!)}</span>}
+        </div>
+        <label className="tcguide" title={t("fitFollowTip")}>
+          <input
+            type="checkbox"
+            checked={following === clips.length}
+            disabled={hearing}
+            ref={(el) => {
+              if (el) el.indeterminate = following > 0 && following < clips.length;
+            }}
+            onChange={() => follow(following < clips.length)}
+          />
+          {t("fitFollow")}
+        </label>
+        {failed?.state === "failed" ? <p className="fitsays">{t("fitFailedWhy", { error: failed.error })}</p> : says && <p className="fitsays">{says}</p>}
+      </div>
+    </div>
+  );
+}
+
+function tempoFrom(t: ReturnType<typeof useApp>["t"], from: "heard" | "name" | "user" | "ai" | "song"): string {
+  const keys = { heard: "fitFromHeard", name: "fitFromName", user: "fitFromUser", ai: "fitFromAi", song: "fitFromSong" } as const;
+  return from === "ai" ? t("fitFromAi", { ai: t("aiName") }) : t(keys[from]);
 }

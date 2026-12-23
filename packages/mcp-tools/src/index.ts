@@ -15,7 +15,7 @@
 import { z } from "zod";
 
 /** Bumped whenever a tool, its parameters or its meaning changes. The app refuses other bridges. */
-export const TOOLS_VERSION = 34;
+export const TOOLS_VERSION = 35;
 
 /**
  * Track colours by name (H3.2). The app's palette (desktop/src/shared/track-colors.ts) has the same
@@ -231,6 +231,24 @@ export const TOOLS: readonly ToolDefinition[] = [
       title: z.string().max(200).optional().describe("The title in the files and their name; default the song's title"),
       stems: z.union([z.enum(["groups", "tracks", "sum"]), z.array(z.string().max(200)).max(500)]).optional().describe("Also write stems: 'groups', 'tracks', 'sum' or names of tracks and buses"),
       with_mix: z.boolean().optional().describe("With stems: also the mix (default true)"),
+    },
+    annotations: write,
+  },
+  {
+    name: "set_clip",
+    title: "Set an audio clip's tempo",
+    description:
+      "An audio clip's own tempo, and whether it follows the song's (the switch «Seguir el tempo» in its track's card). " +
+      "A clip that follows is stretched without changing its pitch so that its beats stay on the song's, whatever the tempo and its changes; one that does not keeps its own speed and moves apart from the notes when the tempo changes. " +
+      "Its start and what it plays of its file do not change; its end does. " +
+      "'bpm' is the tempo the audio was recorded at, not the one you want: leave it out and Four Hands uses what the file's name says or what it hears in it, and the answer says which. It can hear half or double; if it hears no beat (a voice, a pad), give it yourself: the tempo of the recording's other tracks, or ask the user. " +
+      "Stems of one recording share their tempo: pass them together. " +
+      "The app needs some seconds per minute of audio to adjust a clip, which is silent until then and shows how far it is; you do not wait for it, and it is not a reason to call again.",
+    inputSchema: {
+      intervention_id: INTERVENTION,
+      clips: z.array(z.string().max(200)).min(1).max(64).describe("The audio clips: ids (get_song_overview lists them, 'p3') or names"),
+      follow_tempo: z.boolean().optional().describe("true: it follows the song's tempo; false: it keeps its own speed"),
+      bpm: z.number().min(20).max(400).optional().describe("The audio's own tempo, when you know it"),
     },
     annotations: write,
   },

@@ -7,7 +7,7 @@
 import type { TrackSpec, NoteSpec } from "./commands.js";
 import type { Song } from "./model.js";
 import { isAudioTrack } from "./model.js";
-import { secondsAt, tickAtSeconds } from "./tempo.js";
+import { clipSecondAt, clipTickAt } from "./clip-time.js";
 
 /** A note read in an audio file: its pitch and where it starts and ends, in seconds of the file. */
 export interface HeardNote {
@@ -46,19 +46,19 @@ export function heardTracks(song: Song, partId: string, heard: readonly HeardTra
   const track = song.tracks[part.trackId];
   if (!isAudioTrack(track)) throw new Error(`Not an audio track: ${part.trackId}`);
   const { offset, seconds } = part.audio;
-  const base = secondsAt(song, part.start);
+  const placed = { start: part.start, audio: part.audio };
   // The clip may be cut short by the next part on its track (clip-ends.ts): its end in the song.
-  const until = Math.min(base + seconds, secondsAt(song, part.end));
+  const until = Math.min(offset + seconds, clipSecondAt(song, placed, part.end));
   const first = song.trackOrder.indexOf(part.trackId) + 1;
   const out: Array<{ spec: TrackSpec; index: number }> = [];
   for (const h of heard) {
     const notes: NoteSpec[] = [];
     for (const n of h.notes) {
-      const a = Math.max(base, base + n.start - offset);
-      const b = Math.min(until, base + n.end - offset);
+      const a = Math.max(offset, n.start);
+      const b = Math.min(until, n.end);
       if (!(b > a)) continue;
-      const start = Math.round(tickAtSeconds(song, a));
-      const end = Math.round(tickAtSeconds(song, b));
+      const start = Math.round(clipTickAt(song, placed, a));
+      const end = Math.round(clipTickAt(song, placed, b));
       if (end <= start) continue;
       const velocity = Math.min(127, Math.max(1, Math.round(n.velocity ?? VOICE_NOTES_VELOCITY)));
       notes.push({ pitch: Math.min(127, Math.max(0, Math.round(n.pitch))), start, duration: end - start, velocity });

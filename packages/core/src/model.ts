@@ -366,7 +366,15 @@ export interface AudioClip {
   seconds: number;
   /** How long the whole file is: the edges never go past it. */
   length: number;
+  /** A4a: the file's own tempo in BPM, once known. */
+  bpm?: number;
+  /** Where `bpm` comes from: the file's name, what Four Hands heard in it, or who set it. */
+  bpmFrom?: ClipTempoFrom;
+  /** It follows the song's tempo (clip-time.ts); needs `bpm`. Absent: it plays at its own speed. */
+  follow?: true;
 }
+
+export type ClipTempoFrom = "name" | "heard" | "user" | "ai";
 
 export function isAudioTrack(track: Pick<Track, "kind"> | undefined): boolean {
   return track?.kind === "audio";

@@ -594,6 +594,17 @@ input.inline.mixval { height: 16px; padding: 0 2px; font-size: 10px; text-align:
 .tcclip .linkbtn { margin-top: 2px; }
 .tcguide { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 13px; color: var(--text-2); }
 .tcguide input { accent-color: var(--author-user); margin: 0; width: 15px; height: 15px; }
+/* A4a: the chosen clip's own tempo, and whether it follows the song's. */
+.clipfit { margin-top: 14px; }
+.clipfit .card { padding: 10px 12px 12px; }
+.fitrow { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 2px 8px; margin-top: 10px; }
+.fitrow > :first-child { color: var(--text-2); }
+.fitfield { display: inline-flex; align-items: center; gap: 4px; }
+.fitfield input { width: 52px; height: 26px; box-sizing: border-box; text-align: right; background: var(--bg-control); color: var(--text); border: 1px solid var(--line-control); border-radius: 6px; padding: 0 6px; font-size: 13px; }
+.fitfield .btn { height: 26px; min-width: 28px; padding: 0 6px; }
+.fitfrom { grid-column: 2; justify-self: end; color: var(--text-2); font-size: 11.5px; }
+.clipfit .tcguide { color: var(--text); }
+.fitsays { margin: 4px 0 0 23px; color: var(--text-2); font-size: 12px; }
 .tcbtns .btn, .tcfoot .btn { height: 30px; padding: 0 10px; display: inline-flex; align-items: center; gap: 6px; }
 .tcout { display: grid; grid-template-columns: auto 1fr; }
 .tcout .segb { height: 30px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap; }

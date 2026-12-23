@@ -1,16 +1,17 @@
 /**
  * Audio clips (ESTUDIO_PISTAS_AUDIO.md, phase A1; docs/architecture.md, 4.5): parts of an audio
  * track that play a stretch of a file. A clip starts at a tick (it follows its bar when the tempo
- * changes) and lasts a number of seconds (the audio is not stretched until phase A4), so its end in
- * ticks follows the tempo: `syncClipEnds` puts it right at the close of every transaction.
+ * changes) and lasts a number of seconds of its file, so its end in ticks follows the tempo:
+ * `syncClipEnds` puts it right at the close of every transaction. A clip that follows the song's
+ * tempo (A4a, clip-time.ts) lasts beats instead, and its audio is stretched to them.
  *
  * The edges trim without losing audio: the left one moves where in the file the clip starts, so
  * the audio does not slide; the right one, how much of it plays. Neither goes past the file.
  */
 import { CommandError, type Transaction } from "./document.js";
-import { type AudioClip, type Part, type Song, isAudioTrack } from "./model.js";
+import { CLIP_BPM_MAX, CLIP_BPM_MIN, clipSecondAt } from "./clip-time.js";
+import { type AudioClip, type ClipTempoFrom, type Part, type Song, isAudioTrack } from "./model.js";
 import { trackParts } from "./parts-normalize.js";
-import { secondsAt } from "./tempo.js";
 import { clipNaturalEnd } from "./clip-ends.js";
 
 export { clipNaturalEnd, syncClipEnds } from "./clip-ends.js";
@@ -37,12 +38,49 @@ export interface ClipFile {
   name: string;
   /** Seconds. */
   length: number;
+  /** Its own tempo, if known, and whether it starts following the song's (a loop does). */
+  bpm?: number;
+  bpmFrom?: ClipTempoFrom;
+  follow?: boolean;
 }
 
 function checkFile(f: ClipFile): void {
   check(/^[\w.-]{1,200}$/.test(f.file), `Invalid audio file: ${f.file}`);
   check(f.name.trim().length > 0 && f.name.length <= 255, "An audio file needs its name");
   check(Number.isFinite(f.length) && f.length > 0 && f.length < 24 * 3600, `Invalid audio length: ${f.length}`);
+  if (f.bpm !== undefined) checkBpm(f.bpm);
+  check(!f.follow || f.bpm !== undefined, "An audio file needs its own tempo to follow the song's");
+}
+
+function checkBpm(bpm: number): void {
+  check(Number.isFinite(bpm) && bpm >= CLIP_BPM_MIN && bpm <= CLIP_BPM_MAX, `Invalid tempo of an audio clip: ${bpm} (${CLIP_BPM_MIN} to ${CLIP_BPM_MAX} BPM)`);
+}
+
+/** A tempo as it is kept: to the thousandth, finer than anyone types or than it is heard. */
+const cleanBpm = (bpm: number): number => Math.round(bpm * 1000) / 1000;
+
+/**
+ * A4a: the clips' own tempo, and whether they follow the song's. Their starts and what they play of
+ * their files stay; their ends move (`syncClipEnds`). A tempo without a source is whose the change is.
+ */
+export interface ClipTempo {
+  bpm?: number;
+  bpmFrom?: ClipTempoFrom;
+  follow?: boolean;
+}
+export function setClipTempo(tx: Transaction, ids: readonly string[], tempo: ClipTempo): void {
+  check(ids.length > 0, "Give at least one clip");
+  if (tempo.bpm !== undefined) checkBpm(tempo.bpm);
+  for (const id of ids) {
+    const audio = tx.song.parts?.[id]?.audio;
+    check(!!audio, `Not an audio clip: ${id}`);
+    const next: AudioClip = { ...audio };
+    if (tempo.bpm !== undefined) Object.assign(next, { bpm: cleanBpm(tempo.bpm), bpmFrom: tempo.bpmFrom ?? tx.actor.by });
+    if (tempo.follow === false) delete next.follow;
+    if (tempo.follow) next.follow = true;
+    check(!next.follow || next.bpm !== undefined, `«${tx.song.parts![id]!.name}» needs its own tempo to follow the song's`);
+    if (next.bpm !== audio.bpm || next.bpmFrom !== audio.bpmFrom || next.follow !== audio.follow) tx.set(["parts", id, "audio"], next);
+  }
 }
 
 /** The name a clip shows: the file's, without its extension. */
@@ -65,10 +103,12 @@ export function addClips(tx: Transaction, trackId: string, at: number, files: re
   const ids: string[] = [];
   let start = at;
   for (const f of files) {
-    const end = clipNaturalEnd(tx.song, start, f.length);
+    const audio: AudioClip = { file: f.file, name: f.name, offset: 0, seconds: micro(f.length), length: micro(f.length) };
+    if (f.bpm !== undefined) Object.assign(audio, { bpm: cleanBpm(f.bpm), bpmFrom: f.bpmFrom ?? tx.actor.by });
+    if (f.follow) audio.follow = true;
+    const end = clipNaturalEnd(tx.song, start, audio);
     cutClipsUnder(tx, trackId, start, end);
     const id = tx.nextId("p");
-    const audio: AudioClip = { file: f.file, name: f.name, offset: 0, seconds: micro(f.length), length: micro(f.length) };
     tx.set(["parts", id], { id, trackId, start, end, name: clipName(f.name), audio });
     ids.push(id);
     start = end;
@@ -82,8 +122,9 @@ export function addClips(tx: Transaction, trackId: string, at: number, files: re
  */
 export function clipWithin(song: Song, before: Pick<Span, "start" | "audio">, start: number, end: number): AudioClip {
   const a = before.audio!;
-  const offset = micro(a.offset + secondsAt(song, start) - secondsAt(song, before.start));
-  const seconds = micro(secondsAt(song, end) - secondsAt(song, start));
+  const placed = { start: before.start, audio: a };
+  const offset = micro(clipSecondAt(song, placed, start));
+  const seconds = micro(clipSecondAt(song, placed, end) - clipSecondAt(song, placed, start));
   check(offset >= -SLACK, "The start of a clip stops at the start of its audio");
   check(offset + seconds <= a.length + SLACK, "The end of a clip stops at the end of its audio");
   const o = Math.max(0, offset);

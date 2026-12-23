@@ -21,7 +21,7 @@ import { levelsText } from "./texts.js";
 import { type AnalysisContext, mixReport, referenceReport } from "./listen.js";
 import type { ChannelAnalysis } from "../../shared/analysis.js";
 import { type LoudnessTarget, TARGETS } from "../../shared/analysis.js";
-import { SILENCE_DB, automationOwners, kindName, laneLabel, laneText, lanesOf, shiftAutomation, writeAutomation, setAutomation } from "@fourhands/core";
+import { CLIP_BPM_MAX, CLIP_BPM_MIN, type ClipTempo, SILENCE_DB, clipWarp, setClipTempo, automationOwners, kindName, laneLabel, laneText, lanesOf, shiftAutomation, writeAutomation, setAutomation } from "@fourhands/core";
 import { staticValue } from "../../shared/automation.js";
 import { parsePan } from "../../shared/mix.js";
 import { type ChainTarget, type Insert, type InsertKind, type InsertSpec, DYNAMIC_BANDS, OWN_EFFECTS, OWN_KINDS, SIDECHAIN_KINDS, type Sidechain, addInsert, allInserts, chainOf, findInsert, insertName, moveInsert, paramDefs, paramText, removeInsert, updateInsert, parseParamValue, NOTE_VALUES } from "@fourhands/core";
@@ -114,11 +114,12 @@ import type { SongSession } from "../session.js";
 import type { EnginePlugin } from "../../shared/engine.js";
 import type { BankPreset } from "../../shared/soundbank-info.js";
 import { type LibraryCard, type LibraryStore, cardText, emptyCard, newCardId, parseKeyswitches, parseRange, parseResponse } from "../../shared/library-cards.js";
+import type { FileTempo } from "../../shared/clip-fit.js";
 import { type NotesKind, type ReadNotesResult, type ReadTrack, isNotesKind } from "../../shared/heard.js";
 import { SkillError, type SkillSource, skillText, skillsFooter, skillsListText } from "./skills.js";
 import type { ExportResult, ExportedStems, StemRequest, WavQuality } from "../../shared/export.js";
 import { type SumCheck, checkSum, resolveStems, stemChoices } from "../../shared/stems.js";
-import { DEFAULT_WINDOW, type WindowInfo, bankText, chainText, effectText, instrumentsText, mixText, overviewText, paletteItem, spanText, userContextText } from "./texts.js";
+import { DEFAULT_WINDOW, type WindowInfo, bankText, chainText, clipsText, effectText, instrumentsText, mixText, overviewText, paletteItem, spanText, userContextText } from "./texts.js";
 
 export type ToolReply = { ok: true; text: string } | { ok: false; error: string };
 
@@ -183,6 +184,8 @@ export interface AiDeskOptions {
     read: (kind: NotesKind, partId: string, file: string, offset: number, seconds: number) => Promise<ReadNotesResult>;
     commands: (song: Song, partId: string, offset: number, tracks: readonly ReadTrack[]) => { commands: CommandData[]; notes: number; label: string };
   };
+  /** A4a: a file's own tempo, from its name or heard in it (set_clip). */
+  clipTempo?: (file: string, name: string) => Promise<FileTempo | null>;
   now?: () => number;
   /** 5 minutes (docs/mcp.md, 5.1). */
   autoCloseMs?: number;
@@ -2125,6 +2128,42 @@ export class AiDesk {
       return exportText(result, range, stems ? checkSum(this.song, new Set(stems.keys)) : undefined);
     },
 
+    // A4a: a clip's own tempo and whether it follows the song's, as in its track's card (14.2).
+    set_clip: async (conn, args) => {
+      this.intervention(conn, args);
+      const names = args.clips;
+      if (!Array.isArray(names) || !names.length || !names.every((x) => typeof x === "string")) throw new MusicError("'clips' is a list of clip ids or names");
+      const { bpm, follow_tempo: follow } = args as { bpm?: unknown; follow_tempo?: unknown };
+      if (bpm !== undefined && (typeof bpm !== "number" || !(bpm >= CLIP_BPM_MIN && bpm <= CLIP_BPM_MAX))) throw new MusicError(`bpm is the audio's own tempo, from ${CLIP_BPM_MIN} to ${CLIP_BPM_MAX}`);
+      if (follow !== undefined && typeof follow !== "boolean") throw new MusicError("follow_tempo is true or false");
+      if (bpm === undefined && follow === undefined) throw new MusicError("Say what to change: follow_tempo, bpm or both");
+      const document = this.session.document;
+      const clips = names.map((n: string) => this.clip(n));
+      const changes: Array<{ id: string; tempo: ClipTempo }> = [];
+      const deaf: string[] = [];
+      for (const c of clips) {
+        const tempo: ClipTempo = { ...(follow === undefined ? {} : { follow }), ...(bpm === undefined ? {} : { bpm }) };
+        if (follow && bpm === undefined && c.audio.bpm === undefined) {
+          const file = await this.options.clipTempo?.(c.audio.file, c.audio.name);
+          if (file) Object.assign(tempo, { bpm: file.bpm, bpmFrom: file.from });
+          else deaf.push(`${c.id} «${c.name}»`);
+        }
+        changes.push({ id: c.id, tempo });
+      }
+      if (deaf.length) throw new MusicError(`Four Hands hears no beat in ${deaf.join(", ")}: give 'bpm', the tempo it was recorded at (the other tracks of the same recording have the same one; if not, ask the user). Nothing was changed`);
+      if (this.session.document !== document) throw new MusicError("The user opened another song while the clips were being listened to");
+      // Again: it may have closed while a file was being listened to.
+      const iv = this.intervention(conn, args);
+      this.write(iv, (tx) => {
+        for (const c of changes) setClipTempo(tx, [c.id], c.tempo);
+      });
+      iv.other.push(`${plural(changes.length, "audio clip")} ${follow === true ? "following the tempo" : follow === false ? "at their own speed" : "with another original tempo"}`);
+      this.emit();
+      const now = changes.map((c) => this.song.parts![c.id]!);
+      const making = now.some((p) => clipWarp(this.song, p));
+      return `${clipsText(this.song, now)}. ${making ? "The app is adjusting the audio now: until it ends those clips are silent. " : ""}${this.rev()}`;
+    },
+
     // A5b: the notes of an audio clip, as its menu does (ESTUDIO_PISTAS_AUDIO.md, 13.7).
     get_clip_notes: async (conn, args) => {
       const notes = this.options.clipNotes;
@@ -2156,7 +2195,9 @@ export class AiDesk {
         `${plural(made.notes, "note")} of ${clip.id} «${clip.name}» in ${plural(ids.length, "new track")} under it, in one undo step: ${ids.map((id) => `${id} "${this.song.tracks[id]!.name}" (${plural(count(id), "note")})`).join(", ")}. ${this.rev()}`,
         "They are the user's notes: what they played or sang. A model wrote them down and can mishear (an octave off, a missed or extra note, the wrong instrument): read them with read_notes, and ask before correcting them.",
         // Seen in Fran's test (22/12/2026): five clips read, then the tempo changed, and all read again.
-        `They were placed at the song's tempo as it is now. The audio keeps its own time and notes keep their bars, so a tempo change moves them apart: if the song is not at the recording's tempo yet, set it before getting the notes of any other clip, and get these again after it.`,
+        this.song.parts[clip.id]!.audio!.follow
+          ? "They are on the beats of the clip, which follows the song's tempo: both go together if it changes."
+          : `They were placed at the song's tempo as it is now. The audio keeps its own time and notes keep their bars, so a tempo change moves them apart: if the song is not at the recording's tempo yet, set it before getting the notes of any other clip, and get these again after it. Or make the clip follow the song's tempo (set_clip) and get them again: then they stay together.`,
       ].join("\n");
     },
 

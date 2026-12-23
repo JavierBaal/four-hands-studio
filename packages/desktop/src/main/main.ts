@@ -35,7 +35,9 @@ import type { StemKey } from "../shared/stems.js";
 import { type ExportDeps, ExportJob } from "./export/job.js";
 import { ReferenceLibraryFile } from "./reference-library.js";
 import { ReferencesController } from "./references.js";
-import { AudioLibrary, type ImportJob, isAudioPath } from "./audio-library.js";
+import { AudioFitter, type StretchJob } from "./audio-fitter.js";
+import { AudioLibrary, type ImportJob, type TempoJob, isAudioPath } from "./audio-library.js";
+import { type FitWanted, isFittedFile } from "../shared/clip-fit.js";
 import { measureRender } from "./export/measure.js";
 import { defaultExportFolder } from "./export/files.js";
 import type { Mp3Message } from "./export/mp3-worker.js";
@@ -209,6 +211,8 @@ function engineHost(): EngineHost {
       win?.webContents.send(CH.engineStatusChanged, status);
       // F2.4, second part: an engine that started again has no reference loaded.
       if (status.state === "ready") refs?.engineRestarted();
+      // A4a: nor the stretched copies it was making when it stopped.
+      if (status.state === "ready") fitter?.retry();
     },
     onScanning: (file, progress) => win?.webContents.send(CH.engineScanning, { file, progress }),
     // P1 (docs/audio-engine.md, 11): straight on to the window, which draws the cursor from it.
@@ -295,7 +299,55 @@ const audioJob: ImportJob = async (source, wav, peaks, progress) => {
   }
 };
 let audioLib: AudioLibrary | null = null;
-const audioLibrary = () => (audioLib ??= new AudioLibrary(audioDir(), audioJob));
+const audioLibrary = () => (audioLib ??= new AudioLibrary(audioDir(), audioJob, hearTempo));
+
+/** A4a: the tempo of a file, heard on a thread of its own. */
+const hearTempo: TempoJob = (wav) =>
+  new Promise((resolve, reject) => {
+    const worker = new Worker(threadFile("tempo-worker.mjs"), { workerData: { wav } });
+    worker.once("message", (m) => resolve(m as Awaited<ReturnType<TempoJob>>));
+    worker.once("error", reject);
+    worker.once("exit", () => reject(new Error("The listening thread stopped")));
+  });
+
+// A4a: the stretched copies of the clips that follow the song's tempo.
+const stretchJob: StretchJob = async (source, target, map, progress, signal) => {
+  const host = engineHost();
+  await host.start();
+  const id = `fit-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  let stop = () => {};
+  const cancel = () => void host.request({ type: "audioStretchCancel", id }).catch(() => {});
+  try {
+    const done = new Promise<Record<string, unknown>>((resolve) => {
+      stop = host.listen((event) => {
+        // An engine that closes in the middle never says how it went.
+        if (event.event === "engineLost") resolve({ ok: false, error: "The audio engine stopped" });
+        if (event.id !== id) return;
+        if (event.event === "audioStretchProgress") progress(Number(event.done ?? 0));
+        if (event.event === "audioStretched") resolve(event);
+      });
+    });
+    await host.request({ type: "audioStretch", id, source, target, map });
+    if (signal.aborted) cancel();
+    signal.addEventListener("abort", cancel);
+    const e = await done;
+    return { ok: e.ok === true, error: String(e.error ?? ""), ms: Number(e.ms ?? 0) };
+  } finally {
+    signal.removeEventListener("abort", cancel);
+    stop();
+  }
+};
+let fitter: AudioFitter | null = null;
+const audioFitter = () =>
+  (fitter ??= new AudioFitter({
+    dir: path.join(audioDir(), "Ajustados"),
+    original: (file) => (audioLibrary().has(file) ? audioLibrary().wavPath(file) : null),
+    job: stretchJob,
+    onChange: (states) => win?.webContents.send(CH.audioFitsChanged, states),
+    log: appendLog,
+  }));
+/** What an audio track's slot plays: a file of the folder or a stretched copy; "" when it is not there (yet). */
+const clipPath = (file: string): string => (isFittedFile(file) ? (audioFitter().has(file) ? audioFitter().path(file) : "") : audioLibrary().has(file) ? audioLibrary().wavPath(file) : "");
 
 // A5a, A5b: the notes of an audio clip. FH_VOICE_MODEL and FH_INSTRUMENT_MODEL name a model file to
 // use instead of the downloaded one (tests, and trying the app before the download); the _URL ones,
@@ -782,6 +834,7 @@ async function startAi(): Promise<void> {
         return { ...made, label: t("hNotesByAi", { count: made.notes, name: song.parts?.[clip]?.name ?? "" }) };
       },
     },
+    clipTempo: (file, name) => audioLibrary().tempo(file, name),
     reference: (id) => {
       const r = refLibrary().get(id);
       return r ? { name: r.name, measure: r.measure, missing: !fs.existsSync(r.path) } : null;
@@ -1067,7 +1120,7 @@ async function measureForAi(bars?: { from: number; to: number }): Promise<{ ok: 
   if (exportJob || measuring) return { ok: false, error: "An export or another measurement is under way" };
   if (!engine || engine.current.state !== "ready") return { ok: false, error: "The audio engine is not running" };
   let made = await planFromWindow("song", undefined, bars ?? {});
-  for (let waited = 0; !made.plan && /sounds|plugins still loading/.test(made.error ?? "") && waited < 30; waited++) {
+  for (let waited = 0; !made.plan && /sounds|still loading/.test(made.error ?? "") && waited < (/clips/.test(made.error ?? "") ? 180 : 30); waited++) {
     await new Promise((r) => setTimeout(r, 1000));
     made = await planFromWindow("song", undefined, bars ?? {});
   }
@@ -1099,7 +1152,7 @@ async function exportForAi(choices: { range: "song" | "loop"; wav: WavQuality | 
   if (!engine || engine.current.state !== "ready") return failed("The audio engine is not running");
   // The engine may still be loading the built-in sounds or a track's plugin: wait for it a while.
   let made = await planFromWindow(choices.range, choices.stems?.keys);
-  for (let waited = 0; !made.plan && /sounds|plugins still loading/.test(made.error ?? "") && waited < 30; waited++) {
+  for (let waited = 0; !made.plan && /sounds|still loading/.test(made.error ?? "") && waited < (/clips/.test(made.error ?? "") ? 180 : 30); waited++) {
     await new Promise((r) => setTimeout(r, 1000));
     made = await planFromWindow(choices.range, choices.stems?.keys);
   }
@@ -1508,6 +1561,9 @@ function registerIpc(): void {
   ipcMain.handle(CH.audioReveal, (_e, file: unknown) => {
     if (typeof file === "string" && audioLibrary().has(file)) shell.showItemInFolder(audioLibrary().wavPath(file));
   });
+  // A4a: a file's own tempo, and the stretched copies the song needs.
+  ipcMain.handle(CH.audioTempo, (_e, file: unknown, name: unknown) => (typeof file === "string" && typeof name === "string" ? audioLibrary().tempo(file, name) : null));
+  ipcMain.handle(CH.audioFits, (_e, wanted: unknown) => audioFitter().want(Array.isArray(wanted) ? (wanted as FitWanted[]) : []));
   // A5a, A5b: the notes of a clip. The model first (downloaded once), then the clip's stretch.
   ipcMain.handle(CH.notesModel, (_e, kind: unknown) => (isNotesKind(kind) ? notesReader().model(kind) : null));
   ipcMain.handle(CH.notesModelDownload, (_e, kind: unknown) => (isNotesKind(kind) ? notesReader().download(kind, (p) => win?.webContents.send(CH.notesModelProgress, p)) : { ok: false }));
@@ -1518,7 +1574,7 @@ function registerIpc(): void {
   });
   ipcMain.on(CH.audioClips, (_e, slot: unknown, files: unknown) => {
     if (typeof slot !== "number" || !Array.isArray(files)) return;
-    const paths = files.map((f) => (typeof f === "string" && audioLibrary().has(f) ? audioLibrary().wavPath(f) : ""));
+    const paths = files.map((f) => (typeof f === "string" ? clipPath(f) : ""));
     engine?.send({ type: "clips", slot, files: paths });
   });
   ipcMain.handle(CH.pluginFoldersAdd, async () => {
@@ -1608,6 +1664,8 @@ app.whenReady().then(async () => {
   await startAi();
   // A5b: a long reading cut short by closing the app leaves over a gigabyte behind.
   removeLeftovers();
+  // A4a: once the song has said which stretched copies it needs, the ones nobody uses go.
+  setTimeout(() => void audioFitter().clean(), 60_000).unref();
   setInterval(() => void watchPluginStates(), 20_000).unref();
   // The engine's list of plugins, for the AI (it starts the engine; nothing if it is not built).
   if (findEngine()) {
