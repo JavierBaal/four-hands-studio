@@ -2181,7 +2181,8 @@ check("«Usar otra ficha…» lists the catalog's cards and links the chosen one
   await page.mouse.dblclick(left + wide * 0.25, top);
   await settle();
   a = await now();
-  check("a double click on a fade's handle takes it away", a.fadeIn === undefined && a.fadeOut > 0, JSON.stringify(a));
+  // The two handles are at the same place here: either may be the one taken away, and only that one.
+  check("a double click on a fade's handle takes it away", (a.fadeIn === undefined) !== (a.fadeOut === undefined), JSON.stringify(a));
   for (let i = 0; i < 3; i++) { await page.keyboard.press("Control+z"); await settle(); }
   await settle();
   check("…and each one is an undo step", JSON.stringify(await now()) === asWas, JSON.stringify(await now()));
