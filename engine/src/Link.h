@@ -11,6 +11,12 @@
 
 namespace fh
 {
+/**
+ * Clips are stretched below every other thread (A4). Named out here because Link inherits
+ * juce::Thread privately, through its connection server, and inside it MSVC refuses to name it.
+ */
+constexpr auto kStretchPriority = juce::Thread::Priority::low;
+
 class Link;
 
 class Connection final : public juce::InterprocessConnection
@@ -79,7 +85,7 @@ private:
     juce::ThreadPool stretcher { juce::ThreadPoolOptions{}
                                      .withThreadName ("Four Hands stretch")
                                      .withNumberOfThreads (juce::jlimit (1, 4, juce::SystemStats::getNumPhysicalCpus() / 4))
-                                     .withDesiredThreadPriority (juce::Thread::Priority::low) };
+                                     .withDesiredThreadPriority (kStretchPriority) };
     /** The stretches asked for and not finished, by id: true once cancelled. */
     std::map<juce::String, std::shared_ptr<std::atomic<bool>>> stretches;
     /** Ticks every 10 ms on the message thread; a late tick is how long it was busy. */
