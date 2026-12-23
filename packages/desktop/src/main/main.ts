@@ -1575,7 +1575,14 @@ function registerIpc(): void {
   ipcMain.on(CH.audioClips, (_e, slot: unknown, files: unknown) => {
     if (typeof slot !== "number" || !Array.isArray(files)) return;
     const paths = files.map((f) => (typeof f === "string" ? clipPath(f) : ""));
-    engine?.send({ type: "clips", slot, files: paths });
+    // Each one it could not open; a stretched copy still being made ("") is no news.
+    engine
+      ?.request({ type: "clips", slot, files: paths })
+      .then((r) => {
+        const missing = (Array.isArray(r.missing) ? r.missing : []).filter((f) => f !== "");
+        if (missing.length) appendLog({ type: "clips_missing", slot, files: missing.map((f) => path.basename(String(f))) });
+      })
+      .catch(() => {});
   });
   ipcMain.handle(CH.pluginFoldersAdd, async () => {
     if (!win) return pluginFolders();

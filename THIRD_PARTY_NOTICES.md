@@ -7,6 +7,7 @@ Four Hands Studio is MIT licensed ([LICENSE](LICENSE)), except the native audio 
 | Component | Licence | Notes |
 |---|---|---|
 | [JUCE 8](https://juce.com) | AGPLv3 or the commercial JUCE licence | Fetched by CMake at build time (tag 8.0.12); not stored in this repository. Includes the Steinberg VST3 SDK (MIT since VST 3.8). "VST" is a trademark of Steinberg Media Technologies GmbH |
+| [Rubber Band Library 4](https://breakfastquay.com/rubberband/) | GPL-2.0-or-later (or commercial) | Audio clips at the song's tempo. Fetched by CMake at build time (tag v4.0.0) and linked into the engine; not stored in this repository. Used under the GPL, with the engine's AGPLv3. © Particular Programs Ltd |
 | [TinySoundFont](https://github.com/schellingb/TinySoundFont) | MIT | `engine/third_party/tinysoundfont`, with its licence |
 | [stb_vorbis](https://github.com/nothings/stb) | MIT or public domain | `engine/third_party/stb` |
 | [SpessaSynth](https://github.com/spessasus/spessasynth_core) | Apache-2.0 | The engine's built-in voices follow SpessaSynth's behaviour |

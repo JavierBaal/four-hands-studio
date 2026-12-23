@@ -93,7 +93,7 @@ describe("clips that follow the song's tempo (ESTUDIO_PISTAS_AUDIO.md, 14.2, A4a
 
   it("follows a ramp beat by beat: each half beat of the file has its place", () => {
     const { doc, track } = setup(75);
-    edit(doc, (tx) => setTempoChanges(tx, [{ tick: 4 * BAR, tempo: 800_000, ramp: true }, { tick: 6 * BAR, tempo: 500_000 }]));
+    edit(doc, (tx) => setTempoChanges(tx, [{ tick: 4 * BAR, tempo: 800_000 }, { tick: 6 * BAR, tempo: 500_000, ramp: true }]));
     const [id] = edit<string[]>(doc, (tx) => addClips(tx, track, 0, [{ ...LOOP, follow: true }]));
     const clip = doc.song.parts![id!]!;
     const warp = clipWarp(doc.song, clip)!;

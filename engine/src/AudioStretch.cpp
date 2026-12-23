@@ -100,8 +100,19 @@ StretchedAudio stretchAudio (const juce::File& source, const juce::File& target,
     {
         const int n = (int) juce::jmin ((juce::int64) chunk, length - at);
         reader->read (&in, 0, n, at, true, true);
-        stretcher.process (in.getArrayOfReadPointers(), (size_t) n, at + n >= length);
-        drain();
+        // In small steps: the stretcher looks at its map once per step, and what it goes past a
+        // point it never recovers. In steps of 4096 it was 20 ms late after eight beats of a ramp;
+        // in steps of 256 it stays put over three minutes of them (ESTUDIO_PISTAS_AUDIO.md, 14.4).
+        constexpr int step = 256;
+        for (int from = 0; from < n; from += step)
+        {
+            const int count = juce::jmin (step, n - from);
+            const float* parts[2] {};
+            for (int c = 0; c < channels; ++c)
+                parts[c] = in.getReadPointer (c, from);
+            stretcher.process (parts, (size_t) count, at + from + count >= length);
+            drain();
+        }
         if (! goesOn (kStudy + (1.0 - kStudy) * (double) (at + n) / (double) length))
             return fail ("Cancelled");
     }

@@ -43,7 +43,7 @@ const transport = new StdioClientTransport({ command: process.execPath, args: [b
 const client = new Client({ name: "claude-ai", version: "e2e" });
 await client.connect(transport);
 const tools = (await client.listTools()).tools;
-check("the bridge lists the tools, analyze and the skills included", tools.length === 50 && ["analyze", "automate", "read_automation", "export_audio", "get_clip_notes", "compare_reference", "add_effect", "add_bus", "remove_bus", "analyze_mix", "set_library_card", "set_effect", "list_effect_parameters", "get_levels", "remove_annotations", "list_skills", "load_skill", "get_changes_since", "get_history", "summarize"].every((n) => tools.some((t) => t.name === n)), tools.length);
+check("the bridge lists the tools, analyze and the skills included", tools.length === 51 && ["set_clip", "analyze", "automate", "read_automation", "export_audio", "get_clip_notes", "compare_reference", "add_effect", "add_bus", "remove_bus", "analyze_mix", "set_library_card", "set_effect", "list_effect_parameters", "get_levels", "remove_annotations", "list_skills", "load_skill", "get_changes_since", "get_history", "summarize"].every((n) => tools.some((t) => t.name === n)), tools.length);
 check("read tools are read-only for Claude's permissions", tools.filter((t) => t.annotations?.readOnlyHint).length === 16);
 const instructions = client.getInstructions() ?? "";
 check("the server instructions ask to load four-hands-basics first", instructions.includes('load_skill("four-hands-basics")'));

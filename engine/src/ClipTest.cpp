@@ -361,8 +361,8 @@ int clipSelfTest()
         }
     }
 
-    // 107: a file at another tempo (A4): clicks at 90 BPM, taken to 75 BPM and halfway to 120,
-    // fall where the map says, and the new file is as long as it says.
+    // 107: a file at another tempo (A4): clicks at 90 BPM, taken to 75 BPM and from halfway up
+    // a ramp to 120, fall where the map says, and the new file is as long as it says.
     {
         const auto clicks = dir.getChildFile ("clicks.wav");
         const auto fitted = dir.getChildFile ("Ajustados").getChildFile ("clicks.wav");
@@ -372,7 +372,7 @@ int clipSelfTest()
             const double since = std::fmod ((double) i / 44100.0, beat);
             return since < 0.05 ? (float) (0.8 * std::exp (-since * 120.0) * std::sin (2.0 * juce::MathConstants<double>::pi * 1500.0 * since)) : 0.0f;
         });
-        auto placed = [] (double b) { return b <= 8 ? b * 60.0 / 75.0 : 8 * 60.0 / 75.0 + (b - 8) * 60.0 / 120.0; };
+        auto placed = [] (double b) { return b <= 8 ? b * 60.0 / 75.0 : 8 * 60.0 / 75.0 + 60.0 / 5.625 * std::log ((75.0 + 5.625 * (b - 8)) / 75.0); };
         std::vector<std::pair<double, double>> map;
         for (int half = 0; half <= beats * 2; ++half)
             map.push_back ({ half * 0.5 * beat, placed (half * 0.5) });

@@ -41,7 +41,7 @@ The three files, exactly as the installer ships them, are also assets of this re
 
 **Requirements:**
 - [Build Tools for Visual Studio](https://visualstudio.microsoft.com/visual-cpp-build-tools/) 2022 or newer, with **Desktop development with C++** (it includes CMake). Or CMake 3.22+ and any C++20 compiler.
-- An internet connection the first time: CMake downloads [JUCE](https://github.com/juce-framework/JUCE) 8.
+- An internet connection the first time: CMake downloads [JUCE](https://github.com/juce-framework/JUCE) 8 and [Rubber Band](https://github.com/breakfastquay/rubberband) 4.
 
 **The easy way** (PowerShell, from the repository root):
 
@@ -59,14 +59,14 @@ cmake --build engine/build --config Release --parallel
 ```
 
 Options:
-- `-DFH_JUCE_DIR=<path>` uses a local copy of JUCE instead of downloading it.
+- `-DFH_JUCE_DIR=<path>` uses a local copy of JUCE instead of downloading it; `-DFH_RUBBERBAND_DIR=<path>`, of Rubber Band.
 - `-DFH_TEST_PLUGIN=ON` also builds *Four Hands Test Synth*, a tiny sine-wave VST3 instrument for testing plugin hosting without third-party plugins.
 
 The app finds the engine at the path in the `FH_ENGINE` environment variable, or in `engine/build/FourHandsEngine_artefacts/Release/`. If it is not there, the app tells you so in the sound settings.
 
 The engine also builds on Linux (used for its automated tests); macOS is planned.
 
-**Licence:** the engine is AGPLv3 and JUCE is used under its AGPLv3 option ([docs/audio-engine.md](docs/audio-engine.md), 4).
+**Licence:** the engine is AGPLv3 and JUCE is used under its AGPLv3 option, and Rubber Band under the GPL ([docs/audio-engine.md](docs/audio-engine.md), 4).
 
 ## 4. The Windows installer
 

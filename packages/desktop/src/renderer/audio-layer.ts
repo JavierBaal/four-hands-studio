@@ -275,6 +275,7 @@ export class AudioLayer {
       this.protection = level;
       this.changed();
     });
+    this.bridge.onAudioFits((states) => this.setFits(states));
     this.bridge.onEngineStatus((s) => this.engineChanged(s));
     // P1 (docs/audio-engine.md, 11): where the engine's song is; the cursor follows it.
     this.bridge.onEnginePlayhead((p) => this.player.enginePlayhead(p));
