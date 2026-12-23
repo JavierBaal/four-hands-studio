@@ -8,14 +8,15 @@
  * - "Añadir pista" under the headers opens the instrument palette.
  */
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { type Part, type Song, barStart, barTicks, bpmAt, clipTickAt, clipWarp, isAudioTrack, orderedSections, orderedTracks, partAt, partNotes, trackParts } from "@fourhands/core";
+import { type Part, type Song, barStart, barTicks, bpmAt, clipShape, clipTickAt, clipWarp, isAudioTrack, orderedSections, orderedTracks, partAt, partNotes, repeatShifts, trackParts } from "@fourhands/core";
 import type { PartsView } from "../roll/draw.js";
 import { activeTrack, notesByTrack, trackColors, useActions, useApp, useSize, useSong, useView } from "../context.js";
-import { arrangementTotal, drawArrangement, drawArrangementViewport, drawAutomationRows, prepare } from "../roll/draw.js";
+import { arrangementTotal, drawArrangement, drawArrangementViewport, drawAutomationRows, prepare, waveBox } from "../roll/draw.js";
+import { type Grip, draggedFade, draggedGain, drawnShape, gripAt, gripSpots } from "../roll/clip-grips.js";
 import { type ArrangementRow, LANE_MAX, LANE_MIN, arrangementRows, laneHeight, rowAt } from "../roll/arrangement-rows.js";
 import { addPoint, drawStroke, eraseBetween, fromFraction, movePoint, pointAt, snapTick, toFraction } from "../roll/automation-edit.js";
 import type { AutoPoint } from "@fourhands/core";
-import { formatBpm, signed } from "../../shared/clip-fit.js";
+import { formatBpm, formatGain, formatSeconds, signed } from "../../shared/clip-fit.js";
 import { busList, findInsert, insertName, laneValueAt, laneValueText, lanesOf, paramDefs, parseLaneKey } from "@fourhands/core";
 import { staticValue } from "../../shared/automation.js";
 import { SIZE, T, trackColor } from "../theme.js";
@@ -52,10 +53,14 @@ interface HeaderDrag {
   moved: boolean;
 }
 
-/** A part being worked on in the arrangement: moved (with the parts selected with it) or one edge dragged. */
+/**
+ * A part being worked on in the arrangement: moved (with the parts selected with it), one edge
+ * dragged, or one of an audio clip's handles (A2; `from`: the volume it had).
+ */
 type PartGesture =
   | { kind: "move"; ids: string[]; hit: string; x0: number; y0: number; grabTick: number; anchor: number; row: number; moved: boolean }
-  | { kind: "resize"; id: string; edge: "start" | "end"; minStart: number; maxStart: number; minEnd: number; maxEnd: number };
+  | { kind: "resize"; id: string; edge: "start" | "end"; minStart: number; maxStart: number; minEnd: number; maxEnd: number }
+  | { kind: "shape"; id: string; grip: Grip; x0: number; y0: number; from: number; moved: boolean };
 
 export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, height = null, audio }: ArrangementProps) {
   const { t, replica, view, lang } = useApp();
@@ -184,7 +189,9 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
   // Parts (ESTUDIO_EDICION_ARREGLO.md, phase 1): the gesture under way, what it shows, where the
   // scissors would cut, and a part's name being typed.
   const partGesture = useRef<PartGesture | null>(null);
-  const [partPreview, setPartPreview] = useState<Pick<PartsView, "drag" | "edit">>({ drag: null, edit: null });
+  const [partPreview, setPartPreview] = useState<Pick<PartsView, "drag" | "edit" | "shape">>({ drag: null, edit: null });
+  // A2: the clip under the mouse shows its handles.
+  const [hover, setHover] = useState<{ id: string; grip: Grip | null } | null>(null);
   const [cut, setCut] = useState<{ id: string; at: number } | null>(null);
   const [renaming, setRenaming] = useState<{ id: string; x: number; y: number; w: number } | null>(null);
 
@@ -199,6 +206,7 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
     if (height === null) setScrollTop(0);
   }, [height]);
   const clips = Object.values(song.parts ?? {}).filter((p) => p.audio);
+  const repeating = (actions.repeating?.ids ?? []).filter((id) => song.parts?.[id]);
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -215,7 +223,13 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
       colors,
       trackY,
       bottom,
-      parts: { selected: new Set(vs.partSel), drag: partPreview.drag, edit: partPreview.edit, cut },
+      parts: {
+        selected: new Set(vs.partSel),
+        ...partPreview,
+        cut,
+        hover: tool === "arrow" ? hover : null,
+        repeat: repeating.length ? { ids: repeating, shifts: repeatShifts(song, repeating, actions.repeating!.times) } : null,
+      },
       ...(audio ? { peaks: (file: string) => audio.peaks(file) } : {}),
       pending: pending ? { ...pending, label: (done: number) => t("audioPreparing", { pct: Math.round(done * 100) }), newColor: trackColor(tracks.length) } : null,
       working: [
@@ -228,11 +242,13 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
       // A4a, A4b: from which tempo to which, and how many semitones, when it does not sound as its file.
       badge: (p: Part) => {
         const warp = p.audio ? clipWarp(song, p) : null;
-        if (!warp) return null;
+        const gain = p.audio?.gain ? t("clipDb", { db: formatGain(p.audio.gain, lang) }) : null;
+        if (!warp) return gain;
         const stretched = p.audio!.follow && Math.abs(warp.map.at(-1)![1] / warp.map.at(-1)![0] - 1) > 1e-4;
         return [
           ...(stretched || warp.map.length > 2 ? [t("fitBadge", { from: formatBpm(p.audio!.bpm!, lang), to: formatBpm(bpmAt(song, p.start), lang) })] : []),
           ...(warp.semitones ? [signed(warp.semitones)] : []),
+          ...(gain ? [gain] : []),
         ].join("  ·  ");
       },
     });
@@ -283,18 +299,25 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
     while (step < bar && step * pxPerTick < 12) step = Math.min(bar, step * 2);
     return Math.max(0, snapNearest(raw, step));
   };
-  /** The part under the mouse, and whether the mouse is on one of its edges (5 px). */
+  /** The part under the mouse, and whether the mouse is on one of its edges (5 px) or, in a clip, on a handle. */
   const partHit = (e: { clientX: number; clientY: number; currentTarget: Element }) => {
     const rect = e.currentTarget.getBoundingClientRect();
     const row = rowAt(rows, e.clientY - rect.top + scrollTop);
     if (row?.kind !== "track") return null;
     const tick = tickAt(e);
     const part = partAt(trackParts(song, row.id), tick) ?? null;
-    if (!part) return { trackId: row.id, tick, part: null, edge: null };
+    if (!part) return { trackId: row.id, tick, part: null, edge: null, grip: null };
     const x = (t: number) => ((t - t0) / total) * rect.width;
     const mx = e.clientX - rect.left;
     const edge: "start" | "end" | null = mx - x(part.start) <= 5 ? "start" : x(part.end) - mx <= 5 ? "end" : null;
-    return { trackId: row.id, tick, part, edge };
+    // A2: a clip's handles come before its edges: they are over them.
+    let grip: Grip | null = null;
+    if (part.audio && tool === "arrow") {
+      const px = rect.width / total;
+      const box = waveBox(x(part.start), (part.end - part.start) * px, row.y, laneHeight);
+      grip = gripAt(gripSpots(box, drawnShape(song, part, px)), mx, e.clientY - rect.top + scrollTop);
+    }
+    return { trackId: row.id, tick, part, edge: grip ? null : edge, grip };
   };
   /** How far each edge of a part can go: never past its notes (decision 3) nor into its neighbours. */
   const edgeLimits = (part: Part) => {
@@ -324,6 +347,13 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
     const row = rowAt(rows, e.clientY - rect.top + scrollTop);
     return row?.kind === "track" ? tracks.findIndex((t) => t.id === row.id) : -1;
   };
+  /** A2: the clip as a handle leaves it, on screen until it is let go. `fade`: the new one, or null to leave them. */
+  const showShape = (part: Part, grip: Grip, gain: number, fade: number | null) => {
+    const now = clipShape(song, part);
+    const audio = { ...part.audio!, gain, fadeIn: grip === "fadeIn" && fade !== null ? fade : now.fadeIn, fadeOut: grip === "fadeOut" && fade !== null ? fade : now.fadeOut };
+    const tip = grip === "gain" ? t("clipDb", { db: formatGain(gain, lang) }) : t(grip === "fadeIn" ? "clipFadeInAt" : "clipFadeOutAt", { s: formatSeconds(audio[grip], lang) });
+    setPartPreview({ drag: null, edit: null, shape: { part: { ...part, audio }, grip, tip } });
+  };
   /** Press on a part: select it (Shift adds or takes away), then move it or one of its edges. */
   const partDown = (e: React.PointerEvent<HTMLCanvasElement>): boolean => {
     const hit = partHit(e);
@@ -340,6 +370,14 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
     if (selPoint) setSelPoint(null);
     const sel = view.state.partSel.filter((id) => song.parts?.[id]);
     let ids = sel.includes(part.id) ? sel : [part.id];
+    // A handle works on its own clip, whatever else is selected; Shift there drags finer.
+    if (hit.grip) {
+      if (!sel.includes(part.id)) actions.selectParts([part.id]);
+      if (part.trackId !== active?.id) onSelectTrack(part.trackId);
+      partGesture.current = { kind: "shape", id: part.id, grip: hit.grip, x0: e.clientX, y0: e.clientY, from: part.audio!.gain ?? 0, moved: false };
+      showShape(part, hit.grip, part.audio!.gain ?? 0, null);
+      return true;
+    }
     if (e.shiftKey) ids = sel.includes(part.id) ? sel.filter((id) => id !== part.id) : [...sel, part.id];
     actions.selectParts(ids);
     if (part.trackId !== active?.id) onSelectTrack(part.trackId);
@@ -353,6 +391,20 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
   const partMove = (e: React.PointerEvent<HTMLCanvasElement>): boolean => {
     const g = partGesture.current;
     if (!g || !e.currentTarget.hasPointerCapture(e.pointerId)) return false;
+    if (g.kind === "shape") {
+      const part = song.parts?.[g.id];
+      if (!part?.audio) return true;
+      if (!g.moved && Math.hypot(e.clientX - g.x0, e.clientY - g.y0) <= 2) return true;
+      g.moved = true;
+      if (g.grip === "gain") showShape(part, "gain", draggedGain(g.from, g.y0 - e.clientY, e.shiftKey), null);
+      else {
+        // To the corner itself: letting the handle go there takes the fade away.
+        const tick = tickAt(e);
+        const near = (Math.abs(tick - (g.grip === "fadeIn" ? part.start : part.end)) / total) * e.currentTarget.getBoundingClientRect().width < 11;
+        showShape(part, g.grip, g.from, near ? 0 : draggedFade(song, part, g.grip, tick));
+      }
+      return true;
+    }
     if (g.kind === "resize") {
       const part = song.parts?.[g.id];
       if (!part) return true;
@@ -385,12 +437,19 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
     setPartPreview({ drag: { ids: g.ids, ticks, tracks: shift, copy: e.altKey }, edit: null });
     return true;
   };
+  const saveShape = (id: string, grip: Grip, gain: number, fadeIn: number, fadeOut: number) =>
+    actions.setClipShape([{ id, ...(grip === "gain" ? { gain } : { fadeIn, fadeOut }) }], grip);
   const partUp = (e: React.PointerEvent<HTMLCanvasElement>): boolean => {
     const g = partGesture.current;
     if (!g) return false;
     partGesture.current = null;
     const preview = partPreview;
     setPartPreview({ drag: null, edit: null });
+    if (g.kind === "shape") {
+      const audio = preview.shape?.part.audio;
+      if (g.moved && audio) saveShape(g.id, g.grip, audio.gain ?? 0, audio.fadeIn ?? 0, audio.fadeOut ?? 0);
+      return true;
+    }
     if (g.kind === "resize") {
       if (preview.edit) actions.resizePart(preview.edit.id, preview.edit.start, preview.edit.end);
     } else if (g.moved && preview.drag) {
@@ -412,7 +471,9 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
       return;
     }
     if (cut) setCut(null);
-    if (tool === "arrow") style.cursor = hit?.edge ? "ew-resize" : hit?.part ? "grab" : "";
+    const on = tool === "arrow" && hit?.part?.audio ? { id: hit.part.id, grip: hit.grip } : null;
+    if (on?.id !== hover?.id || on?.grip !== hover?.grip) setHover(on);
+    if (tool === "arrow") style.cursor = hit?.grip === "gain" ? "ns-resize" : hit?.edge || hit?.grip ? "ew-resize" : hit?.part ? "grab" : "";
   };
 
   const lanesDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -586,6 +647,7 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
         { label: t("partSplit"), shortcut: "Alt+X", disabled: !cursorIn, run: () => void actions.splitParts(sel, song.context.cursor) },
         { label: t("partMerge"), shortcut: "G", disabled: sel.length < 2 || !oneTrack, run: () => void actions.mergeParts(sel) },
         { label: t("partDuplicate"), shortcut: "D", run: () => void actions.duplicateParts(sel) },
+        { label: t("partRepeat"), run: () => actions.openRepeat(sel, e.clientX, e.clientY) },
         { label: t("partRename"), disabled: sel.length !== 1, run: () => setRenaming({ id: part.id, x: Math.max(0, x), y: y + 2, w: Math.max(120, ((part.end - part.start) / total) * rect.width) }) },
         // A1: a clip's file, in the audio folder.
         ...(part.audio && sel.length === 1 ? [{ label: t("audioReveal"), run: () => actions.revealAudio(part.audio!.file) }] : []),
@@ -618,7 +680,11 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
     if (row?.kind === "track" && tool === "arrow") {
       // On a part: the piano roll goes to it. On an empty place: an empty part of a bar.
       const hit = partHit(e);
-      if (hit?.part) {
+      if (hit?.part && hit.grip) {
+        // On a handle: back to nothing.
+        const now = clipShape(song, hit.part);
+        saveShape(hit.part.id, hit.grip, 0, hit.grip === "fadeIn" ? 0 : now.fadeIn, hit.grip === "fadeOut" ? 0 : now.fadeOut);
+      } else if (hit?.part) {
         onSelectTrack(hit.part.trackId);
         onPan(Math.max(0, hit.part.start), true);
       } else if (hit && !isAudioTrack(song.tracks[hit.trackId])) void actions.addPartAt(hit.trackId, hit.tick);
@@ -889,7 +955,7 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
           onPointerDown={lanesDown}
           onPointerMove={lanesMove}
           onPointerUp={lanesUp}
-          onPointerLeave={() => cut && setCut(null)}
+          onPointerLeave={() => (cut && setCut(null), hover && setHover(null))}
           onContextMenu={laneContext}
           onDoubleClick={laneDouble}
           data-width={size.width}

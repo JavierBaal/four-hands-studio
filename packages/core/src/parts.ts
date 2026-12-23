@@ -7,7 +7,7 @@
 import { addNotes, setCurve, setPedal, updateNotes } from "./commands.js";
 import { CommandError, type Transaction } from "./document.js";
 import { CURVE_KINDS, type CcPoint, type CurveKind, type Note, type Part, type PedalSpan, type Song, isAudioTrack } from "./model.js";
-import { clipWithin, micro, setSpan } from "./audio-clips.js";
+import { clipNaturalEnd, cutInTwo, micro, setSpan, withoutFade } from "./audio-clips.js";
 import { trackParts } from "./parts-normalize.js";
 
 export { ensureParts, partAt, trackParts } from "./parts-normalize.js";
@@ -169,11 +169,7 @@ function clearStretch(tx: Transaction, trackId: string, start: number, end: numb
     const before = { start: p.start, end: p.end, audio: p.audio };
     if (p.start >= start && p.end <= end) tx.remove(["parts", p.id]);
     else if (p.start < start && p.end > end) {
-      setSpan(tx, p.id, before, before.start, start);
-      const id = tx.nextId("p");
-      const tail: Part = { id, trackId, start: end, end: before.end, name: p.name };
-      if (before.audio) tail.audio = clipWithin(tx.song, before, end, before.end);
-      tx.set(["parts", id], tail);
+      cutInTwo(tx, p.id, before, start, { id: tx.nextId("p"), trackId, start: end, end: before.end, name: p.name });
     } else if (p.start < start) setSpan(tx, p.id, before, before.start, start);
     else setSpan(tx, p.id, before, end, before.end);
   }
@@ -269,6 +265,34 @@ export function duplicateParts(tx: Transaction, ids: readonly string[]): string[
   return moveParts(tx, ids, { ticks: span, copy: true });
 }
 
+/** The most times parts are repeated at once. */
+export const REPEAT_MAX = 99;
+
+/**
+ * How far each repetition of the parts goes, in ticks: where «Duplicate» pressed that many times
+ * would put it, each one right after the one before. A clip that keeps its own speed lasts more or fewer
+ * ticks after a tempo change, so the steps are not always the same.
+ */
+export function repeatShifts(song: Song, ids: readonly string[], times: number): number[] {
+  const parts = ids.map((id) => getPart(song, id));
+  if (!parts.length) return [];
+  const start = Math.min(...parts.map((p) => p.start));
+  const out: number[] = [];
+  let shift = Math.max(...parts.map((p) => p.end)) - start;
+  for (let k = 0; k < times; k++) {
+    out.push(shift);
+    shift = Math.max(...parts.map((p) => (p.audio ? clipNaturalEnd(song, p.start + shift, p.audio) : p.end + shift))) - start;
+  }
+  return out;
+}
+
+/** «Repeat…» (A2): the parts `times` more, one after another. Returns the copies' ids. */
+export function repeatParts(tx: Transaction, ids: readonly string[], times: number): string[] {
+  check(ids.length > 0, "Give at least one part");
+  check(isInt(times) && times >= 1 && times <= REPEAT_MAX, `Parts repeat from 1 to ${REPEAT_MAX} times`);
+  return repeatShifts(tx.song, ids, times).flatMap((ticks) => moveParts(tx, ids, { ticks, copy: true }));
+}
+
 /**
  * Splits a part in two at a tick. No note is cut (decision 2): a note that crosses the cut stays
  * whole in the part where it starts. The right part keeps the name. Returns its id.
@@ -279,11 +303,7 @@ export function splitPart(tx: Transaction, id: string, at: number): string {
   // `part` is the song's own object: its end changes with the set below, so read it first.
   const before = { start: part.start, end: part.end, audio: part.audio };
   const right = tx.nextId("p");
-  const tail: Part = { id: right, trackId: part.trackId, start: at, end: before.end, name: part.name };
-  // A clip's halves share its file: the right one goes on from where the left one stops.
-  if (before.audio) tail.audio = clipWithin(tx.song, before, at, before.end);
-  setSpan(tx, id, before, before.start, at);
-  tx.set(["parts", right], tail);
+  cutInTwo(tx, id, before, at, { id: right, trackId: part.trackId, start: at, end: before.end, name: part.name });
   return right;
 }
 
@@ -306,9 +326,12 @@ export function mergeParts(tx: Transaction, ids: readonly string[]): string {
       return !!p.audio && same && (!prev || (prev.end === p.start && Math.abs(prev.audio!.offset + prev.audio!.seconds - p.audio.offset) < 0.002));
     });
     check(joined, "Only clips that follow on in the same audio can be joined");
+    check(all.every((p) => (p.audio!.gain ?? 0) === (first.audio!.gain ?? 0)), "Clips with different volumes cannot be joined");
     const seconds = micro(all.reduce((sum, p) => sum + p.audio!.seconds, 0));
     for (const p of all) if (p.id !== first.id) tx.remove(["parts", p.id]);
-    tx.set(["parts", first.id, "audio"], { ...first.audio!, seconds: Math.min(seconds, micro(first.audio!.length - first.audio!.offset)) });
+    // The way in of the first and the way out of the last; the fades between them go.
+    const { fadeOut } = all.at(-1)!.audio!;
+    tx.set(["parts", first.id, "audio"], { ...withoutFade(first.audio!, "fadeOut"), ...(fadeOut ? { fadeOut } : {}), seconds: Math.min(seconds, micro(first.audio!.length - first.audio!.offset)) });
     if (first.end !== end) tx.set(["parts", first.id, "end"], end);
     return first.id;
   }

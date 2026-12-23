@@ -36,7 +36,7 @@ import { activeTrack } from "./context.js";
 import type { Editor, MenuItem } from "./editor.js";
 import { PALETTE, type PaletteItem, instrumentName, paletteName } from "../shared/instruments.js";
 import { barRange, keyName } from "./music.js";
-import { type ClipFile, type ClipFit, MidiFileError, type Part, clipName, isAudioTrack, midiFragment, partAt, trackParts } from "@fourhands/core";
+import { type ClipFile, type ClipFit, type ClipShaping, MidiFileError, type Part, REPEAT_MAX, clipName, isAudioTrack, midiFragment, partAt, trackParts } from "@fourhands/core";
 import { heardCommands, type NotesKind } from "../shared/heard.js";
 import type { NotesWorking } from "../shared/protocol.js";
 import { type MidiDropTarget, baseName, isMidiFile, planMidiDrop } from "./midi-drop.js";
@@ -44,7 +44,7 @@ import { gridTicks, snapNearest } from "./roll/geometry.js";
 import type { Replica } from "./replica.js";
 import { SIZE, TRACK_PALETTE, trackColor, trackColorIndex } from "./theme.js";
 import { dbToVolume, formatDb, parseDb, parsePan, parseReverb, volumeToDb } from "../shared/mix.js";
-import { type FileTempo, formatBpm, signed, tempoForSong } from "../shared/clip-fit.js";
+import { type FileTempo, formatBpm, formatGain, formatSeconds, signed, tempoForSong } from "../shared/clip-fit.js";
 import type { FileKey } from "../shared/clip-key.js";
 import { SILENCE_DB, type AutoPoint, laneValueAt, lanesOf, parseLaneKey } from "@fourhands/core";
 import { staticValue } from "../shared/automation.js";
@@ -544,6 +544,25 @@ export class SongActions {
     void this.run(label, changes.map(({ id, ...fit }) => ({ type: "setClipFit", ids: [id], fit })));
   }
 
+  /**
+   * A2: the clips' own volume and fades, one undo step, each clip with its own values. `what` is the
+   * one the user moved: a fade brings the other with it, as it sounds now (in a trimmed clip it may
+   * be shorter than the one written).
+   */
+  setClipShape(changes: ReadonlyArray<{ id: string } & ClipShaping>, what: keyof ClipShaping): void {
+    const moved = changes.filter((c) => (this.song.parts?.[c.id]?.audio?.[what] ?? 0) !== c[what]);
+    if (!moved.length) return;
+    const name = moved.length === 1 ? this.song.parts![moved[0]!.id]!.name : this.h("hClips", { n: moved.length });
+    const value = moved[0]![what]!;
+    const label =
+      what === "gain" ? this.h("hClipGain", { name, db: formatGain(value, this.lang) })
+      : value ? this.h(what === "fadeIn" ? "hClipFadeIn" : "hClipFadeOut", { name, s: formatSeconds(value, this.lang) })
+      : this.h(what === "fadeIn" ? "hClipNoFadeIn" : "hClipNoFadeOut", { name });
+    void this.run(label, moved.map(({ id, ...shape }) => ({ type: "setClipShape", ids: [id], shape }))).then((r) => {
+      if (!r.ok) this.say(r.error);
+    });
+  }
+
   /** Shows or hides an audio track over the piano roll. */
   setGuide(trackId: string, on: boolean): void {
     void this.run(this.h("hAudioGuide", {}), [{ type: "updateTrack", id: trackId, changes: { guide: on } }]);
@@ -601,6 +620,41 @@ export class SongActions {
     this.selectParts(reply.results[0] as string[]);
   }
 
+  /** «Repeat…» open (RepeatDialog): which parts, how many times more and where the card goes. */
+  repeating: { ids: string[]; times: number; x: number; y: number } | null = null;
+
+  openRepeat(ids: string[], x: number, y: number): void {
+    this.editor.closeMenus();
+    this.repeating = { ids, times: 1, x, y };
+    this.changed();
+  }
+
+  setRepeatTimes(times: number): void {
+    if (!this.repeating) return;
+    this.repeating = { ...this.repeating, times: Math.max(1, Math.min(REPEAT_MAX, Math.round(times))) };
+    this.changed();
+  }
+
+  closeRepeat(): void {
+    if (!this.repeating) return;
+    this.repeating = null;
+    this.changed();
+  }
+
+  /** The parts again, as many times as the card says; what is selected after is all of them. */
+  async repeatParts(): Promise<void> {
+    const r = this.repeating;
+    this.closeRepeat();
+    const parts = (r?.ids ?? []).map((id) => this.part(id)).filter((p): p is Part => !!p);
+    if (!r || !parts.length) return;
+    const ids = parts.map((p) => p.id);
+    const once = r.times === 1;
+    const label = parts.length > 1 ? this.h(once ? "hPartsRepeatOnce" : "hPartsRepeat", { n: parts.length, times: r.times }) : this.h(once ? "hPartRepeatOnce" : "hPartRepeat", { name: parts[0]!.name, times: r.times });
+    const reply = await this.run(label, [{ type: "repeatParts", ids, times: r.times }]);
+    if (!reply.ok) return this.say(reply.error);
+    this.selectParts([...ids, ...(reply.results[0] as string[])]);
+  }
+
   /** Splits at a tick the given parts that contain it (the scissors, Alt + X at the cursor). */
   async splitParts(ids: string[], at: number): Promise<void> {
     const parts = ids.map((id) => this.part(id)).filter((p): p is Part => !!p && p.start < at && at < p.end);
@@ -623,7 +677,7 @@ export class SongActions {
     }
     const track = this.song.tracks[parts[0]!.trackId]!;
     const reply = await this.run(this.h("hPartMerge", { n: parts.length, track: track.name }), [{ type: "mergeParts", ids: parts.map((p) => p.id) }]);
-    if (!reply.ok) this.say(reply.error);
+    if (!reply.ok) this.say(/different volumes/.test(reply.error) ? this.t("partMergeVolumes") : /follow on/.test(reply.error) ? this.t("partMergeClips") : reply.error);
     else this.selectParts([reply.results[0] as string]);
     return true;
   }

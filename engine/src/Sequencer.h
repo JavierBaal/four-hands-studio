@@ -113,7 +113,12 @@ private:
     void emit (const Event& e, juce::int64 at, juce::int64 now);
     void seekIndices (double t);
     void restartLanes (juce::int64 at, double t);
-    void rejoinClips (juce::int64 now);
+    /**
+     * After the plan changed: what every audio clip under the song's position should be doing now,
+     * against what `old` had told its player. One that is not where it was (moved, cut, undone,
+     * added there) starts from its place; one with another volume or other fades takes them.
+     */
+    void rejoinClips (const Plan& old, juce::int64 now);
     static int keyOf (const Event& e);
 
     Engine& engine;

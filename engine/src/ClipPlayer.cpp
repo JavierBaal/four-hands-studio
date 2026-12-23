@@ -13,10 +13,27 @@ enum : int
     kCcOffset = 102,   // 102..106: the offset in microseconds, seven bits each, most significant first
     kCcClipHi = 107,
     kCcClipLo = 108,
+    kCcShape = 109,    // the number in 102..106 is this value of the shape (0 to 4, as in Shape)
+    kCcReshape = 110,  // the shape is for this voice, already sounding
 };
 
 /** The highest file rate the player takes, as a multiple of the device's (a 384 kHz file at 48 kHz). */
 constexpr double kMaxRatio = 8.0;
+
+/** What the shape's volume is sent with, so it is never negative: from -100 dB up. */
+constexpr int kGainZero = 10000;
+
+void pushNumber (std::vector<std::array<juce::uint8, 3>>& out, juce::int64 value)
+{
+    for (int i = 0; i < 5; ++i)
+        out.push_back ({ 0xB0, (juce::uint8) (kCcOffset + i), (juce::uint8) ((value >> (7 * (4 - i))) & 0x7f) });
+}
+
+/** From silence to all of it, fast at first and gently at the end (core's `fadeLevel` draws the same). */
+float curve (double x)
+{
+    return (float) std::sin (juce::MathConstants<double>::halfPi * juce::jlimit (0.0, 1.0, x));
+}
 
 /** One reading thread for every player's streams: reading ahead is disk work, not audio work. */
 std::shared_ptr<juce::TimeSliceThread> sharedReader()
@@ -55,6 +72,18 @@ void ClipPlayer::Latch::apply (int cc, int value)
         clip = (clip & 0x7f) | ((value & 0x7f) << 7);
     else if (cc == kCcClipLo)
         clip = (clip & ~0x7f) | (value & 0x7f);
+    else if (cc == kCcShape)
+    {
+        switch (value)
+        {
+            case 0: shape.gain = (int) (micros - kGainZero); break;
+            case 1: shape.fadeIn = micros; break;
+            case 2: shape.fadeOut = micros; break;
+            case 3: shape.length = micros; break;
+            case 4: shape.at = micros; break;
+            default: break;
+        }
+    }
 }
 
 ClipPlayer::ClipPlayer()
@@ -132,12 +161,32 @@ int ClipPlayer::numClips() const
     return (int) clips->list.size();
 }
 
+std::vector<std::array<juce::uint8, 3>> ClipPlayer::shapeMessages (const Shape& shape)
+{
+    std::vector<std::array<juce::uint8, 3>> out;
+    if (shape.plain())
+        return out;
+    const juce::int64 values[] = { shape.gain + kGainZero, shape.fadeIn, shape.fadeOut, shape.length, shape.at };
+    for (int field = 0; field < 5; ++field)
+    {
+        pushNumber (out, values[field]);
+        out.push_back ({ 0xB0, (juce::uint8) kCcShape, (juce::uint8) field });
+    }
+    return out;
+}
+
+std::vector<std::array<juce::uint8, 3>> ClipPlayer::reshapeMessages (const Shape& shape, int voice)
+{
+    auto out = shapeMessages (shape);
+    out.push_back ({ 0xB0, (juce::uint8) kCcReshape, (juce::uint8) (voice & 0x7f) });
+    return out;
+}
+
 std::vector<std::array<juce::uint8, 3>> ClipPlayer::startMessages (int clip, double offsetSeconds, int voice)
 {
     std::vector<std::array<juce::uint8, 3>> out;
     const auto micros = (juce::int64) std::llround (juce::jmax (0.0, offsetSeconds) * 1.0e6);
-    for (int i = 0; i < 5; ++i)
-        out.push_back ({ 0xB0, (juce::uint8) (kCcOffset + i), (juce::uint8) ((micros >> (7 * (4 - i))) & 0x7f) });
+    pushNumber (out, micros);
     out.push_back ({ 0xB0, (juce::uint8) kCcClipHi, (juce::uint8) ((clip >> 7) & 0x7f) });
     out.push_back ({ 0xB0, (juce::uint8) kCcClipLo, (juce::uint8) (clip & 0x7f) });
     out.push_back ({ 0x90, (juce::uint8) (voice & 0x7f), 127 });
@@ -206,7 +255,29 @@ void ClipPlayer::prepareToPlay (double r, int block)
     output.setSize (2, most, false, false, true);
 }
 
-void ClipPlayer::startVoice (int index, int clipIndex, juce::int64 micros)
+void ClipPlayer::setShape (Voice& v, const Shape& s) const
+{
+    v.shaped = ! s.plain();
+    v.gain = juce::Decibels::decibelsToGain ((float) s.gain / 100.0f, -200.0f);
+    v.shapeIn = (double) s.fadeIn * rate / 1.0e6;
+    v.shapeOut = (double) s.fadeOut * rate / 1.0e6;
+    v.length = (double) s.length * rate / 1.0e6;
+    v.at = (juce::int64) std::llround ((double) s.at * rate / 1.0e6);
+}
+
+float ClipPlayer::Voice::levelAt (juce::int64 sample) const
+{
+    if (! shaped)
+        return 1.0f;
+    float g = gain;
+    if (shapeIn > 0 && (double) sample < shapeIn)
+        g *= curve ((double) sample / shapeIn);
+    if (shapeOut > 0 && length - (double) sample < shapeOut)
+        g *= curve ((length - (double) sample) / shapeOut);
+    return g;
+}
+
+void ClipPlayer::startVoice (int index, int clipIndex, juce::int64 micros, const Shape& shape)
 {
     if (clipIndex >= (int) clips->list.size())
         return;
@@ -241,6 +312,9 @@ void ClipPlayer::startVoice (int index, int clipIndex, juce::int64 micros)
     v.fadeIn = micros > 0 ? fade : 0;
     v.fadeInLeft = v.fadeIn;
     v.fadeOutLeft = -1;
+    setShape (v, shape);
+    v.level = v.levelAt (v.at);
+    v.changeLeft = 0;
     for (auto& r : v.resample)
     {
         if (r == nullptr)
@@ -293,10 +367,13 @@ void ClipPlayer::render (Voice& v, juce::AudioBuffer<float>& out, int from, int 
     }
     for (int i = 0; i < count; ++i)
     {
-        float g = 1.0f;
+        float g = v.levelAt (v.at++);
+        if (v.changeLeft > 0)
+            g += (v.from - g) * (float) v.changeLeft-- / (float) fade;
+        v.level = g;
         if (v.fadeInLeft > 0)
         {
-            g = (float) (v.fadeIn - v.fadeInLeft) / (float) v.fadeIn;
+            g *= (float) (v.fadeIn - v.fadeInLeft) / (float) v.fadeIn;
             --v.fadeInLeft;
         }
         if (v.fadeOutLeft >= 0)
@@ -345,11 +422,23 @@ void ClipPlayer::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffe
             const int cc = m.getControllerNumber();
             if (cc == 120 || cc == 123)
                 endAll();
+            else if (cc == kCcReshape)
+            {
+                // The new shape comes in over a fade, from where the voice is now (clicks).
+                auto& v = voices[(size_t) m.getControllerValue()];
+                const auto shape = audioLatch.takeShape();
+                if (v.on)
+                {
+                    v.from = v.level;
+                    v.changeLeft = fade;
+                    setShape (v, shape);
+                }
+            }
             else
                 audioLatch.apply (cc, m.getControllerValue());
         }
         else if (m.isNoteOn())
-            startVoice (m.getNoteNumber(), audioLatch.clip, audioLatch.micros);
+            startVoice (m.getNoteNumber(), audioLatch.clip, audioLatch.micros, audioLatch.takeShape());
         else if (m.isNoteOff())
         {
             auto& v = voices[(size_t) m.getNoteNumber()];

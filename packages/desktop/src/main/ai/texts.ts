@@ -3,7 +3,7 @@
  * as compact text in English. Pure functions of the song, so they are tested without the app.
  * Notes themselves are formatted by the core (compact.ts).
  */
-import { type AudioClip, DYNAMIC_BANDS, clipShift, type Insert, automationSummary, busList, trackParts, laneLabel, insertName, kindName, paramDefs, paramText } from "@fourhands/core";
+import { type AudioClip, DYNAMIC_BANDS, clipShape, clipShift, type Insert, automationSummary, busList, trackParts, laneLabel, insertName, kindName, paramDefs, paramText } from "@fourhands/core";
 import { type EngineLevels, type EngineLoad, levelsReport } from "../../shared/mix.js";
 import { trackColorId } from "../../shared/track-colors.js";
 import {
@@ -224,16 +224,20 @@ export function clipsText(song: Song, list: readonly Part[]): string {
   return shown.join(", ") + (list.length > 12 ? ` and ${list.length - 12} more` : "");
 }
 
-/** A4a, A4b: a clip's own tempo and key, when they are known, and whether it follows the song's. */
+/** A4a, A4b, A2: a clip's own tempo and key, when they are known, whether it follows the song's, its volume and its fades. */
 function clipFitText(song: Song, p: Part): string {
   const a = p.audio!;
   const from = (x: AudioClip["bpmFrom"]) => ({ name: "from its name", heard: "heard by Four Hands", user: "set by the user", ai: "set by an AI", song: "taken from the song, nothing was heard" })[x ?? "user"];
   const by = clipShift(song, p);
   const semitones = `${by > 0 ? "+" : ""}${by} semitone${Math.abs(by) === 1 ? "" : "s"}`;
+  const shape = clipShape(song, p);
+  const fades = (["fadeIn", "fadeOut"] as const).flatMap((side) => (shape[side] ? [`${side === "fadeIn" ? "in" : "out"} over ${Math.round(shape[side] * 100) / 100} s`] : []));
   return [
     a.bpm === undefined ? "at its own speed" : `own tempo ${a.bpm} BPM, ${from(a.bpmFrom)}; ${a.follow ? "follows the song's tempo" : "at its own speed"}`,
     ...(a.keyFrom === "song" ? ["no clear key of its own, so the song's does not move it"] : a.key ? [`own key ${keyText(a.key)}, ${from(a.keyFrom)}${a.toKey ? "; fitted to the song's key" : ""}`] : []),
     ...(by || a.semitones ? [`sounds ${semitones} from its file${a.semitones ? ` (${a.semitones > 0 ? "+" : ""}${a.semitones} by hand)` : ""}`] : []),
+    ...(a.gain ? [`its own volume ${a.gain > 0 ? "+" : ""}${a.gain} dB`] : []),
+    ...(fades.length ? [`fades ${fades.join(" and ")}`] : []),
   ].join("; ");
 }
 

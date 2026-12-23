@@ -380,6 +380,15 @@ export interface AudioClip {
   toKey?: true;
   /** Semitones the user moves it by hand, on top of that. Absent: none. */
   semitones?: number;
+  /** A2: its own volume in dB, apart from its track's. Absent: 0. */
+  gain?: number;
+  /**
+   * How long it takes to come in from silence at its start and to go out at its end, in seconds as
+   * heard. Kept as the user put them: in a clip trimmed shorter they are fitted when read
+   * (`clipShape`), and come back when it grows again. Absent: none.
+   */
+  fadeIn?: number;
+  fadeOut?: number;
 }
 
 export type ClipFrom = "name" | "heard" | "user" | "ai" | "song";

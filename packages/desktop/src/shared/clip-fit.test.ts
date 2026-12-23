@@ -1,6 +1,6 @@
 import { SongDocument, USER, addClips, addTrack, emptySong, setSongProperties } from "@fourhands/core";
 import { describe, expect, it } from "vitest";
-import { fitsWanted, isFittedFile, tempoForSong, tempoInName } from "./clip-fit.js";
+import { fitsWanted, formatGain, formatSeconds, isFittedFile, tempoForSong, tempoInName, typedNumber } from "./clip-fit.js";
 
 describe("clips at the song's tempo (A4a)", () => {
   it("reads the tempo in a file's name, and nothing that is not one", () => {
@@ -48,5 +48,14 @@ describe("clips at the song's tempo (A4a)", () => {
       ["bbbb-t12000000.wav", "bbbb.wav"],
     ]);
     expect(wanted.every((w) => isFittedFile(w.name) && !isFittedFile(w.file))).toBe(true);
+  });
+});
+
+describe("a clip's volume and fades as text (A2)", () => {
+  it("are written with their sign and the language's comma, and read as people type them", () => {
+    expect([4.5, -3, 0, 0.04].map((x) => formatGain(x, "es"))).toEqual(["+4,5", "−3", "0", "0"]);
+    expect([4, 0.25, 0, 12.346].map((x) => formatSeconds(x, "en"))).toEqual(["4.0", "0.25", "0", "12.35"]);
+    expect(["+4,5", "−3 dB", "2 s", "", "1.5"].map(typedNumber)).toEqual([4.5, -3, 2, 0, 1.5]);
+    expect(["alto", "1,2,3", "-"].map(typedNumber)).toEqual([null, null, null]);
   });
 });

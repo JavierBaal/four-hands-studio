@@ -4,8 +4,8 @@
  * closes with Esc or its arrow.
  */
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { CLIP_BPM_MAX, CLIP_BPM_MIN, CLIP_SEMITONES, type KeySignature, type Part, type Track, bpmAt, clipWarp, isAudioTrack, keyAt, keyShift, trackParts } from "@fourhands/core";
-import { formatBpm, signed, tempoForSong } from "../../shared/clip-fit.js";
+import { CLIP_BPM_MAX, CLIP_BPM_MIN, CLIP_GAIN_MAX, CLIP_GAIN_MIN, CLIP_SEMITONES, type KeySignature, type Part, type Track, bpmAt, clipShape, clipWarp, isAudioTrack, keyAt, keyShift, trackParts } from "@fourhands/core";
+import { formatBpm, formatGain, formatSeconds, signed, tempoForSong, typedNumber } from "../../shared/clip-fit.js";
 import { keyName } from "../music.js";
 import type { AudioLayer } from "../audio-layer.js";
 import { activeTrack, useActions, useApp, useSong, useView } from "../context.js";
@@ -333,8 +333,9 @@ function ClipCard({ audio, own }: { audio: AudioLayer; own: readonly Part[] }) {
     <div className="clipfit">
       <p className="ah">{parts.length > 1 ? t("fitClips", { n: parts.length }) : t("fitClip")}</p>
       <div className="card">
-        <div className="tcclipname">{parts.length > 1 ? parts.map((p) => p.name).join(", ") : one.part.name}</div>
-        <div className="fitrow">
+        <div className="tcclipname">{[...new Set(parts.map((p) => p.name))].join(", ")}</div>
+        <ShapeRows parts={parts} />
+        <div className="fitrow fitnext">
           <label htmlFor="fit-tempo">{t("fitTempo")}</label>
           <span className="fitfield">
             <input
@@ -431,6 +432,70 @@ function ClipCard({ audio, own }: { audio: AudioLayer; own: readonly Part[] }) {
         </div>
       </div>
     </div>
+  );
+}
+
+/** A2 (ESTUDIO_PISTAS_AUDIO.md, 15): the chosen clips' own volume and their fades, to type them. */
+function ShapeRows({ parts }: { parts: readonly Part[] }) {
+  const { t, lang } = useApp();
+  const actions = useActions();
+  const song = useSong();
+  const now = parts.map((p) => clipShape(song, p));
+  const [typed, setTyped] = useState<{ what: "gain" | "fadeIn" | "fadeOut"; text: string } | null>(null);
+  const ids = parts.map((p) => p.id).join(",");
+  useEffect(() => setTyped(null), [ids]);
+  const show = (what: "gain" | "fadeIn" | "fadeOut", value: number) => (what === "gain" ? formatGain(value, lang) : formatSeconds(value, lang));
+  const commit = (what: "gain" | "fadeIn" | "fadeOut") => {
+    const text = typed?.what === what ? typed.text : null;
+    if (text === null) return;
+    setTyped(null);
+    const n = typedNumber(text);
+    // What is there already, or not a number: it stays as it was.
+    if (n === null || now.every((s) => show(what, s[what]) === text.trim())) return;
+    actions.setClipShape(
+      parts.map((p, i) => {
+        const s = now[i]!;
+        if (what === "gain") return { id: p.id, gain: Math.max(CLIP_GAIN_MIN, Math.min(CLIP_GAIN_MAX, Math.round(n * 10) / 10)) };
+        // As long as the clip lets it, up to its other fade.
+        const other = what === "fadeIn" ? s.fadeOut : s.fadeIn;
+        const fade = Math.floor(Math.max(0, Math.min(n, s.seconds - other)) * 1000) / 1000;
+        return what === "fadeIn" ? { id: p.id, fadeIn: fade, fadeOut: other } : { id: p.id, fadeIn: other, fadeOut: fade };
+      }),
+      what,
+    );
+  };
+  const row = (what: "gain" | "fadeIn" | "fadeOut", label: string, tip: string, unit: string) => {
+    const texts = now.map((s) => show(what, s[what]));
+    const same = texts.every((x) => x === texts[0]);
+    return (
+      <div className="fitrow" title={tip}>
+        <label htmlFor={`clip-${what}`}>{label}</label>
+        <span className="fitfield">
+          <input
+            id={`clip-${what}`}
+            className="mono"
+            inputMode="decimal"
+            value={typed?.what === what ? typed.text : same ? texts[0] : ""}
+            placeholder={same ? "" : t("fitMixed")}
+            onFocus={(e) => e.currentTarget.select()}
+            onChange={(e) => setTyped({ what, text: e.currentTarget.value })}
+            onBlur={() => commit(what)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") commit(what);
+              if (e.key === "Escape") setTyped(null);
+            }}
+          />
+          <span className="fitunit">{unit}</span>
+        </span>
+      </div>
+    );
+  };
+  return (
+    <>
+      {row("gain", t("clipGain"), t("clipGainTip"), "dB")}
+      {row("fadeIn", t("clipFadeIn"), t("clipFadeTip"), t("clipSeconds"))}
+      {row("fadeOut", t("clipFadeOut"), t("clipFadeTip"), t("clipSeconds"))}
+    </>
   );
 }
 

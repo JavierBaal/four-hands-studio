@@ -8,7 +8,7 @@ import { Rail } from "./components/ActivityPanel.js";
 import { SidePanel } from "./components/SidePanel.js";
 import { AiCompareBar, AiProposalBar, AiWritingBar } from "./components/AiPresence.js";
 import { Arrangement } from "./components/Arrangement.js";
-import { ContextMenu, QuantizeDialog } from "./components/Menus.js";
+import { ContextMenu, QuantizeDialog, RepeatDialog } from "./components/Menus.js";
 import { RollArea } from "./components/RollArea.js";
 import { RollToolbar } from "./components/RollToolbar.js";
 import { TopBar } from "./components/TopBar.js";
@@ -534,6 +534,7 @@ export function App({ audio, onEditor }: AppProps) {
       <AiCompareBar audio={audio} />
       {overlayMenus.menu && <ContextMenu {...overlayMenus.menu} onClose={() => editor.closeMenus()} />}
       {overlayMenus.quantizeDialog && <QuantizeDialog editor={editor} {...overlayMenus.quantizeDialog} />}
+      <RepeatDialog />
       <Mixer />
       <EffectWindow audio={audio} />
       <Settings audio={audio} />

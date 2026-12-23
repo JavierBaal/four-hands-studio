@@ -10,6 +10,9 @@
 //
 //   CC 102..106  the offset in the file, in microseconds, seven bits each (most significant first)
 //   CC 107, 108  which clip of the track (14 bits)
+//   CC 109       the number just given in 102..106 is not the offset but a value of the clip's shape
+//                (its volume and its fades, `Shape`); it goes with the next note-on, and only with it
+//   CC 110       the shape just given is for a voice that is already sounding (the value says which)
 //   note-on      starts it on voice `note` at that offset; note-off ends that voice (a 5 ms fade)
 //   CC 120, 123  every voice ends
 //
@@ -25,6 +28,7 @@
 #include <array>
 #include <atomic>
 #include <memory>
+#include <utility>
 #include <vector>
 
 namespace fh
@@ -42,6 +46,25 @@ public:
     /** The sequencer placed `message` for this player (its thread, under the engine's lock): announce starts. */
     void scheduled (const juce::MidiMessage& message);
 
+    /**
+     * A clip's volume and fades (ESTUDIO_PISTAS_AUDIO.md, 15, A2; core's `clipShape`), and where in
+     * the clip its voice is: what it sounds like at any sample comes from here alone, so a start
+     * in the middle of a fade needs nothing else. Times in microseconds as heard.
+     */
+    struct Shape
+    {
+        int gain = 0;                // hundredths of a dB
+        juce::int64 fadeIn = 0, fadeOut = 0;
+        juce::int64 length = 0;      // of the whole clip: its fade out ends there
+        juce::int64 at = 0;          // into the clip, at the start
+        bool plain() const { return gain == 0 && fadeIn == 0 && fadeOut == 0; }
+        bool soundsAs (const Shape& o) const { return gain == o.gain && fadeIn == o.fadeIn && fadeOut == o.fadeOut && (fadeOut == 0 || length == o.length); }
+    };
+    /** The messages that give the next start its shape (none for a plain one). */
+    static std::vector<std::array<juce::uint8, 3>> shapeMessages (const Shape& shape);
+    /** The messages that give a voice already sounding another shape. */
+    static std::vector<std::array<juce::uint8, 3>> reshapeMessages (const Shape& shape, int voice);
+
     /** The three-byte messages that start clip `clip` at `offsetSeconds` into its file on `voice`. */
     static std::vector<std::array<juce::uint8, 3>> startMessages (int clip, double offsetSeconds, int voice);
     static std::array<juce::uint8, 3> stopMessage (int voice);
@@ -51,6 +74,9 @@ public:
     {
         juce::int64 micros = 0;
         int clip = 0;
+        Shape shape;
+        /** The shape given for the start (or the voice) that takes it; the next one has none. */
+        Shape takeShape() { return std::exchange (shape, Shape {}); }
         void apply (int cc, int value);
     };
 
@@ -115,6 +141,15 @@ private:
         int fadeIn = 0, fadeInLeft = 0;     // samples
         int fadeOutLeft = -1;               // -1: not ending
         bool first = true;                  // its first read (a start late from disk)
+        // Its clip's shape, in the device's samples.
+        float gain = 1.0f;
+        double shapeIn = 0, shapeOut = 0, length = 0;
+        juce::int64 at = 0;                 // into the clip
+        bool shaped = false;
+        float level = 1.0f;                 // the last one it played at
+        float from = 1.0f;                  // the one it had when its shape changed, left behind over a fade
+        int changeLeft = 0;
+        float levelAt (juce::int64 sample) const;
         std::unique_ptr<juce::Interpolators::Lagrange> resample[2];
     };
     struct Prime
@@ -127,7 +162,8 @@ private:
 
     int useTimeSlice() override;
     void render (Voice& v, juce::AudioBuffer<float>& out, int from, int count);
-    void startVoice (int voice, int clip, juce::int64 micros);
+    void startVoice (int voice, int clip, juce::int64 micros, const Shape& shape);
+    void setShape (Voice& v, const Shape& shape) const;
     void endAll();
 
     // The clips, swapped whole by setClips. The audio thread holds `swap` for its whole block;

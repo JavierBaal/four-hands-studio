@@ -2,8 +2,10 @@
  * Context menu (capture 07: 280 px, radius 10, 32 px rows, shortcuts in mono on the right) and
  * the quantize dialog, built with the same tokens.
  */
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { useApp } from "../context.js";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { REPEAT_MAX, repeatShifts } from "@fourhands/core";
+import { useActions, useApp, useSong } from "../context.js";
+import { barRange } from "../music.js";
 import type { Editor, MenuItem, QuantizeSettings } from "../editor.js";
 import type { GridValue } from "../roll/geometry.js";
 
@@ -106,5 +108,102 @@ export function QuantizeDialog({ editor, x, y }: { editor: Editor; x: number; y:
         </button>
       </div>
     </div>
+  );
+}
+
+/**
+ * «Repeat…» (A2, ESTUDIO_PISTAS_AUDIO.md, 15): how many times more. The arrangement shows the copies
+ * where they would go while it is open.
+ */
+export function RepeatDialog() {
+  const actions = useActions();
+  useSyncExternalStore(actions.subscribe, actions.getVersion);
+  const r = actions.repeating;
+  return r ? <RepeatCard key={r.ids.join()} ids={r.ids} times={r.times} x={r.x} y={r.y} /> : null;
+}
+
+function RepeatCard({ ids, times, x, y }: { ids: string[]; times: number; x: number; y: number }) {
+  const { t } = useApp();
+  const actions = useActions();
+  const song = useSong();
+  const [ref, pos] = useFit(x, y);
+  const [typed, setTyped] = useState<string | null>(null);
+  const parts = ids.flatMap((id) => song.parts?.[id] ?? []);
+  const gone = parts.length < ids.length;
+  useEffect(() => {
+    // The parts went while it was open (undone, or the AI took them away).
+    if (gone) actions.closeRepeat();
+  }, [gone]);
+  useEffect(() => {
+    const down = (e: PointerEvent) => {
+      if (!ref.current?.contains(e.target as Node)) actions.closeRepeat();
+    };
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.stopImmediatePropagation();
+      actions.closeRepeat();
+    };
+    window.addEventListener("pointerdown", down, true);
+    window.addEventListener("keydown", key, true);
+    return () => {
+      window.removeEventListener("pointerdown", down, true);
+      window.removeEventListener("keydown", key, true);
+    };
+  }, []);
+  if (gone) return null;
+  const start = Math.min(...parts.map((p) => p.start));
+  // Where one more copy would start is where the last one ends.
+  const end = start + repeatShifts(song, ids, times + 1).at(-1)!;
+  const step = (by: number) => {
+    setTyped(null);
+    actions.setRepeatTimes(times + by);
+  };
+  return (
+    <form
+      className="menu qdialog repeatcard"
+      ref={ref as unknown as React.RefObject<HTMLFormElement>}
+      role="dialog"
+      aria-label={t("partRepeat")}
+      style={pos}
+      onSubmit={(e) => {
+        e.preventDefault();
+        void actions.repeatParts();
+      }}
+    >
+      <div className="mhead">{parts.length > 1 ? t("repeatTitleMany", { n: parts.length }) : t("repeatTitle", { name: parts[0]!.name })}</div>
+      <label className="qrow">
+        <span>{t("repeatTimes")}</span>
+        <span className="fitfield">
+          <button type="button" className="btn" aria-label={t("repeatLess")} title={t("repeatLess")} disabled={times <= 1} onClick={() => step(-1)}>
+            −
+          </button>
+          <input
+            className="mono"
+            inputMode="numeric"
+            autoFocus
+            value={typed ?? String(times)}
+            onFocus={(e) => e.currentTarget.select()}
+            onChange={(e) => {
+              const text = e.currentTarget.value.replace(/\D/g, "").slice(0, 2);
+              setTyped(text);
+              if (Number(text)) actions.setRepeatTimes(Number(text));
+            }}
+            onBlur={() => setTyped(null)}
+          />
+          <button type="button" className="btn" aria-label={t("repeatMore")} title={t("repeatMore")} disabled={times >= REPEAT_MAX} onClick={() => step(1)}>
+            +
+          </button>
+        </span>
+      </label>
+      <p className="repeatbars">{t("repeatBars", { bars: barRange(song.meter, start, end) })}</p>
+      <div className="qbtns">
+        <button type="button" className="btn" onClick={() => actions.closeRepeat()}>
+          {t("cancel")}
+        </button>
+        <button type="submit" className="btn pri">
+          {t("repeatDo")}
+        </button>
+      </div>
+    </form>
   );
 }

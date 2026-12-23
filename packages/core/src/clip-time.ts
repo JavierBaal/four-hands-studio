@@ -43,6 +43,38 @@ export function clipTickAt(song: Song, clip: PlacedClip, second: number): number
   return tickAtSeconds(song, secondsAt(song, start) + second - audio.offset);
 }
 
+/** How long a clip is heard, in seconds: from its start to its end, at the song's tempo there. */
+export function clipHeardSeconds(song: Song, part: Pick<Part, "start" | "end">): number {
+  return secondsAt(song, part.end) - secondsAt(song, part.start);
+}
+
+/** A clip's volume (dB) and its fades (seconds as heard), as they sound. */
+export interface ClipShape {
+  gain: number;
+  fadeIn: number;
+  fadeOut: number;
+  /** How long the clip is heard. */
+  seconds: number;
+}
+
+/**
+ * A2 (ESTUDIO_PISTAS_AUDIO.md, 15): how a clip comes in, how loud it is and how it goes out. The two
+ * fades never overlap: in a clip that has become shorter than them (trimmed, covered, a faster
+ * song) both shrink by the same.
+ */
+export function clipShape(song: Song, part: Pick<Part, "start" | "end" | "audio">): ClipShape {
+  const seconds = clipHeardSeconds(song, part);
+  const { gain = 0, fadeIn = 0, fadeOut = 0 } = part.audio ?? {};
+  const by = fadeIn + fadeOut > seconds ? seconds / (fadeIn + fadeOut) : 1;
+  return { gain, fadeIn: fadeIn * by, fadeOut: fadeOut * by, seconds };
+}
+
+/** How loud a clip is `at` seconds after its start, 0 to 1 times its volume: the engine's curve (ClipPlayer.cpp). */
+export function fadeLevel(shape: ClipShape, at: number): number {
+  const curve = (x: number) => Math.sin((Math.PI / 2) * Math.max(0, Math.min(1, x)));
+  return (shape.fadeIn > 0 ? curve(at / shape.fadeIn) : 1) * (shape.fadeOut > 0 ? curve((shape.seconds - at) / shape.fadeOut) : 1);
+}
+
 /**
  * Semitones from audio in `from` to a song in `to`: the ones that make their seven notes the same,
  * the short way round (six at most, and then down). With both major or both minor that takes one

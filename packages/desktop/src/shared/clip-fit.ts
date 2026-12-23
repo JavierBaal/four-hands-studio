@@ -84,6 +84,27 @@ export interface FileFacts {
 /** "−2", "+3", "0", with the minus sign of a number. */
 export const signed = (n: number): string => (n > 0 ? `+${n}` : n < 0 ? `−${-n}` : "0");
 
+const inWords = (text: string, lang: "es" | "en"): string => (lang === "es" ? text.replace(".", ",") : text);
+
+/** A clip's volume, "+4,5", "−3", "0": a tenth of a dB, with its sign. */
+export function formatGain(db: number, lang: "es" | "en"): string {
+  const n = Math.round(db * 10) / 10;
+  return inWords(signed(n), lang);
+}
+
+/** A fade's length, "4,0", "0,25", "0": to the hundredth, with one decimal at least. */
+export function formatSeconds(seconds: number, lang: "es" | "en"): string {
+  const n = Math.round(seconds * 100) / 100;
+  return n ? inWords(Number.isInteger(n * 10) ? n.toFixed(1) : n.toFixed(2), lang) : "0";
+}
+
+/** A number as people type it: "4,5", "+4.5", "−3", "3 dB", "2 s". Null when it is not one; nothing typed is 0. */
+export function typedNumber(text: string): number | null {
+  const t = text.trim().replace(/\s*(db|s|seg)$/i, "").replace("−", "-").replace(",", ".");
+  if (!t) return 0;
+  return /^[-+]?(\d+(\.\d*)?|\.\d+)$/.test(t) ? Number(t) : null;
+}
+
 /**
  * The tempo a file's name says ("Bass 90bpm.wav", "BPM_120 kick.wav"). A number on its own says it
  * too when the file lasts whole bars at it, as in the names of sample packs ("DS_145_drum_loop.wav",

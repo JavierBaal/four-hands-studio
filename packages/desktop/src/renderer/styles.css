@@ -603,6 +603,10 @@ input.inline.mixval { height: 16px; padding: 0 2px; font-size: 10px; text-align:
 .fitfield { display: inline-flex; align-items: center; gap: 4px; }
 .fitfield input { width: 52px; height: 26px; box-sizing: border-box; text-align: right; background: var(--bg-control); color: var(--text); border: 1px solid var(--line-control); border-radius: 6px; padding: 0 6px; font-size: 13px; }
 .fitfield select { height: 26px; background: var(--bg-control); color: var(--text); border: 1px solid var(--line-control); border-radius: 6px; padding: 0 4px; font: inherit; }
+.fitunit { width: 18px; color: var(--text-2); font-size: 12px; }
+.repeatcard .fitfield { margin-left: auto; }
+.repeatcard .fitfield input { width: 46px; text-align: center; }
+.repeatbars { margin: 0; color: var(--text-2); font-size: 12.5px; }
 .fitnum { min-width: 28px; text-align: center; }
 .fitfield .btn { height: 26px; min-width: 28px; padding: 0 6px; }
 .fitfrom { grid-column: 2; justify-self: end; color: var(--text-2); font-size: 11.5px; }

@@ -9,7 +9,7 @@
  * the audio does not slide; the right one, how much of it plays. Neither goes past the file.
  */
 import { CommandError, type Transaction } from "./document.js";
-import { CLIP_BPM_MAX, CLIP_BPM_MIN, clipSecondAt } from "./clip-time.js";
+import { CLIP_BPM_MAX, CLIP_BPM_MIN, clipHeardSeconds, clipSecondAt } from "./clip-time.js";
 import { type AudioClip, type ClipFrom, type KeySignature, type Part, type Song, isAudioTrack } from "./model.js";
 import { trackParts } from "./parts-normalize.js";
 import { clipNaturalEnd } from "./clip-ends.js";
@@ -108,6 +108,47 @@ export function setClipFit(tx: Transaction, ids: readonly string[], fit: ClipFit
   }
 }
 
+/** A clip's own volume goes from here to here, in dB. */
+export const CLIP_GAIN_MIN = -24;
+export const CLIP_GAIN_MAX = 12;
+
+/** A2: the clips' own volume in dB and their fades in seconds; 0 takes them away. */
+export interface ClipShaping {
+  gain?: number;
+  fadeIn?: number;
+  fadeOut?: number;
+}
+export function setClipShape(tx: Transaction, ids: readonly string[], shape: ClipShaping): void {
+  check(ids.length > 0, "Give at least one clip");
+  const { gain } = shape;
+  check(gain === undefined || (Number.isFinite(gain) && gain >= CLIP_GAIN_MIN && gain <= CLIP_GAIN_MAX), `Invalid volume of an audio clip: ${gain} (${CLIP_GAIN_MIN} to ${CLIP_GAIN_MAX} dB)`);
+  for (const fade of [shape.fadeIn, shape.fadeOut]) check(fade === undefined || (Number.isFinite(fade) && fade >= 0), `Invalid fade of an audio clip: ${fade}`);
+  for (const id of ids) {
+    const part = tx.song.parts?.[id];
+    check(!!part?.audio, `Not an audio clip: ${id}`);
+    const next: AudioClip = { ...part.audio };
+    // A tenth of a dB and a millisecond: finer than anyone hears.
+    if (gain !== undefined) next.gain = Math.round(gain * 10) / 10;
+    if (shape.fadeIn !== undefined) next.fadeIn = Math.round(shape.fadeIn * 1000) / 1000;
+    if (shape.fadeOut !== undefined) next.fadeOut = Math.round(shape.fadeOut * 1000) / 1000;
+    if (shape.fadeIn !== undefined || shape.fadeOut !== undefined) {
+      const lasts = clipHeardSeconds(tx.song, part);
+      check((next.fadeIn ?? 0) + (next.fadeOut ?? 0) <= lasts + 0.002, `«${part.name}» lasts ${lasts.toFixed(2)} s: its fades do not fit in it (${next.fadeIn ?? 0} s in and ${next.fadeOut ?? 0} s out)`);
+    }
+    if (!next.gain) delete next.gain;
+    if (!next.fadeIn) delete next.fadeIn;
+    if (!next.fadeOut) delete next.fadeOut;
+    if (JSON.stringify(next) !== JSON.stringify(part.audio)) tx.set(["parts", id, "audio"], next);
+  }
+}
+
+/** A clip cut in two: the way in stays with the first half and the way out with the second. */
+export function withoutFade(audio: AudioClip, side: "fadeIn" | "fadeOut"): AudioClip {
+  const next = { ...audio };
+  delete next[side];
+  return next;
+}
+
 /** The name a clip shows: the file's, without its extension. */
 export function clipName(fileName: string): string {
   return fileName.replace(/\.[a-z0-9]{2,4}$/i, "").slice(0, 200) || fileName.slice(0, 200);
@@ -157,7 +198,7 @@ export function clipWithin(song: Song, before: Pick<Span, "start" | "audio">, st
   return { ...a, offset: o, seconds: micro(Math.min(seconds, a.length - o)) };
 }
 
-/** Sets a part's edges, and its clip with them when it has one. */
+/** Sets a part's edges, and its clip with them when it has one. Its fades stay: they go with its edges. */
 export function setSpan(tx: Transaction, id: string, before: Span, start: number, end: number): void {
   if (before.audio) {
     const clip = clipWithin(tx.song, before, start, end);
@@ -167,6 +208,18 @@ export function setSpan(tx: Transaction, id: string, before: Span, start: number
   if (end !== before.end) tx.set(["parts", id, "end"], end);
 }
 
+/**
+ * Leaves a part up to `at` and puts `tail` as what goes on from its own start: a cut, or something
+ * dropped on the part's middle. A clip's halves share its file and its volume, and each keeps the fade on its side.
+ */
+export function cutInTwo(tx: Transaction, id: string, before: Span, at: number, tail: Part): void {
+  if (before.audio) {
+    tail.audio = withoutFade(clipWithin(tx.song, before, tail.start, before.end), "fadeIn");
+    setSpan(tx, id, { ...before, audio: withoutFade(before.audio, "fadeOut") }, before.start, at);
+  } else setSpan(tx, id, before, before.start, at);
+  tx.set(["parts", tail.id], tail);
+}
+
 /** Room on an audio track for a stretch: clips under it are cut back, split or removed. */
 function cutClipsUnder(tx: Transaction, trackId: string, start: number, end: number): void {
   for (const p of trackParts(tx.song, trackId)) {
@@ -174,11 +227,8 @@ function cutClipsUnder(tx: Transaction, trackId: string, start: number, end: num
     const before = { start: p.start, end: p.end, audio: p.audio };
     if (p.start >= start && p.end <= end) tx.remove(["parts", p.id]);
     else if (p.start < start && p.end > end) {
-      setSpan(tx, p.id, before, before.start, start);
-      const id = tx.nextId("p");
-      const tail: Part = { id, trackId, start: end, end: before.end, name: p.name };
-      if (before.audio) tail.audio = clipWithin(tx.song, before, end, before.end);
-      tx.set(["parts", id], tail);
+      const tail: Part = { id: tx.nextId("p"), trackId, start: end, end: before.end, name: p.name };
+      cutInTwo(tx, p.id, before, start, tail);
     } else if (p.start < start) setSpan(tx, p.id, before, before.start, start);
     else setSpan(tx, p.id, before, end, before.end);
   }

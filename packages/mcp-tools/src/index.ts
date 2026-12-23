@@ -15,7 +15,7 @@
 import { z } from "zod";
 
 /** Bumped whenever a tool, its parameters or its meaning changes. The app refuses other bridges. */
-export const TOOLS_VERSION = 36;
+export const TOOLS_VERSION = 37;
 
 /**
  * Track colours by name (H3.2). The app's palette (desktop/src/shared/track-colors.ts) has the same
@@ -236,14 +236,16 @@ export const TOOLS: readonly ToolDefinition[] = [
   },
   {
     name: "set_clip",
-    title: "Set a clip's tempo and key",
+    title: "Set an audio clip",
     description:
-      "An audio clip's own tempo and key, and whether it goes with the song's (the switches «Seguir el tempo» and «Ajustar a la tonalidad» in its track's card). " +
+      "An audio clip's own tempo and key, whether it goes with the song's (the switches «Seguir el tempo» and «Ajustar a la tonalidad» in its track's card), its own volume and its fades. " +
       "With follow_tempo it is stretched without changing its pitch so that its beats stay on the song's, whatever the tempo and its changes; without it, it keeps its own speed and moves apart from the notes when the tempo changes. " +
       "With fit_key the whole audio goes up or down, never more than six semitones, to the notes of the song's key where the clip starts: from B minor to A minor, two down. It does not turn major into minor: audio in the other mode goes to the relative (E major in a song in D minor goes to F major). 'semitones' moves it by hand on top of that. " +
       "Its start and what it plays of its file do not change; following the tempo moves its end. " +
       "'bpm' and 'key' are the ones the audio was recorded in, not the ones you want: leave them out and Four Hands uses what the user said of that file before, what its name says or what it hears in it, and the answer says which. It can hear half or double the tempo, or the relative key (which moves it the same). If it hears no beat (a voice, a pad) or no clear key (drums need none), give it yourself: the one of the recording's other tracks, or ask the user. " +
       "Stems of one recording share their tempo and key: pass them together. " +
+      "'gain_db' is the clip's volume on top of its track's fader, to even out one phrase or one take without touching the rest of the track; the whole track's level is set_mix's. " +
+      "'fade_in' and 'fade_out' are seconds as heard, a smooth curve from and to silence; the two together fit in the clip. They sound at once, with nothing to wait for. " +
       "Moving audio more than two or three semitones is noticeable, above all in voices: say so when it happens. " +
       "The app needs some seconds per minute of audio to adjust a clip, which is silent until then and shows how far it is; you do not wait for it, and it is not a reason to call again.",
     inputSchema: {
@@ -254,6 +256,9 @@ export const TOOLS: readonly ToolDefinition[] = [
       fit_key: z.boolean().optional().describe("true: it goes to the song's key; false: it stays in its own"),
       key: z.string().max(40).optional().describe("The audio's own key, when you know it: 'B minor', 'Eb major'"),
       semitones: z.number().int().min(-12).max(12).optional().describe("Semitones by hand, on top of the key; 0 for none"),
+      gain_db: z.number().min(-24).max(12).optional().describe("The clip's own volume in dB, apart from its track's; 0 leaves the audio as it is"),
+      fade_in: z.number().min(0).max(3600).optional().describe("Seconds from silence at its start; 0 for none"),
+      fade_out: z.number().min(0).max(3600).optional().describe("Seconds to silence at its end; 0 for none"),
     },
     annotations: write,
   },
