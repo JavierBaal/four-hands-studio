@@ -44,6 +44,8 @@ interface Meta {
   channels: number;
   /** The tempo heard in it, once it has been listened to (null: no beat). */
   heard?: HeardInFile | null;
+  /** The tempo the user says it has. */
+  said?: number | undefined;
 }
 
 /** The first 16 hex digits of the SHA-256 of a file's content: its name in the audio folder. */
@@ -65,23 +67,58 @@ export class AudioLibrary {
     private readonly listen: TempoJob = async () => null,
   ) {}
 
-  /** A file's own tempo: what `name` says, or what is heard in it (once: it is kept beside it). */
+  /**
+   * A file's own tempo: what the user said it is, in any song; if not, what `name` says; if not,
+   * what is heard in it (listened to once: all of it is kept beside the file).
+   */
   async tempo(file: string, name: string): Promise<FileTempo | null> {
-    const named = tempoInName(name);
-    if (named !== null) return { bpm: named, from: "name", loop: true };
     if (!this.has(file)) return null;
     const id = path.basename(file, ".wav");
-    const meta = await this.readMeta(id);
-    let heard = meta?.heard;
+    const said = await this.saidTempo(id);
+    const named = tempoInName(name);
+    if (named !== null) return said === undefined ? { bpm: named, from: "name", loop: true } : { bpm: said, from: "user", loop: true };
+    await this.notes;
+    let heard = (await this.readMeta(id))?.heard;
     if (heard === undefined) {
       try {
         heard = await this.listen(this.wavPath(file));
       } catch {
-        return null;
+        heard = undefined;
       }
-      if (meta) await fs.promises.writeFile(this.metaPath(id), JSON.stringify({ ...meta, heard }, null, 2)).catch(() => {});
+      if (heard !== undefined) await this.note(id, { heard });
     }
+    if (said !== undefined) return { bpm: said, from: "user", loop: heard?.loop ?? false };
     return heard ? { ...heard, from: "heard" } : null;
+  }
+
+  /** The user set a file's tempo; null: they took it back, and it has the one it had before. */
+  say(file: string, bpm: number | null): void {
+    const id = path.basename(file, ".wav");
+    // The one from before this run, so taking it back does not lose it.
+    if (!this.before.has(id)) this.before.set(id, this.readMeta(id).then((m) => m?.said));
+    const next = bpm === null ? this.before.get(id)! : Promise.resolve(bpm);
+    this.said.set(id, next);
+    void next.then((said) => this.note(id, { said }));
+  }
+  private readonly before = new Map<string, Promise<number | undefined>>();
+  private readonly said = new Map<string, Promise<number | undefined>>();
+
+  private async saidTempo(id: string): Promise<number | undefined> {
+    const now = this.said.get(id);
+    return now ? now : (await this.readMeta(id))?.said;
+  }
+
+  /** Adds to what is kept of a file, one change after another: two at once would lose one. */
+  private note(id: string, change: Partial<Meta>): Promise<void> {
+    return (this.notes = this.notes.then(async () => {
+      const meta = await this.readMeta(id);
+      if (meta) await fs.promises.writeFile(this.metaPath(id), JSON.stringify({ ...meta, ...change }, null, 2)).catch(() => {});
+    }));
+  }
+  private notes: Promise<void> = Promise.resolve();
+  /** Everything noted so far is on disk. */
+  settled(): Promise<void> {
+    return this.notes;
   }
 
   /** What `add` says of a file, with its tempo. */

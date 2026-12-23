@@ -4,7 +4,7 @@
  * sides name that copy the same way, from the file and the stretch it needs, so a plan built before
  * the copy exists is already right: the clip is silent until it arrives.
  */
-import { type ClipWarp, type Part, type Song, clipWarp, isAudioTrack } from "@fourhands/core";
+import { CLIP_BPM_MAX, CLIP_BPM_MIN, type ClipWarp, type Part, type Song, clipWarp, isAudioTrack } from "@fourhands/core";
 
 /** The name of a file's stretched copy, in the audio folder's own subfolder. */
 export function fittedFile(file: string, key: string): string {
@@ -42,12 +42,29 @@ export function fitsWanted(song: Song): FitWanted[] {
 /** How a copy is. One that is not in the list has not been asked for yet. */
 export type FitState = { state: "working"; done: number } | { state: "ready" } | { state: "failed"; error: string };
 
-/** A file's own tempo as Four Hands takes it: its name's, or what it hears in it. */
+/** A file's own tempo as Four Hands takes it: the one the user gave it, its name's, or what it hears in it. */
 export interface FileTempo {
   bpm: number;
-  from: "name" | "heard";
+  from: "user" | "name" | "heard";
   /** A loop: its name says its tempo, or it lasts whole bars. It starts following the song's. */
   loop: boolean;
+}
+
+/**
+ * A file's tempo for a song that goes at `song` BPM there. A beat heard at 75 may be counted at 150
+ * (Fran's voices, 23/12/2026): both are true of the sound, and taking the wrong one would play the
+ * clip at double or half speed. So what is only heard is halved or doubled when that brings it close
+ * to the song's tempo, and it was not closer already; what the user or the file's name says stays.
+ * Close is a third of an octave (26 %): a 106 BPM piano in a song taken down to 72 is still at 106,
+ * and is slowed down, as meant.
+ */
+const CLOSE = 1 / 3;
+export function tempoForSong(tempo: FileTempo, song: number): FileTempo {
+  if (tempo.from !== "heard") return tempo;
+  const far = (bpm: number) => Math.abs(Math.log2(bpm / song));
+  const other = [tempo.bpm / 2, tempo.bpm * 2].find((b) => b >= CLIP_BPM_MIN && b <= CLIP_BPM_MAX && far(b) < CLOSE && far(b) < far(tempo.bpm));
+  const bpm = other ?? tempo.bpm;
+  return { ...tempo, bpm: Math.round(bpm * 1000) / 1000 };
 }
 
 /** "105,5": to the hundredth, without zeros that say nothing. */

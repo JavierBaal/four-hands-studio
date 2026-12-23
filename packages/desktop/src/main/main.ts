@@ -36,6 +36,7 @@ import { type ExportDeps, ExportJob } from "./export/job.js";
 import { ReferenceLibraryFile } from "./reference-library.js";
 import { ReferencesController } from "./references.js";
 import { AudioFitter, type StretchJob } from "./audio-fitter.js";
+import { TempoMemory } from "./tempo/tempo-memory.js";
 import { AudioLibrary, type ImportJob, type TempoJob, isAudioPath } from "./audio-library.js";
 import { type FitWanted, isFittedFile } from "../shared/clip-fit.js";
 import { measureRender } from "./export/measure.js";
@@ -301,6 +302,9 @@ const audioJob: ImportJob = async (source, wav, peaks, progress) => {
 let audioLib: AudioLibrary | null = null;
 const audioLibrary = () => (audioLib ??= new AudioLibrary(audioDir(), audioJob, hearTempo));
 
+/** A4a: the tempos the user gives their audio, kept with the files. */
+const tempoMemory = new TempoMemory({ say: (file, bpm) => audioLibrary().say(file, bpm) });
+
 /** A4a: the tempo of a file, heard on a thread of its own. */
 const hearTempo: TempoJob = (wav) =>
   new Promise((resolve, reject) => {
@@ -547,6 +551,8 @@ function sessionOptions(): SessionOptions {
     untitledName: t("untitled"),
     onPatch: (m) => {
       win?.webContents.send(CH.patch, m);
+      // A4a: a tempo the user gave an audio (or took back) is kept with its file.
+      if (songs) tempoMemory.look(songs.document.song, songs.document);
       // F2.4, second part: the song's reference changed (by the user, the AI or undo).
       const now = JSON.stringify(songs?.snapshot().song.references ?? null);
       if (now !== lastReferences) {
@@ -565,6 +571,8 @@ function sessionOptions(): SessionOptions {
     },
     onReload: () => {
       win?.webContents.send(CH.reload);
+      // As it opens, so the first tempo typed in it counts as a change.
+      if (songs) tempoMemory.look(songs.document.song, songs.document);
       updateTitle();
       if (songs) writeSettings({ lastFile: songs.path });
       desk?.songChanged();
@@ -1668,6 +1676,7 @@ app.whenReady().then(async () => {
     songs = await SongSession.createNew(sessionOptions());
   }
   writeSettings({ lastFile: songs.path });
+  tempoMemory.look(songs.document.song, songs.document);
   await startAi();
   // A5b: a long reading cut short by closing the app leaves over a gigabyte behind.
   removeLeftovers();

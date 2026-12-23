@@ -227,7 +227,7 @@ export function clipsText(song: Song, list: readonly Part[]): string {
 /** A4a: a clip's own tempo, when it is known, and whether it follows the song's. */
 function clipTempoText(a: AudioClip): string {
   if (a.bpm === undefined) return "; at its own speed";
-  const from = { name: "from its name", heard: "heard by Four Hands", user: "set by the user", ai: "set by an AI" }[a.bpmFrom ?? "user"];
+  const from = { name: "from its name", heard: "heard by Four Hands", user: "set by the user", ai: "set by an AI", song: "taken from the song, no beat was heard in it" }[a.bpmFrom ?? "user"];
   return `; own tempo ${a.bpm} BPM, ${from}; ${a.follow ? "follows the song's tempo" : "at its own speed"}`;
 }
 

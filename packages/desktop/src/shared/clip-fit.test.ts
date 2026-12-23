@@ -1,6 +1,6 @@
 import { SongDocument, USER, addClips, addTrack, emptySong, setSongProperties } from "@fourhands/core";
 import { describe, expect, it } from "vitest";
-import { fitsWanted, isFittedFile, tempoInName } from "./clip-fit.js";
+import { fitsWanted, isFittedFile, tempoForSong, tempoInName } from "./clip-fit.js";
 
 describe("clips at the song's tempo (A4a)", () => {
   it("reads the tempo in a file's name, and nothing that is not one", () => {
@@ -11,6 +11,15 @@ describe("clips at the song's tempo (A4a)", () => {
     expect(tempoInName("Toma 106.wav")).toBeNull();
     expect(tempoInName("1990bpm.wav")).toBeNull();
     expect(tempoInName("999 bpm.wav")).toBeNull();
+  });
+
+  it("counts a heard beat as the song does, never what the user or the name says (Fran's voices, 23/12/2026)", () => {
+    const heard = (bpm: number, song: number) => tempoForSong({ bpm, from: "heard", loop: false }, song).bpm;
+    expect([heard(75, 150), heard(75, 140), heard(75, 120)]).toEqual([150, 150, 150]);
+    expect([heard(75, 75), heard(75, 90), heard(150, 72)]).toEqual([75, 75, 75]);
+    // Slowing a song down is not counting its audio in another way.
+    expect([heard(106, 90), heard(106, 72), heard(106, 190)]).toEqual([106, 106, 212]);
+    for (const from of ["user", "name"] as const) expect(tempoForSong({ bpm: 75, from, loop: false }, 150).bpm).toBe(75);
   });
 
   it("asks for one copy per file and tempo, whatever the number of clips", () => {

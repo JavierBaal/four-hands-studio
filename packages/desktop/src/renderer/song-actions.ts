@@ -44,7 +44,7 @@ import { gridTicks, snapNearest } from "./roll/geometry.js";
 import type { Replica } from "./replica.js";
 import { SIZE, TRACK_PALETTE, trackColor, trackColorIndex } from "./theme.js";
 import { dbToVolume, formatDb, parseDb, parsePan, parseReverb, volumeToDb } from "../shared/mix.js";
-import { formatBpm } from "../shared/clip-fit.js";
+import { type FileTempo, formatBpm, tempoForSong } from "../shared/clip-fit.js";
 import { SILENCE_DB, type AutoPoint, laneValueAt, lanesOf, parseLaneKey } from "@fourhands/core";
 import { staticValue } from "../shared/automation.js";
 
@@ -483,7 +483,7 @@ export class SongActions {
       this.changed();
     }
     for (const a of added) if (!a.ok) this.say(this.t("audioNotAdded", { name: a.name, error: a.error }));
-    const ok: ClipFile[] = added.flatMap((a) => (a.ok ? [{ file: a.file, name: a.name, length: a.length, ...(a.tempo ? { bpm: a.tempo.bpm, bpmFrom: a.tempo.from, follow: a.tempo.loop } : {}) }] : []));
+    const ok: ClipFile[] = added.flatMap((a) => (a.ok ? [{ file: a.file, name: a.name, length: a.length, ...this.arrivesWith(a.tempo, tick) }] : []));
     if (!ok.length) return;
     if (onTrack) {
       const track = this.song.tracks[onTrack]!;
@@ -510,6 +510,17 @@ export class SongActions {
   /** «Pista de audio…» at the top of the add-track menu (A1), before the long list of sounds. */
   audioTrackItems(): MenuItem[] {
     return [{ label: this.t("audioAddTrack"), run: () => (this.editor.closeMenus(), void this.addAudio(null)) }, { separator: true }];
+  }
+
+  /**
+   * The tempo an audio is written with when it is added at `tick`. One that is only heard and does
+   * not follow yet is left out: the card proposes it by the song's tempo at each moment, which often
+   * is set after the audio comes in.
+   */
+  private arrivesWith(tempo: FileTempo | undefined, tick: number): Pick<ClipFile, "bpm" | "bpmFrom" | "follow"> {
+    if (!tempo || (tempo.from === "heard" && !tempo.loop)) return {};
+    const own = tempoForSong(tempo, bpmAt(this.song, tick));
+    return { bpm: own.bpm, bpmFrom: own.from, follow: own.loop };
   }
 
   /**

@@ -825,9 +825,13 @@ export class AudioLayer {
     return state.state === "ready" ? null : state;
   }
 
-  /** A file's own tempo, read once; undefined while it is being heard. */
+  /**
+   * A file's own tempo; undefined while it is being heard. Read once, and again when the user's own
+   * number for that file changes anywhere in the song (it is kept with the file, tempo-memory.ts).
+   */
   tempoOf(file: string, name: string): FileTempo | null | undefined {
-    const key = `${file}|${name}`;
+    const theirs = Object.values(this.replica.song.parts ?? {}).flatMap((p) => (p.audio?.file === file && p.audio.bpmFrom === "user" ? [p.audio.bpm] : []));
+    const key = `${file}|${name}|${theirs.join()}`;
     if (!this.tempoCache.has(key) && !this.tempoLoading.has(key)) {
       this.tempoLoading.add(key);
       void this.bridge.audioTempo(file, name).then((t) => {

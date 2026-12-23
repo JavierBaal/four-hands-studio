@@ -5,7 +5,7 @@
  */
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { CLIP_BPM_MAX, CLIP_BPM_MIN, type Part, type Track, bpmAt, clipWarp, isAudioTrack, trackParts } from "@fourhands/core";
-import { formatBpm } from "../../shared/clip-fit.js";
+import { formatBpm, tempoForSong } from "../../shared/clip-fit.js";
 import type { AudioLayer } from "../audio-layer.js";
 import { activeTrack, useActions, useApp, useSong, useView } from "../context.js";
 import { TRACK_PALETTE, trackColor, trackColorIndex } from "../theme.js";
@@ -247,8 +247,9 @@ function ClipFit({ audio, own }: { audio: AudioLayer; own: readonly Part[] }) {
     const a = p.audio!;
     const under = bpmAt(song, p.start);
     if (a.bpm !== undefined) return { part: p, bpm: a.bpm, from: a.bpmFrom ?? ("user" as const), under };
-    const file = audio.tempoOf(a.file, a.name);
-    if (file === undefined) return { part: p, bpm: null, from: null, under };
+    const known = audio.tempoOf(a.file, a.name);
+    if (known === undefined) return { part: p, bpm: null, from: null, under };
+    const file = known && tempoForSong(known, under);
     return file ? { part: p, bpm: file.bpm, from: file.from, under } : { part: p, bpm: Math.round(under * 100) / 100, from: "song" as const, under };
   });
   const hearing = clips.some((c) => c.bpm === null);
@@ -274,7 +275,7 @@ function ClipFit({ audio, own }: { audio: AudioLayer; own: readonly Part[] }) {
   const follow = (on: boolean) =>
     actions.setClipTempo(
       // What was only heard is written down now: the clip goes by it from here on.
-      clips.map((c) => (on ? { id: c.part.id, follow: true, ...(c.part.audio!.bpm === undefined ? { bpm: c.bpm!, ...(c.from === "heard" || c.from === "name" ? { bpmFrom: c.from } : {}) } : {}) } : { id: c.part.id, follow: false })),
+      clips.map((c) => (on ? { id: c.part.id, follow: true, ...(c.part.audio!.bpm === undefined ? { bpm: c.bpm!, bpmFrom: c.from! } : {}) } : { id: c.part.id, follow: false })),
     );
 
   // What following does to them, when it is the same for all.

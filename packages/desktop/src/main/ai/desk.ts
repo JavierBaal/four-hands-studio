@@ -21,7 +21,7 @@ import { levelsText } from "./texts.js";
 import { type AnalysisContext, mixReport, referenceReport } from "./listen.js";
 import type { ChannelAnalysis } from "../../shared/analysis.js";
 import { type LoudnessTarget, TARGETS } from "../../shared/analysis.js";
-import { CLIP_BPM_MAX, CLIP_BPM_MIN, type ClipTempo, SILENCE_DB, clipWarp, setClipTempo, automationOwners, kindName, laneLabel, laneText, lanesOf, shiftAutomation, writeAutomation, setAutomation } from "@fourhands/core";
+import { CLIP_BPM_MAX, CLIP_BPM_MIN, type ClipTempo, SILENCE_DB, clipWarp, setClipTempo, automationOwners, bpmAt, kindName, laneLabel, laneText, lanesOf, shiftAutomation, writeAutomation, setAutomation } from "@fourhands/core";
 import { staticValue } from "../../shared/automation.js";
 import { parsePan } from "../../shared/mix.js";
 import { type ChainTarget, type Insert, type InsertKind, type InsertSpec, DYNAMIC_BANDS, OWN_EFFECTS, OWN_KINDS, SIDECHAIN_KINDS, type Sidechain, addInsert, allInserts, chainOf, findInsert, insertName, moveInsert, paramDefs, paramText, removeInsert, updateInsert, parseParamValue, NOTE_VALUES } from "@fourhands/core";
@@ -114,7 +114,7 @@ import type { SongSession } from "../session.js";
 import type { EnginePlugin } from "../../shared/engine.js";
 import type { BankPreset } from "../../shared/soundbank-info.js";
 import { type LibraryCard, type LibraryStore, cardText, emptyCard, newCardId, parseKeyswitches, parseRange, parseResponse } from "../../shared/library-cards.js";
-import type { FileTempo } from "../../shared/clip-fit.js";
+import { type FileTempo, tempoForSong } from "../../shared/clip-fit.js";
 import { type NotesKind, type ReadNotesResult, type ReadTrack, isNotesKind } from "../../shared/heard.js";
 import { SkillError, type SkillSource, skillText, skillsFooter, skillsListText } from "./skills.js";
 import type { ExportResult, ExportedStems, StemRequest, WavQuality } from "../../shared/export.js";
@@ -2145,7 +2145,9 @@ export class AiDesk {
         const tempo: ClipTempo = { ...(follow === undefined ? {} : { follow }), ...(bpm === undefined ? {} : { bpm }) };
         if (follow && bpm === undefined && c.audio.bpm === undefined) {
           const file = await this.options.clipTempo?.(c.audio.file, c.audio.name);
-          if (file) Object.assign(tempo, { bpm: file.bpm, bpmFrom: file.from });
+          // What is heard may be half or double: the count nearest to the song's.
+          const own = file && tempoForSong(file, bpmAt(this.song, this.song.parts?.[c.id]?.start ?? 0));
+          if (own) Object.assign(tempo, { bpm: own.bpm, bpmFrom: own.from });
           else deaf.push(`${c.id} «${c.name}»`);
         }
         changes.push({ id: c.id, tempo });
