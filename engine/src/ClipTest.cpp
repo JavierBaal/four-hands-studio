@@ -1,10 +1,11 @@
 // Four Hands Engine: the tests of the audio tracks' player (ClipPlayer.h; docs/audio-engine.md, 16).
 //
-//   --selftest also runs clipSelfTest() (codes 100 to 105); alone, --clip-test.
+//   --selftest also runs clipSelfTest() (codes 100 to 107); alone, --clip-test.
 //   --play-clips <folder> [seconds] [from]: the listening test on a real sound card (ClipTest.h).
 #include "ClipTest.h"
 
 #include "AudioImport.h"
+#include "AudioStretch.h"
 #include "ClipPlayer.h"
 #include "Engine.h"
 #include "Sequencer.h"
@@ -329,6 +330,89 @@ int clipSelfTest()
         {
             std::cout << "FAIL a FLAC file was not prepared as a WAV with its waveform" << std::endl;
             return 105;
+        }
+    }
+    // 106: a clip's file changes while the song plays (it finished adjusting to the tempo): it goes
+    // on from where the song is, at its point of the new file, with the next plan; and it still ends.
+    {
+        Rig r (1);
+        r.players[0]->setClips ({ dir.getChildFile ("not-yet.wav").getFullPathName() });
+        r.players[0]->setNonRealtime (true);
+        const auto start = r.engine.currentPosition();
+        std::vector<Sequencer::Event> ev;
+        addStart (ev, 0, 0.5, 0, 0.25, 0);
+        addStop (ev, 0, 3.0, 0);
+        r.seq.play (planOf (ev, 4.0), 0.0, 0.0);
+        r.run (1.5);
+        const bool silent = r.firstSound (start) < 0;
+        r.players[0]->setClips ({ ramp48.getFullPathName() });
+        r.seq.clipsChanged (0);
+        r.seq.update (planOf (ev, 4.0));
+        r.run (2.0);
+        // 2.5 in the song is 2.0 after the clip's start, and it starts 0.25 s into its file.
+        const auto off = std::abs (whereInRamp (r.at (start + sampleOf (2.5)), gain) - 2.25) * kRate;
+        const bool ends = std::abs (r.at (start + sampleOf (3.0) + fade)) < 1.0e-6f;
+        std::cout << "  a file that arrives while playing: silent before " << (silent ? "yes" : "no") << ", off by " << juce::String (off, 2) << " samples, ends "
+                  << (ends ? "yes" : "no") << std::endl;
+        if (! silent || off > 2.0 || ! ends)
+        {
+            std::cout << "FAIL a clip did not go on when its file changed" << std::endl;
+            return 106;
+        }
+    }
+
+    // 107: a file at another tempo (A4): clicks at 90 BPM, taken to 75 BPM and halfway to 120,
+    // fall where the map says, and the new file is as long as it says.
+    {
+        const auto clicks = dir.getChildFile ("clicks.wav");
+        const auto fitted = dir.getChildFile ("Ajustados").getChildFile ("clicks.wav");
+        constexpr double beat = 60.0 / 90.0;
+        constexpr int beats = 16;
+        writeWav (clicks, 44100.0, 2, beats * beat, [] (juce::int64 i, int) {
+            const double since = std::fmod ((double) i / 44100.0, beat);
+            return since < 0.05 ? (float) (0.8 * std::exp (-since * 120.0) * std::sin (2.0 * juce::MathConstants<double>::pi * 1500.0 * since)) : 0.0f;
+        });
+        auto placed = [] (double b) { return b <= 8 ? b * 60.0 / 75.0 : 8 * 60.0 / 75.0 + (b - 8) * 60.0 / 120.0; };
+        std::vector<std::pair<double, double>> map;
+        for (int half = 0; half <= beats * 2; ++half)
+            map.push_back ({ half * 0.5 * beat, placed (half * 0.5) });
+        int calls = 0;
+        const auto began = juce::Time::getMillisecondCounterHiRes();
+        const auto done = stretchAudio (clicks, fitted, map, 0.0, false, [&] (double) { ++calls; return true; });
+        const auto took = (juce::Time::getMillisecondCounterHiRes() - began) / 1000.0;
+        juce::AudioFormatManager f;
+        f.registerBasicFormats();
+        std::unique_ptr<juce::AudioFormatReader> back (f.createReaderFor (fitted));
+        double worst = 0;
+        bool length = false;
+        if (back != nullptr)
+        {
+            length = back->lengthInSamples == (juce::int64) std::llround (placed (beats) * 44100.0);
+            juce::AudioBuffer<float> b (2, (int) back->lengthInSamples);
+            back->read (&b, 0, b.getNumSamples(), 0, true, true);
+            for (int k = 1; k < beats; ++k)
+            {
+                // The loudest moment near where the click belongs.
+                const int want = (int) std::lround (placed (k) * 44100.0);
+                int at = want;
+                float most = 0;
+                for (int i = juce::jmax (0, want - 8820); i < juce::jmin (b.getNumSamples(), want + 8820); ++i)
+                    if (const float v = std::abs (b.getSample (0, i)); v > most)
+                    {
+                        most = v;
+                        at = i;
+                    }
+                worst = juce::jmax (worst, most > 0.1f ? std::abs (at - want) / 44.1 : 1000.0);
+            }
+        }
+        const bool stops = stretchAudio (clicks, dir.getChildFile ("Ajustados").getChildFile ("no.wav"), map, 0.0, false, [] (double) { return false; }).error == "Cancelled"
+                           && ! dir.getChildFile ("Ajustados").getChildFile ("no.wav").exists();
+        std::cout << "  stretched: " << (done.error.isEmpty() ? "ok" : done.error) << ", clicks off by " << juce::String (worst, 1) << " ms at most, " << juce::String (beats * beat, 1)
+                  << " s of audio in " << juce::String (took, 1) << " s, cancels " << (stops ? "yes" : "no") << std::endl;
+        if (! done.error.isEmpty() || ! length || worst > 10.0 || calls == 0 || ! stops)
+        {
+            std::cout << "FAIL a file was not taken to another tempo" << std::endl;
+            return 107;
         }
     }
     dir.deleteRecursively();

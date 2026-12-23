@@ -1,5 +1,6 @@
 // Four Hands Engine: the sequencer (Sequencer.h; docs/audio-engine.md, 11).
 #include "Sequencer.h"
+#include "ClipPlayer.h"
 
 #include <algorithm>
 #include <cmath>
@@ -212,6 +213,7 @@ void Sequencer::play (std::shared_ptr<const Plan> next, double from, double star
     playId = id;
     plan = std::move (next);
     sounding.clear();
+    newClips.clear();
     anchors.clear();
     anchorAbs = engine.currentPosition() + (juce::int64) std::llround (juce::jmax (0.0, startDelay) * rate);
     anchorPlan = from;
@@ -273,12 +275,66 @@ void Sequencer::update (std::shared_ptr<const Plan> next)
             count = 0;
         }
     }
+    rejoinClips (now);
+}
+
+void Sequencer::clipsChanged (int slot)
+{
+    const juce::ScopedLock sl (lock);
+    if (playing)
+        newClips.insert (slot);
+}
+
+void Sequencer::rejoinClips (juce::int64 now)
+{
+    const double t = planAt (fedAbs);
+    for (const int slot : newClips)
+    {
+        // What each voice was last told before `t`: a start with its file and its place in it, or an end.
+        struct Said
+        {
+            const Event* start = nullptr;
+            int clip = 0;
+            juce::int64 micros = 0;
+        };
+        std::map<int, Said> voices;
+        ClipPlayer::Latch latch;
+        for (const auto& e : plan->events)
+        {
+            if (e.t >= t)
+                break;
+            if (e.slot != slot)
+                continue;
+            if ((e.data[0] & 0xf0) == 0xb0)
+                latch.apply (e.data[1], e.data[2]);
+            else if (isNoteOn (e))
+                voices[e.data[1]] = { &e, latch.clip, latch.micros };
+            else if (isNoteOff (e))
+                voices[e.data[1]] = {};
+        }
+        for (const auto& [voice, said] : voices)
+        {
+            if (said.start == nullptr)
+                continue;
+            sounding[keyOf (*said.start)] = 0;   // the one that was sounding ended with its file
+            for (const auto& bytes : ClipPlayer::startMessages (said.clip, (double) said.micros / 1.0e6 + (t - said.start->t), voice))
+            {
+                Event e;
+                e.t = t;
+                e.slot = slot;
+                std::copy (bytes.begin(), bytes.end(), e.data);
+                emit (e, juce::jmax (fedAbs, now), now);
+            }
+        }
+    }
+    newClips.clear();
 }
 
 void Sequencer::stop()
 {
     const juce::ScopedLock sl (lock);
     playing = false;
+    newClips.clear();
     sounding.clear();
     anchors.clear();
 }

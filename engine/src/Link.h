@@ -2,6 +2,9 @@
 // (127.0.0.1), JSON messages framed the JUCE way (4-byte magic number, 4-byte size, then the
 // message). The first message must be "hello" with the token Four Hands passed on the command line.
 #pragma once
+#include <atomic>
+#include <map>
+#include <memory>
 
 #include "Engine.h"
 #include "Sequencer.h"
@@ -69,6 +72,16 @@ private:
     juce::ThreadPool loader { 1 };
     /** Renders an export (F2.4) off the message thread, so the link keeps answering. */
     juce::ThreadPool exporter { 1 };
+    /**
+     * A4: audio clips being stretched, off the loader's thread (they take far longer than a sound
+     * bank) and below every other thread, so playing never waits for them.
+     */
+    juce::ThreadPool stretcher { juce::ThreadPoolOptions{}
+                                     .withThreadName ("Four Hands stretch")
+                                     .withNumberOfThreads (juce::jlimit (1, 4, juce::SystemStats::getNumPhysicalCpus() / 4))
+                                     .withDesiredThreadPriority (juce::Thread::Priority::low) };
+    /** The stretches asked for and not finished, by id: true once cancelled. */
+    std::map<juce::String, std::shared_ptr<std::atomic<bool>>> stretches;
     /** Ticks every 10 ms on the message thread; a late tick is how long it was busy. */
     struct StallWatch final : juce::Timer
     {
