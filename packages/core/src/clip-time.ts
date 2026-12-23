@@ -53,11 +53,15 @@ export function keyShift(from: KeySignature, to: KeySignature): number {
   return up >= 6 ? up - 12 : up;
 }
 
-/** The semitones a clip sounds above its file: to the song's key where it starts, and by hand. */
+/**
+ * The semitones a clip sounds above its file: to the song's key where it starts, and by hand. Audio
+ * with no key of its own (drums; `keyFrom` "song") stays where it is whatever the song does: the key
+ * written in it was only the song's when it was told to fit (Fran's drum loop, 23/12/2026).
+ */
 export function clipShift(song: Song, clip: Pick<Part, "start" | "audio">): number {
   const a = clip.audio;
   if (!a) return 0;
-  return (a.toKey && a.key ? keyShift(a.key, keyAt(song, clip.start)) : 0) + (a.semitones ?? 0);
+  return (a.toKey && a.key && a.keyFrom !== "song" ? keyShift(a.key, keyAt(song, clip.start)) : 0) + (a.semitones ?? 0);
 }
 
 /** How a following clip's file is stretched: the whole file, so trimming it needs nothing new. */

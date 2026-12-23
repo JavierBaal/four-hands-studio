@@ -232,7 +232,7 @@ function clipFitText(song: Song, p: Part): string {
   const semitones = `${by > 0 ? "+" : ""}${by} semitone${Math.abs(by) === 1 ? "" : "s"}`;
   return [
     a.bpm === undefined ? "at its own speed" : `own tempo ${a.bpm} BPM, ${from(a.bpmFrom)}; ${a.follow ? "follows the song's tempo" : "at its own speed"}`,
-    ...(a.key ? [`own key ${keyText(a.key)}, ${from(a.keyFrom)}${a.toKey ? "; fitted to the song's key" : ""}`] : []),
+    ...(a.keyFrom === "song" ? ["no clear key of its own, so the song's does not move it"] : a.key ? [`own key ${keyText(a.key)}, ${from(a.keyFrom)}${a.toKey ? "; fitted to the song's key" : ""}`] : []),
     ...(by || a.semitones ? [`sounds ${semitones} from its file${a.semitones ? ` (${a.semitones > 0 ? "+" : ""}${a.semitones} by hand)` : ""}`] : []),
   ].join("; ");
 }

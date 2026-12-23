@@ -299,6 +299,8 @@ function ClipCard({ audio, own }: { audio: AudioLayer; own: readonly Part[] }) {
   const keys = parts.map((p) => {
     const a = p.audio!;
     const under = keyAt(song, p.start);
+    // Without a key of its own (drums) it is always in the song's, and does not move.
+    if (a.keyFrom === "song") return { part: p, key: under, from: "song" as const, under };
     if (a.key) return { part: p, key: a.key, from: a.keyFrom ?? ("user" as const), under };
     const facts = audio.factsOf(a.file, a.name);
     if (!facts) return { part: p, key: null, from: null, under };
