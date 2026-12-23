@@ -10,7 +10,7 @@
  */
 import { CommandError, type Transaction } from "./document.js";
 import { CLIP_BPM_MAX, CLIP_BPM_MIN, clipSecondAt } from "./clip-time.js";
-import { type AudioClip, type ClipTempoFrom, type Part, type Song, isAudioTrack } from "./model.js";
+import { type AudioClip, type ClipFrom, type KeySignature, type Part, type Song, isAudioTrack } from "./model.js";
 import { trackParts } from "./parts-normalize.js";
 import { clipNaturalEnd } from "./clip-ends.js";
 
@@ -40,8 +40,11 @@ export interface ClipFile {
   length: number;
   /** Its own tempo, if known, and whether it starts following the song's (a loop does). */
   bpm?: number;
-  bpmFrom?: ClipTempoFrom;
+  bpmFrom?: ClipFrom;
   follow?: boolean;
+  /** Its own key, if known. */
+  key?: KeySignature;
+  keyFrom?: ClipFrom;
 }
 
 function checkFile(f: ClipFile): void {
@@ -59,27 +62,49 @@ function checkBpm(bpm: number): void {
 /** A tempo as it is kept: to the thousandth, finer than anyone types or than it is heard. */
 const cleanBpm = (bpm: number): number => Math.round(bpm * 1000) / 1000;
 
-/**
- * A4a: the clips' own tempo, and whether they follow the song's. Their starts and what they play of
- * their files stay; their ends move (`syncClipEnds`). A tempo without a source is whose the change is.
- */
-export interface ClipTempo {
-  bpm?: number;
-  bpmFrom?: ClipTempoFrom;
-  follow?: boolean;
+function cleanKey(key: KeySignature): KeySignature {
+  check(Number.isInteger(key.fifths) && Math.abs(key.fifths) <= 7 && (key.mode === "major" || key.mode === "minor"), "Invalid key of an audio clip");
+  return { fifths: key.fifths, mode: key.mode };
 }
-export function setClipTempo(tx: Transaction, ids: readonly string[], tempo: ClipTempo): void {
+
+/** The most a clip is moved by hand, either way: an octave. */
+export const CLIP_SEMITONES = 12;
+
+/**
+ * A4a, A4b: the clips' own tempo and key, whether they follow the song's, and their semitones by
+ * hand. Their starts and what they play of their files stay; following the tempo moves their ends
+ * (`syncClipEnds`). A tempo or a key without a source is whose the change is.
+ */
+export interface ClipFit {
+  bpm?: number;
+  bpmFrom?: ClipFrom;
+  follow?: boolean;
+  key?: KeySignature;
+  keyFrom?: ClipFrom;
+  toKey?: boolean;
+  semitones?: number;
+}
+export function setClipFit(tx: Transaction, ids: readonly string[], fit: ClipFit): void {
   check(ids.length > 0, "Give at least one clip");
-  if (tempo.bpm !== undefined) checkBpm(tempo.bpm);
+  if (fit.bpm !== undefined) checkBpm(fit.bpm);
+  const { semitones } = fit;
+  check(semitones === undefined || (Number.isInteger(semitones) && Math.abs(semitones) <= CLIP_SEMITONES), `Invalid semitones of an audio clip: ${semitones} (${CLIP_SEMITONES} at most, up or down)`);
   for (const id of ids) {
     const audio = tx.song.parts?.[id]?.audio;
     check(!!audio, `Not an audio clip: ${id}`);
+    const { name } = tx.song.parts![id]!;
     const next: AudioClip = { ...audio };
-    if (tempo.bpm !== undefined) Object.assign(next, { bpm: cleanBpm(tempo.bpm), bpmFrom: tempo.bpmFrom ?? tx.actor.by });
-    if (tempo.follow === false) delete next.follow;
-    if (tempo.follow) next.follow = true;
-    check(!next.follow || next.bpm !== undefined, `«${tx.song.parts![id]!.name}» needs its own tempo to follow the song's`);
-    if (next.bpm !== audio.bpm || next.bpmFrom !== audio.bpmFrom || next.follow !== audio.follow) tx.set(["parts", id, "audio"], next);
+    if (fit.bpm !== undefined) Object.assign(next, { bpm: cleanBpm(fit.bpm), bpmFrom: fit.bpmFrom ?? tx.actor.by });
+    if (fit.follow === false) delete next.follow;
+    if (fit.follow) next.follow = true;
+    if (fit.key) Object.assign(next, { key: cleanKey(fit.key), keyFrom: fit.keyFrom ?? tx.actor.by });
+    if (fit.toKey === false) delete next.toKey;
+    if (fit.toKey) next.toKey = true;
+    if (semitones !== undefined) next.semitones = semitones;
+    if (!next.semitones) delete next.semitones;
+    check(!next.follow || next.bpm !== undefined, `«${name}» needs its own tempo to follow the song's`);
+    check(!next.toKey || !!next.key, `«${name}» needs its own key to be moved to the song's`);
+    if (JSON.stringify(next) !== JSON.stringify(audio)) tx.set(["parts", id, "audio"], next);
   }
 }
 
@@ -106,6 +131,7 @@ export function addClips(tx: Transaction, trackId: string, at: number, files: re
     const audio: AudioClip = { file: f.file, name: f.name, offset: 0, seconds: micro(f.length), length: micro(f.length) };
     if (f.bpm !== undefined) Object.assign(audio, { bpm: cleanBpm(f.bpm), bpmFrom: f.bpmFrom ?? tx.actor.by });
     if (f.follow) audio.follow = true;
+    if (f.key) Object.assign(audio, { key: cleanKey(f.key), keyFrom: f.keyFrom ?? tx.actor.by });
     const end = clipNaturalEnd(tx.song, start, audio);
     cutClipsUnder(tx, trackId, start, end);
     const id = tx.nextId("p");

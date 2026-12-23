@@ -6,7 +6,7 @@
 import { currentProposal, songWithProposal } from "./proposals.js";
 import { type Note, OWN_EFFECTS, type PedalSpan, type Song, type Track, PPQ, allInserts, audible, barAt, barStart, busList, orderedSections, reverbLevel, secondsBetween, isAudioTrack, trackParts, type Part } from "@fourhands/core";
 import { clipFiles } from "../shared/clip-events.js";
-import { type FileTempo, type FitState, type FitWanted, clipPlays, fitsWanted, isFittedFile } from "../shared/clip-fit.js";
+import { type FileFacts, type FitState, type FitWanted, clipPlays, fitsWanted, isFittedFile } from "../shared/clip-fit.js";
 import type { Lang, Strings, Translate } from "../shared/i18n.js";
 import { Engine } from "../audio/engine.js";
 import { INITIAL_KEYBOARD, type KeyboardState, keyAction } from "../audio/keyboard.js";
@@ -826,24 +826,24 @@ export class AudioLayer {
   }
 
   /**
-   * A file's own tempo; undefined while it is being heard. Read once, and again when the user's own
-   * number for that file changes anywhere in the song (it is kept with the file, tempo-memory.ts).
+   * A file's own tempo and key; undefined while it is being heard. Read once, and again when what
+   * the user says of that file changes anywhere in the song (it is kept with the file, clip-memory.ts).
    */
-  tempoOf(file: string, name: string): FileTempo | null | undefined {
-    const theirs = Object.values(this.replica.song.parts ?? {}).flatMap((p) => (p.audio?.file === file && p.audio.bpmFrom === "user" ? [p.audio.bpm] : []));
+  factsOf(file: string, name: string): FileFacts | undefined {
+    const theirs = Object.values(this.replica.song.parts ?? {}).flatMap((p) => (p.audio?.file === file ? [p.audio.bpmFrom === "user" ? p.audio.bpm : 0, p.audio.keyFrom === "user" ? `${p.audio.key!.fifths}${p.audio.key!.mode}` : ""] : []));
     const key = `${file}|${name}|${theirs.join()}`;
-    if (!this.tempoCache.has(key) && !this.tempoLoading.has(key)) {
-      this.tempoLoading.add(key);
-      void this.bridge.audioTempo(file, name).then((t) => {
-        this.tempoLoading.delete(key);
-        this.tempoCache.set(key, t);
+    if (!this.factsCache.has(key) && !this.factsLoading.has(key)) {
+      this.factsLoading.add(key);
+      void this.bridge.audioFacts(file, name).then((facts) => {
+        this.factsLoading.delete(key);
+        this.factsCache.set(key, facts);
         this.changed();
       });
     }
-    return this.tempoCache.get(key);
+    return this.factsCache.get(key);
   }
-  private tempoCache = new Map<string, FileTempo | null>();
-  private tempoLoading = new Set<string>();
+  private factsCache = new Map<string, FileFacts>();
+  private factsLoading = new Set<string>();
 
   /** A1: a file's waveform (one byte per 10 ms), read once; undefined while it is on its way. */
   peaks(file: string): Uint8Array | null | undefined {

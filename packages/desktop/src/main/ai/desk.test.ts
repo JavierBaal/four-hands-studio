@@ -70,7 +70,7 @@ async function open(file = DILATACION): Promise<void> {
       { program: 52, bankMSB: 0, name: "Choir Aahs", profile: { low: 0, high: 96, attack: 0.01, release: 1.7, sustain: "holds", fade: null } },
       { program: 46, bankMSB: 0, name: "Harp", profile: { low: 0, high: 108, attack: 0, release: 9.6, sustain: "fades", fade: 10.2 } },
     ],
-    clipTempo: async (_file, name) => (/voz/i.test(name) ? null : { bpm: 106, from: "heard", loop: false }),
+    clipFacts: async (_file, name) => (/voz/i.test(name) ? { tempo: null, key: null } : { tempo: { bpm: 106, from: "heard", loop: false }, key: { key: { fifths: 2, mode: "minor" }, from: "heard" } }),
     skills: new SkillLibrary({ builtIn: REPO_SKILLS, user: path.join(root, "Four Hands", "Skills") }),
     libraries: () => (cards ??= new LibraryCatalogFile(path.join(root, "libraries.json"))),
     now: () => clock,
@@ -1366,7 +1366,7 @@ describe("library cards (05/11/2026)", () => {
   });
 });
 
-describe("set_clip: an audio clip and the song's tempo (A4a, ESTUDIO_PISTAS_AUDIO.md, 14.2)", () => {
+describe("set_clip: an audio clip and the song's tempo and key (A4a, A4b, ESTUDIO_PISTAS_AUDIO.md, 14.2)", () => {
   let ids: string[] = [];
   let iv = "";
   beforeEach(() => {
@@ -1404,8 +1404,24 @@ describe("set_clip: an audio clip and the song's tempo (A4a, ESTUDIO_PISTAS_AUDI
     expect(audioOf(2).follow).toBeUndefined();
   });
 
+  it("fits the key with what Four Hands hears, says where it goes, and that the notes stay (A4b)", async () => {
+    const r = await set({ clips: [ids[0]], fit_key: true, semitones: 1 }); // Dilatacion is in A minor
+    expect(r.ok ? r.text : r.error).toMatch(/own key B minor, heard by Four Hands; fitted to the song's key; sounds -1 semitone from its file \(\+1 by hand\)/);
+    expect(r.ok ? r.text : "").toMatch(/The MIDI notes stay where they are/);
+    expect(audioOf(0)).toMatchObject({ key: { fifths: 2, mode: "minor" }, keyFrom: "heard", toKey: true, semitones: 1 });
+    const deaf = await set({ clips: [ids[0], "Voz"], fit_key: true, follow_tempo: true });
+    expect(deaf.ok ? "" : deaf.error).toMatch(/hears no beat in p\d+ «Voz».*hears no clear key in p\d+ «Voz».*Nothing was changed/);
+    await set({ clips: ["Voz"], fit_key: true, key: "E minor" });
+    expect(audioOf(2)).toMatchObject({ key: { fifths: 1, mode: "minor" }, keyFrom: "ai", toKey: true });
+    expect(ok("get_song_overview")).toMatch(/own key E minor, set by an AI/);
+    await set({ clips: ids, fit_key: false, semitones: 0 });
+    expect(ids.map((_, i) => audioOf(i).toKey ?? audioOf(i).semitones)).toEqual([undefined, undefined, undefined]);
+  });
+
   it("refuses what it cannot do", async () => {
     for (const [args, why] of [
+      [{ clips: ids, semitones: 13 }, /whole number from -12 to 12/],
+      [{ clips: ids, key: "H minor" }, /key/i],
       [{ clips: ids }, /Say what to change/],
       [{ clips: ids, bpm: 1000 }, /from 20 to 400/],
       [{ clips: ["Bajo"], follow_tempo: true }, /no audio clip 'Bajo'/],

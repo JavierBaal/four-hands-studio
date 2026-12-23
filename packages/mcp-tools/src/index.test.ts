@@ -65,11 +65,11 @@ describe("tool definitions", () => {
     expect(TOOLS.length).toBe(READ_ONLY.length + NEED_INTERVENTION.length + 3);
   });
 
-  it("set_clip asks for the audio's tempo, not the wanted one, and for nothing it cannot hear (A4a)", () => {
+  it("set_clip asks for the audio's tempo and key, not the wanted ones, and for nothing it cannot hear (A4a, A4b)", () => {
     const t = byName.set_clip!;
-    expect(t.description).toMatch(/the tempo the audio was recorded at, not the one you want/);
+    expect(t.description).toMatch(/the ones the audio was recorded in, not the ones you want/);
     expect(t.description).toMatch(/without changing its pitch/);
-    expect(t.description).toMatch(/hears no beat .* ask the user/);
+    expect(t.description).toMatch(/hears no beat .* no clear key .* ask the user/);
   });
 
   it("get_clip_notes transcribes and never composes, and leaves the download to the user (A5b)", () => {

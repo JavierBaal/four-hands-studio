@@ -15,7 +15,7 @@
 import { z } from "zod";
 
 /** Bumped whenever a tool, its parameters or its meaning changes. The app refuses other bridges. */
-export const TOOLS_VERSION = 35;
+export const TOOLS_VERSION = 36;
 
 /**
  * Track colours by name (H3.2). The app's palette (desktop/src/shared/track-colors.ts) has the same
@@ -236,19 +236,24 @@ export const TOOLS: readonly ToolDefinition[] = [
   },
   {
     name: "set_clip",
-    title: "Set an audio clip's tempo",
+    title: "Set a clip's tempo and key",
     description:
-      "An audio clip's own tempo, and whether it follows the song's (the switch «Seguir el tempo» in its track's card). " +
-      "A clip that follows is stretched without changing its pitch so that its beats stay on the song's, whatever the tempo and its changes; one that does not keeps its own speed and moves apart from the notes when the tempo changes. " +
-      "Its start and what it plays of its file do not change; its end does. " +
-      "'bpm' is the tempo the audio was recorded at, not the one you want: leave it out and Four Hands uses what the file's name says or what it hears in it, and the answer says which. It can hear half or double; if it hears no beat (a voice, a pad), give it yourself: the tempo of the recording's other tracks, or ask the user. " +
-      "Stems of one recording share their tempo: pass them together. " +
+      "An audio clip's own tempo and key, and whether it goes with the song's (the switches «Seguir el tempo» and «Ajustar a la tonalidad» in its track's card). " +
+      "With follow_tempo it is stretched without changing its pitch so that its beats stay on the song's, whatever the tempo and its changes; without it, it keeps its own speed and moves apart from the notes when the tempo changes. " +
+      "With fit_key the whole audio goes up or down, never more than six semitones, to the notes of the song's key where the clip starts: from B minor to A minor, two down. It does not turn major into minor: audio in the other mode goes to the relative (E major in a song in D minor goes to F major). 'semitones' moves it by hand on top of that. " +
+      "Its start and what it plays of its file do not change; following the tempo moves its end. " +
+      "'bpm' and 'key' are the ones the audio was recorded in, not the ones you want: leave them out and Four Hands uses what the user said of that file before, what its name says or what it hears in it, and the answer says which. It can hear half or double the tempo, or the relative key (which moves it the same). If it hears no beat (a voice, a pad) or no clear key (drums need none), give it yourself: the one of the recording's other tracks, or ask the user. " +
+      "Stems of one recording share their tempo and key: pass them together. " +
+      "Moving audio more than two or three semitones is noticeable, above all in voices: say so when it happens. " +
       "The app needs some seconds per minute of audio to adjust a clip, which is silent until then and shows how far it is; you do not wait for it, and it is not a reason to call again.",
     inputSchema: {
       intervention_id: INTERVENTION,
       clips: z.array(z.string().max(200)).min(1).max(64).describe("The audio clips: ids (get_song_overview lists them, 'p3') or names"),
       follow_tempo: z.boolean().optional().describe("true: it follows the song's tempo; false: it keeps its own speed"),
       bpm: z.number().min(20).max(400).optional().describe("The audio's own tempo, when you know it"),
+      fit_key: z.boolean().optional().describe("true: it goes to the song's key; false: it stays in its own"),
+      key: z.string().max(40).optional().describe("The audio's own key, when you know it: 'B minor', 'Eb major'"),
+      semitones: z.number().int().min(-12).max(12).optional().describe("Semitones by hand, on top of the key; 0 for none"),
     },
     annotations: write,
   },

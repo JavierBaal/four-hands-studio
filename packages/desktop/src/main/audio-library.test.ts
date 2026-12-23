@@ -65,25 +65,26 @@ describe("the audio folder (ESTUDIO_PISTAS_AUDIO.md, 3.3)", () => {
     const src = temp();
     const dir = path.join(temp(), "Audio");
     let listened = 0;
-    const open = () => new AudioLibrary(dir, fakeEngine([]), async () => (listened++, { bpm: 75, loop: false }));
+    const open = () => new AudioLibrary(dir, fakeEngine([]), async () => (listened++, { tempo: { bpm: 75, loop: false }, notes: null }));
     fs.writeFileSync(path.join(src, "voz.wav"), "RIFF voz");
     let lib = open();
     const added = await lib.add(path.join(src, "voz.wav"));
     if (!added.ok) throw new Error();
     expect(added.tempo).toEqual({ bpm: 75, from: "heard", loop: false });
-    lib.say(added.file, 150);
+    lib.say(added.file, { bpm: 150 });
     // At once, before it is on disk, and in the next run too.
-    expect(await lib.tempo(added.file, "voz.wav")).toEqual({ bpm: 150, from: "user", loop: false });
-    expect(await lib.tempo(added.file, "voz 90bpm.wav")).toEqual({ bpm: 150, from: "user", loop: true });
+    expect((await lib.facts(added.file, "voz.wav")).tempo).toEqual({ bpm: 150, from: "user", loop: false });
+    expect((await lib.facts(added.file, "voz 90bpm.wav")).tempo).toEqual({ bpm: 150, from: "user", loop: true });
     await lib.settled();
     lib = open();
     expect(await lib.add(path.join(src, "voz.wav"))).toMatchObject({ tempo: { bpm: 150, from: "user" } });
     // A new number undone goes back to the one from before, not to none.
-    lib.say(added.file, 140);
-    lib.say(added.file, null);
-    expect((await lib.tempo(added.file, "voz.wav"))!.bpm).toBe(150);
+    lib.say(added.file, { bpm: 140, key: { fifths: 2, mode: "minor" } });
+    lib.say(added.file, { bpm: null });
+    expect(((await lib.facts(added.file, "voz.wav")).tempo)!.bpm).toBe(150);
     await lib.settled();
-    expect((await open().tempo(added.file, "voz.wav"))!.bpm).toBe(150);
+    expect((await open().facts(added.file, "voz.wav")).tempo!.bpm).toBe(150);
+    expect((await open().facts(added.file, "voz.wav")).key).toEqual({ key: { fifths: 2, mode: "minor" }, from: "user" });
     expect(listened).toBe(1);
   });
 

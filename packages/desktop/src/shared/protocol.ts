@@ -5,6 +5,7 @@
  */
 import type { CommandData, CommandResult, HistoryEntry, Op, Patch, SharedContext, Song, SongDocument, StepState } from "@fourhands/core";
 import type { FileTempo } from "./clip-fit.js";
+import type { FileKey } from "./clip-key.js";
 import type { BankPreset } from "./soundbank-info.js";
 
 /** A sound bank the user installed (sound-library.ts). */
@@ -274,8 +275,8 @@ export const CH = {
   audioPeaks: "fh:audio-peaks",
   audioReveal: "fh:audio-reveal",
   audioClips: "fh:audio-clips",
-  // A4a: a file's own tempo, and the stretched copies the song needs (main/audio-fitter.ts).
-  audioTempo: "fh:audio-tempo",
+  // A4a, A4b: a file's own tempo and key, and the stretched copies the song needs (main/audio-fitter.ts).
+  audioFacts: "fh:audio-facts",
   audioFits: "fh:audio-fits",
   audioFitsChanged: "fh:audio-fits-changed",
   // A5a, A5b: the notes of an audio clip (main/notes-reader.ts).
@@ -336,7 +337,7 @@ export type MenuAction = "undo" | "redo" | "cut" | "copy" | "paste" | "duplicate
 
 /** A file added to the audio folder (A1, main/audio-library.ts): its name there and what it is. */
 export type AddedAudio =
-  | { ok: true; file: string; name: string; length: number; rate: number; channels: number; tempo?: FileTempo }
+  | { ok: true; file: string; name: string; length: number; rate: number; channels: number; tempo?: FileTempo; key?: FileKey }
   | { ok: false; name: string; error: string };
 
 /** A5a, A5b: whether a notes model is on this computer, and how big its download is. */

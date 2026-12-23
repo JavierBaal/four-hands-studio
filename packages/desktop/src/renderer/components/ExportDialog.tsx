@@ -92,7 +92,7 @@ export function ExportDialog({ audio }: { audio: AudioLayer }) {
       bridge.onExportPlanRequest(({ id, range, stems, measure }) => {
         // F2.4, second part: the AI measures without playing; the same plan, never while playing.
         const made = measure ? audio.measurePlan(measure.from !== undefined && measure.to !== undefined ? { from: measure.from, to: measure.to } : undefined) : audio.exportPlan(range, stems ? { keys: stems, builtInName: t("expStemsBuiltInName") } : undefined);
-        const error = "plan" in made ? undefined : made.error === "plugins" ? `plugins still loading: ${(made.tracks ?? []).join(", ")}` : made.error === "clips" ? `clips still loading: ${(made.tracks ?? []).join(", ")}` : made.error === "clipsFailed" ? `these clips could not be adjusted to the song's tempo: ${(made.tracks ?? []).join(", ")}` : made.error;
+        const error = "plan" in made ? undefined : made.error === "plugins" ? `plugins still loading: ${(made.tracks ?? []).join(", ")}` : made.error === "clips" ? `clips still loading: ${(made.tracks ?? []).join(", ")}` : made.error === "clipsFailed" ? `these clips could not be adjusted to the song: ${(made.tracks ?? []).join(", ")}` : made.error;
         if (!("plan" in made)) return bridge.exportPlanReply({ id, plan: null, error });
         bridge.exportPlanReply("measureFrom" in made ? { id, plan: made.plan, measureFrom: made.measureFrom as number } : { id, plan: made.plan });
       }),

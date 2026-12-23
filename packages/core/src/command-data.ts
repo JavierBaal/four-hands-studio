@@ -33,7 +33,7 @@ import {
   updateTrack,
 } from "./commands.js";
 import { CommandError, type Transaction } from "./document.js";
-import { type ClipFile, type ClipTempo, addClips, setClipTempo } from "./audio-clips.js";
+import { type ClipFile, type ClipFit, addClips, setClipFit } from "./audio-clips.js";
 import { type PartChanges, type PartMove, type PartSpec, addPart, duplicateParts, mergeParts, moveParts, removeParts, splitPart, updatePart } from "./parts.js";
 import { type AutomationOwner, setAutomation, shiftAutomation, writeAutomation } from "./automation.js";
 import type { Annotation, AutoPoint, CcPoint, CurveKind, KeyChange, PedalSpan, Section, TempoPoint } from "./model.js";
@@ -78,7 +78,7 @@ export type CommandData =
   | { type: "addPart"; spec: PartSpec }
   | { type: "addClips"; trackId: string; at: number; files: ClipFile[] }
   | { type: "updatePart"; id: string; changes: PartChanges }
-  | { type: "setClipTempo"; ids: string[]; tempo: ClipTempo }
+  | { type: "setClipFit"; ids: string[]; fit: ClipFit }
   | { type: "removeParts"; ids: string[] }
   | { type: "moveParts"; ids: string[]; by: PartMove }
   | { type: "duplicateParts"; ids: string[] }
@@ -144,8 +144,8 @@ export function runCommand(tx: Transaction, c: CommandData): CommandResult {
     case "updatePart":
       updatePart(tx, c.id, c.changes);
       return null;
-    case "setClipTempo":
-      setClipTempo(tx, c.ids, c.tempo);
+    case "setClipFit":
+      setClipFit(tx, c.ids, c.fit);
       return null;
     case "removeParts":
       removeParts(tx, c.ids);

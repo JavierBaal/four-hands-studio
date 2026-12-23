@@ -14,7 +14,8 @@ import type { ReferenceAction } from "./references-store.js";
 import type { ExportDefaults, ExportPlan, ExportProgress, ExportRangeKind, ExportRequest, ExportResult, ExportedStem } from "../shared/export.js";
 import { type AddedAudio, type AudioProgress, type AiApply, type AiState, type AiTone, DEFAULT_AI_APPLY, DEFAULT_AI_TONE, type FileState, type FolderKind, type Folders, type MenuAction, type ToolKind, NO_AI, type PatchMessage, type Reply, type Request, type SkillCardInfo, type SkillImportResult, type Snapshot, type SoundBankInfo, type ViewInfo, type NotesModelState, type NotesWorking, undoStateOf } from "../shared/protocol.js";
 import type { NotesKind, ReadNotesResult } from "../shared/heard.js";
-import { type FileTempo, type FitState, type FitWanted, tempoInName } from "../shared/clip-fit.js";
+import { type FileFacts, type FitState, type FitWanted, tempoInName } from "../shared/clip-fit.js";
+import { fileKey, keyInName } from "../shared/clip-key.js";
 
 export interface AppInfo {
   soundFont: string | null;
@@ -170,8 +171,8 @@ export interface Bridge {
   revealAudio(file: string): Promise<void>;
   /** The files an audio track's slot plays, by index (the engine's clip player). */
   audioClips(slot: number, files: string[]): void;
-  /** A4a: a file's own tempo, from its name or heard in it; null when it has none to tell. */
-  audioTempo(file: string, name: string): Promise<FileTempo | null>;
+  /** A4a, A4b: a file's own tempo and key; null where there is none to tell. */
+  audioFacts(file: string, name: string): Promise<FileFacts>;
   /** The stretched copies the song needs now, in place of the ones it needed; how each is. */
   audioFits(wanted: FitWanted[]): Promise<Record<string, FitState>>;
   onAudioFits(listener: (states: Record<string, FitState>) => void): () => void;
@@ -497,9 +498,12 @@ const libraryListeners = new Set<(c: LibraryCatalog) => void>();
     audioPeaks: async (file) => harnessPeaks(file),
     revealAudio: async () => {},
     audioClips: (slot, files) => harnessClips.set(slot, [...files]),
-    // A4a: the harness hears 90 BPM in every file whose name does not say otherwise, and has every
+    // A4a: the harness hears 90 BPM and B minor in every file whose name does not say otherwise, and has every
     // stretched copy at once (or what a script leaves in __harnessFits).
-    audioTempo: async (_file, name) => ({ bpm: tempoInName(name) ?? 90, from: tempoInName(name) ? "name" : "heard", loop: false }),
+    audioFacts: async (_file, name) => ({
+      tempo: { bpm: tempoInName(name) ?? 90, from: tempoInName(name) ? "name" : "heard", loop: false },
+      key: keyInName(name) ? fileKey(name, null) : { key: { fifths: 2, mode: "minor" }, from: "heard" },
+    }),
     audioFits: async (wanted) => harnessFits(wanted),
     onAudioFits: (l) => on(fitListeners, l),
     // A5a, A5b: the harness has no models: it "downloads" in a few steps and hears a few notes, of a

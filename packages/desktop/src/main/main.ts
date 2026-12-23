@@ -36,8 +36,9 @@ import { type ExportDeps, ExportJob } from "./export/job.js";
 import { ReferenceLibraryFile } from "./reference-library.js";
 import { ReferencesController } from "./references.js";
 import { AudioFitter, type StretchJob } from "./audio-fitter.js";
-import { TempoMemory } from "./tempo/tempo-memory.js";
-import { AudioLibrary, type ImportJob, type TempoJob, isAudioPath } from "./audio-library.js";
+import { ClipMemory } from "./tempo/clip-memory.js";
+import type { HeardFile } from "./tempo/listen-worker.js";
+import { AudioLibrary, type ImportJob, type ListenJob, isAudioPath } from "./audio-library.js";
 import { type FitWanted, isFittedFile } from "../shared/clip-fit.js";
 import { measureRender } from "./export/measure.js";
 import { defaultExportFolder } from "./export/files.js";
@@ -300,22 +301,22 @@ const audioJob: ImportJob = async (source, wav, peaks, progress) => {
   }
 };
 let audioLib: AudioLibrary | null = null;
-const audioLibrary = () => (audioLib ??= new AudioLibrary(audioDir(), audioJob, hearTempo));
+const audioLibrary = () => (audioLib ??= new AudioLibrary(audioDir(), audioJob, hear));
 
-/** A4a: the tempos the user gives their audio, kept with the files. */
-const tempoMemory = new TempoMemory({ say: (file, bpm) => audioLibrary().say(file, bpm) });
+/** A4a, A4b: the tempos and keys the user gives their audio, kept with the files. */
+const clipMemory = new ClipMemory((file, said) => audioLibrary().say(file, said));
 
-/** A4a: the tempo of a file, heard on a thread of its own. */
-const hearTempo: TempoJob = (wav) =>
+/** A4a, A4b: the beat and the notes of a file, heard on a thread of its own. */
+const hear: ListenJob = (wav) =>
   new Promise((resolve, reject) => {
-    const worker = new Worker(threadFile("tempo-worker.mjs"), { workerData: { wav } });
-    worker.once("message", (m) => resolve(m as Awaited<ReturnType<TempoJob>>));
+    const worker = new Worker(threadFile("listen-worker.mjs"), { workerData: { wav } });
+    worker.once("message", (m) => resolve(m as HeardFile));
     worker.once("error", reject);
     worker.once("exit", () => reject(new Error("The listening thread stopped")));
   });
 
 // A4a: the stretched copies of the clips that follow the song's tempo.
-const stretchJob: StretchJob = async (source, target, map, progress, signal) => {
+const stretchJob: StretchJob = async (source, target, { map, semitones }, progress, signal) => {
   const host = engineHost();
   await host.start();
   const id = `fit-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -331,7 +332,7 @@ const stretchJob: StretchJob = async (source, target, map, progress, signal) => 
         if (event.event === "audioStretched") resolve(event);
       });
     });
-    await host.request({ type: "audioStretch", id, source, target, map });
+    await host.request({ type: "audioStretch", id, source, target, map, semitones, formants: semitones !== 0 });
     if (signal.aborted) cancel();
     signal.addEventListener("abort", cancel);
     const e = await done;
@@ -551,8 +552,8 @@ function sessionOptions(): SessionOptions {
     untitledName: t("untitled"),
     onPatch: (m) => {
       win?.webContents.send(CH.patch, m);
-      // A4a: a tempo the user gave an audio (or took back) is kept with its file.
-      if (songs) tempoMemory.look(songs.document.song, songs.document);
+      // A4a: a tempo or a key the user gave an audio (or took back) is kept with its file.
+      if (songs) clipMemory.look(songs.document.song, songs.document);
       // F2.4, second part: the song's reference changed (by the user, the AI or undo).
       const now = JSON.stringify(songs?.snapshot().song.references ?? null);
       if (now !== lastReferences) {
@@ -571,8 +572,8 @@ function sessionOptions(): SessionOptions {
     },
     onReload: () => {
       win?.webContents.send(CH.reload);
-      // As it opens, so the first tempo typed in it counts as a change.
-      if (songs) tempoMemory.look(songs.document.song, songs.document);
+      // As it opens, so the first tempo or key said in it counts as a change.
+      if (songs) clipMemory.look(songs.document.song, songs.document);
       updateTitle();
       if (songs) writeSettings({ lastFile: songs.path });
       desk?.songChanged();
@@ -842,7 +843,7 @@ async function startAi(): Promise<void> {
         return { ...made, label: t("hNotesByAi", { count: made.notes, name: song.parts?.[clip]?.name ?? "" }) };
       },
     },
-    clipTempo: (file, name) => audioLibrary().tempo(file, name),
+    clipFacts: (file, name) => audioLibrary().facts(file, name),
     reference: (id) => {
       const r = refLibrary().get(id);
       return r ? { name: r.name, measure: r.measure, missing: !fs.existsSync(r.path) } : null;
@@ -1569,8 +1570,8 @@ function registerIpc(): void {
   ipcMain.handle(CH.audioReveal, (_e, file: unknown) => {
     if (typeof file === "string" && audioLibrary().has(file)) shell.showItemInFolder(audioLibrary().wavPath(file));
   });
-  // A4a: a file's own tempo, and the stretched copies the song needs.
-  ipcMain.handle(CH.audioTempo, (_e, file: unknown, name: unknown) => (typeof file === "string" && typeof name === "string" ? audioLibrary().tempo(file, name) : null));
+  // A4a, A4b: a file's own tempo and key, and the stretched copies the song needs.
+  ipcMain.handle(CH.audioFacts, (_e, file: unknown, name: unknown) => (typeof file === "string" && typeof name === "string" ? audioLibrary().facts(file, name) : { tempo: null, key: null }));
   ipcMain.handle(CH.audioFits, (_e, wanted: unknown) => audioFitter().want(Array.isArray(wanted) ? (wanted as FitWanted[]) : []));
   // A5a, A5b: the notes of a clip. The model first (downloaded once), then the clip's stretch.
   ipcMain.handle(CH.notesModel, (_e, kind: unknown) => (isNotesKind(kind) ? notesReader().model(kind) : null));
@@ -1676,7 +1677,7 @@ app.whenReady().then(async () => {
     songs = await SongSession.createNew(sessionOptions());
   }
   writeSettings({ lastFile: songs.path });
-  tempoMemory.look(songs.document.song, songs.document);
+  clipMemory.look(songs.document.song, songs.document);
   await startAi();
   // A5b: a long reading cut short by closing the app leaves over a gigabyte behind.
   removeLeftovers();

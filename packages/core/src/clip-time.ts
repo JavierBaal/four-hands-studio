@@ -2,13 +2,14 @@
  * Where an audio clip's file is in the song (ESTUDIO_PISTAS_AUDIO.md, 14.2, phase A4a;
  * docs/architecture.md, 4.5). A clip plays at its own speed unless it follows the song's tempo;
  * then each beat of its file falls on a beat of the song, whatever the tempo does there, and the
- * engine plays a copy of the file stretched that way (`clipWarp` says how).
+ * engine plays a copy of the file stretched that way (`clipWarp` says how). The same copy is moved to
+ * the song's key, or by the semitones the user says (phase A4b, `clipShift`).
  *
  * Everything that asks "which second of the file sounds here?" comes through this file: the clip's
  * ends and edges, its waveform, what the engine plays and where the notes heard in it go.
  */
-import type { AudioClip, Part, Song } from "./model.js";
-import { secondsAt, tickAtSeconds } from "./tempo.js";
+import type { AudioClip, KeySignature, Part, Song } from "./model.js";
+import { keyAt, secondsAt, tickAtSeconds } from "./tempo.js";
 import { PPQ } from "./time.js";
 
 /** What a clip needs to be placed: its start in the song and what of its file it plays. */
@@ -42,12 +43,31 @@ export function clipTickAt(song: Song, clip: PlacedClip, second: number): number
   return tickAtSeconds(song, secondsAt(song, start) + second - audio.offset);
 }
 
+/**
+ * Semitones from audio in `from` to a song in `to`: the ones that make their seven notes the same,
+ * the short way round (six at most, and then down). With both major or both minor that takes one
+ * tonic to the other; audio in E major in a song in D minor goes to F major, its relative.
+ */
+export function keyShift(from: KeySignature, to: KeySignature): number {
+  const up = ((((to.fifths - from.fifths) * 7) % 12) + 12) % 12;
+  return up >= 6 ? up - 12 : up;
+}
+
+/** The semitones a clip sounds above its file: to the song's key where it starts, and by hand. */
+export function clipShift(song: Song, clip: Pick<Part, "start" | "audio">): number {
+  const a = clip.audio;
+  if (!a) return 0;
+  return (a.toKey && a.key ? keyShift(a.key, keyAt(song, clip.start)) : 0) + (a.semitones ?? 0);
+}
+
 /** How a following clip's file is stretched: the whole file, so trimming it needs nothing new. */
 export interface ClipWarp {
   /** Names the stretch: the same file with the same key is the same audio. */
   key: string;
   /** Pairs (second of the file, second of the stretched file), rising, from its start to its end. */
   map: Array<[number, number]>;
+  /** Semitones it is moved, 0 for none. */
+  semitones: number;
 }
 
 /** The song tick where the stretched file starts: whole, so an edge's rounding never makes a new one. */
@@ -57,25 +77,30 @@ const warpStart = (clip: PlacedClip & { audio: { bpm: number } }): number => Mat
 const SAME_SPEED = 2e-5;
 
 /**
- * The stretch a clip needs, or null when it sounds as it is (it does not follow, or the song is
- * already at its tempo). With one tempo under it the stretch does not depend on where the clip is,
+ * The copy a clip needs, or null when it sounds as it is (it follows neither the tempo nor the key,
+ * or the song is already at both). With one tempo under it the stretch does not depend on where the clip is,
  * so moving, cutting and copying it need nothing new either; over tempo changes it does.
  */
 export function clipWarp(song: Song, clip: Pick<Part, "start" | "audio">): ClipWarp | null {
   const audio = clip.audio;
-  if (!audio || !clipFollows(audio)) return null;
+  if (!audio) return null;
+  const semitones = clipShift(song, clip);
+  if (!clipFollows(audio) && !semitones) return null;
   // Asked on every redraw: kept with the clip (an edit makes another object of it).
-  const under = `${clip.start}|${song.tempo}|${JSON.stringify(song.tempoChanges ?? [])}`;
+  const under = `${clip.start}|${song.tempo}|${JSON.stringify(song.tempoChanges ?? [])}|${semitones}`;
   const known = warps.get(audio);
   if (known?.under === under) return known.warp;
-  const warp = makeWarp(song, clip.start, audio);
+  const stretch = clipFollows(audio) ? makeWarp(song, clip.start, audio) : null;
+  // At its own speed, but not at its own pitch: the same length, second by second.
+  const { key, map } = stretch ?? { key: `t${1e7}`, map: [[0, 0], [audio.length, audio.length]] as ClipWarp["map"] };
+  const warp = !stretch && !semitones ? null : { key: semitones ? `${key}${semitones > 0 ? "u" : "d"}${Math.abs(semitones)}` : key, map, semitones };
   warps.set(audio, { under, warp });
   return warp;
 }
 
 const warps = new WeakMap<object, { under: string; warp: ClipWarp | null }>();
 
-function makeWarp(song: Song, start: number, audio: AudioClip & { bpm: number; follow: true }): ClipWarp | null {
+function makeWarp(song: Song, start: number, audio: AudioClip & { bpm: number; follow: true }): Pick<ClipWarp, "key" | "map"> | null {
   const zero = warpStart({ start, audio });
   const base = secondsAt(song, zero);
   const out = (second: number) => secondsAt(song, zero + second * ticksPerSecond(audio.bpm)) - base;
