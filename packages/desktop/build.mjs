@@ -32,6 +32,8 @@ await Promise.all([
   // A5a: the notes of a voice on a thread of their own. ONNX Runtime is native: it stays a package
   // beside the app (node_modules in development, unpacked from the asar when installed).
   build({ ...common, entryPoints: [path.join(src, "main", "voice", "voice-worker.ts")], outfile: path.join(out, "voice-worker.mjs"), platform: "node", format: "esm", target: "node22", external: ["onnxruntime-node"] }),
+  // A4a: the tempo of an audio file.
+  build({ ...common, entryPoints: [path.join(src, "main", "tempo", "tempo-worker.ts")], outfile: path.join(out, "tempo-worker.mjs"), platform: "node", format: "esm", target: "node22" }),
   // A5b: those of an instrument, the same way.
   build({ ...common, entryPoints: [path.join(src, "main", "instrument", "instrument-worker.ts")], outfile: path.join(out, "instrument-worker.mjs"), platform: "node", format: "esm", target: "node22", external: ["onnxruntime-node"] }),
   build({ ...common, entryPoints: [path.join(src, "main", "preload.ts")], outfile: path.join(out, "preload.cjs"), platform: "node", format: "cjs", target: "node22", external: ["electron"] }),

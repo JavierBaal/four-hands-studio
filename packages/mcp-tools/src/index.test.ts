@@ -35,8 +35,7 @@ const NEED_INTERVENTION = [
   "move_track",
   "remove_track",
   "annotate",
-  "remove_annotations",
-];
+  "remove_annotations", "set_clip"];
 
 describe("tool definitions", () => {
   it("have unique snake_case names", () => {
@@ -64,6 +63,13 @@ describe("tool definitions", () => {
     // + begin_intervention, export_audio (it writes a file, not the song) and get_clip_notes (the
     // user's notes, in a step of their own).
     expect(TOOLS.length).toBe(READ_ONLY.length + NEED_INTERVENTION.length + 3);
+  });
+
+  it("set_clip asks for the audio's tempo, not the wanted one, and for nothing it cannot hear (A4a)", () => {
+    const t = byName.set_clip!;
+    expect(t.description).toMatch(/the tempo the audio was recorded at, not the one you want/);
+    expect(t.description).toMatch(/without changing its pitch/);
+    expect(t.description).toMatch(/hears no beat .* ask the user/);
   });
 
   it("get_clip_notes transcribes and never composes, and leaves the download to the user (A5b)", () => {

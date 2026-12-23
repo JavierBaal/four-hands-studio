@@ -301,7 +301,8 @@ export function mergeParts(tx: Transaction, ids: readonly string[]): string {
     const all = trackParts(tx.song, trackId).filter((p) => p.start < end && start < p.end);
     const joined = all.every((p, i) => {
       const prev = all[i - 1];
-      return !!p.audio && p.audio.file === first.audio?.file && (!prev || (prev.end === p.start && Math.abs(prev.audio!.offset + prev.audio!.seconds - p.audio.offset) < 0.002));
+      const same = p.audio?.file === first.audio?.file && p.audio?.follow === first.audio?.follow && (!p.audio?.follow || p.audio.bpm === first.audio?.bpm);
+      return !!p.audio && same && (!prev || (prev.end === p.start && Math.abs(prev.audio!.offset + prev.audio!.seconds - p.audio.offset) < 0.002));
     });
     check(joined, "Only clips that follow on in the same audio can be joined");
     const seconds = micro(all.reduce((sum, p) => sum + p.audio!.seconds, 0));

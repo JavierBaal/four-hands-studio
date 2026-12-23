@@ -123,7 +123,7 @@ const track = z.object({
 });
 
 const seconds = z.number().min(0).max(24 * 3600);
-const audioClip = z.object({ file: z.string().regex(/^[\w.-]{1,200}$/), name: z.string().min(1).max(255), offset: seconds, seconds: seconds.gt(0), length: seconds.gt(0) });
+const audioClip = z.object({ file: z.string().regex(/^[\w.-]{1,200}$/), name: z.string().min(1).max(255), offset: seconds, seconds: seconds.gt(0), length: seconds.gt(0), bpm: z.number().min(20).max(400).optional(), bpmFrom: z.enum(["name", "heard", "user", "ai", "song"]).optional(), follow: z.literal(true).optional() });
 const part = z.object({ id: z.string().regex(/^p\d+$/), trackId: z.string(), start: int.min(0), end: int.min(1), name: z.string().min(1).max(200), audio: audioClip.optional() });
 const section = z.object({ id: z.string().regex(/^s\d+$/), name: z.string(), startBar: int.min(1), endBar: int.min(1) });
 
@@ -328,6 +328,7 @@ function checkConsistency(s: Song): void {
     // A1: clips on audio tracks only, and within their file.
     if (!!p.audio !== (s.tracks[p.trackId]?.kind === "audio")) fail(`The song is damaged: part ${p.id} does not match its track`);
     if (p.audio && p.audio.offset + p.audio.seconds > p.audio.length + 0.001) fail(`The song is damaged: clip ${p.id} goes past its audio`);
+    if (p.audio?.follow && p.audio.bpm === undefined) fail(`The song is damaged: clip ${p.id} follows the tempo without having one`);
   }
 
   // Repair rather than refuse: counters must stay ahead of every id in use.

@@ -1,5 +1,6 @@
 #include "Link.h"
 #include "AudioImport.h"
+#include "AudioStretch.h"
 #include "ClipPlayer.h"
 
 namespace fh
@@ -153,6 +154,9 @@ Link::~Link()
     engine.cancelExport();
     exporter.removeAllJobs (true, 30000);
     loader.removeAllJobs (true, 30000);
+    for (auto& [id, cancelled] : stretches)
+        cancelled->store (true);
+    stretcher.removeAllJobs (true, 30000);
     stop();
     connections.clear();
 }
@@ -271,7 +275,7 @@ juce::var Link::handle (const juce::var& m, Connection& from)
                       // P1 (12/12/2026): it plays the song by itself ("play", "planUpdate", "playStop").
                       { "sequencer", true }, { "audioThreads", engine.audioWorkerCount() + 1 },
                       { "cores", juce::SystemStats::getNumPhysicalCpus() }, { "protection", true },
-                      { "pluginLatency", engine.pluginLatencySeconds() }, { "outputs", true } });
+                      { "pluginLatency", engine.pluginLatencySeconds() }, { "outputs", true }, { "stretch", true } });
 
     if (type == "plugins")
         return pluginList();
@@ -600,6 +604,66 @@ juce::var Link::handle (const juce::var& m, Connection& from)
         return obj ({ { "type", "audioImporting" }, { "id", id } });
     }
 
+    // A4 (docs/audio-engine.md, 18). "audioStretch" { id, source, target, map: [[from, to]…],
+    // semitones, formants }: `source` at another tempo, to the new file `target` (AudioStretch.h).
+    // Several at once, below every other thread; events "audioStretchProgress" { id, done } and
+    // then "audioStretched" { id, ok, error, seconds, ms }. "audioStretchCancel" { id } stops one,
+    // started or not: it ends with ok false and the error "Cancelled".
+    if (type == "audioStretch")
+    {
+        const auto id = m["id"].toString();
+        const auto source = m["source"].toString();
+        const auto target = m["target"].toString();
+        if (! juce::File::isAbsolutePath (source) || ! juce::File::isAbsolutePath (target))
+            return error (type, "Full paths are needed");
+        std::vector<std::pair<double, double>> map;
+        if (auto* list = m["map"].getArray())
+            for (const auto& p : *list)
+                map.push_back ({ (double) p[0], (double) p[1] });
+        const double semitones = juce::jlimit (-24.0, 24.0, (double) m["semitones"]);
+        const bool formants = m["formants"];
+        auto cancelled = std::make_shared<std::atomic<bool>> (false);
+        stretches[id] = cancelled;
+        juce::WeakReference<Link> self (this);
+        auto tell = [self] (juce::var event, bool last) {
+            juce::MessageManager::callAsync ([self, event, last] {
+                auto* link = self.get();
+                if (link == nullptr)
+                    return;
+                if (last)
+                    link->stretches.erase (event["id"].toString());
+                if (link->current != nullptr)
+                    link->current->send (event);
+            });
+        };
+        stretcher.addJob ([=] {
+            const double began = juce::Time::getMillisecondCounterHiRes();
+            StretchedAudio done;
+            if (cancelled->load())
+                done.error = "Cancelled";
+            else
+                done = stretchAudio (juce::File (source), juce::File (target), map, semitones, formants, [&] (double d) {
+                    tell (obj ({ { "type", "event" }, { "event", "audioStretchProgress" }, { "id", id }, { "done", std::round (d * 100.0) / 100.0 } }), false);
+                    return ! cancelled->load();
+                });
+            tell (obj ({ { "type", "event" },
+                         { "event", "audioStretched" },
+                         { "id", id },
+                         { "ok", done.error.isEmpty() },
+                         { "error", done.error },
+                         { "seconds", done.seconds },
+                         { "ms", std::round (juce::Time::getMillisecondCounterHiRes() - began) } }),
+                  true);
+        });
+        return obj ({ { "type", "audioStretching" }, { "id", id } });
+    }
+    if (type == "audioStretchCancel")
+    {
+        if (const auto it = stretches.find (m["id"].toString()); it != stretches.end())
+            it->second->store (true);
+        return obj ({ { "type", "audioStretchCancelled" }, { "id", m["id"] } });
+    }
+
     // "clips" { slot, files: [path…] }: the slot plays an audio track (its clips' files, by index;
     // ClipPlayer.h), replacing what it had. Reply "clipsSet" { slot, missing: [path…] }.
     if (type == "clips")
@@ -623,6 +687,8 @@ juce::var Link::handle (const juce::var& m, Connection& from)
         juce::Array<juce::var> missing;
         for (const auto& f : player->setClips (files))
             missing.add (f);
+        // Its voices ended with the old files: the next plan says which clips go on sounding.
+        sequencer.clipsChanged (slot);
         return obj ({ { "type", "clipsSet" }, { "slot", slot }, { "missing", missing } });
     }
 

@@ -1,0 +1,113 @@
+/**
+ * Where an audio clip's file is in the song (ESTUDIO_PISTAS_AUDIO.md, 14.2, phase A4a;
+ * docs/architecture.md, 4.5). A clip plays at its own speed unless it follows the song's tempo;
+ * then each beat of its file falls on a beat of the song, whatever the tempo does there, and the
+ * engine plays a copy of the file stretched that way (`clipWarp` says how).
+ *
+ * Everything that asks "which second of the file sounds here?" comes through this file: the clip's
+ * ends and edges, its waveform, what the engine plays and where the notes heard in it go.
+ */
+import type { AudioClip, Part, Song } from "./model.js";
+import { secondsAt, tickAtSeconds } from "./tempo.js";
+import { PPQ } from "./time.js";
+
+/** What a clip needs to be placed: its start in the song and what of its file it plays. */
+export interface PlacedClip {
+  start: number;
+  audio: Pick<AudioClip, "offset" | "bpm" | "follow">;
+}
+
+/** The slowest and the fastest an audio file's own tempo can be said to be. */
+export const CLIP_BPM_MIN = 20;
+export const CLIP_BPM_MAX = 400;
+
+/** A clip that follows the song's tempo. */
+export function clipFollows(audio: Pick<AudioClip, "bpm" | "follow">): audio is { bpm: number; follow: true } {
+  return audio.follow === true && audio.bpm !== undefined;
+}
+
+const ticksPerSecond = (bpm: number): number => (bpm * PPQ) / 60;
+
+/** The second of its file that falls at a song tick (before its start or past its end too). */
+export function clipSecondAt(song: Song, clip: PlacedClip, tick: number): number {
+  const { audio, start } = clip;
+  if (clipFollows(audio)) return audio.offset + (tick - start) / ticksPerSecond(audio.bpm);
+  return audio.offset + secondsAt(song, tick) - secondsAt(song, start);
+}
+
+/** The song tick (fractional) where a second of its file falls. */
+export function clipTickAt(song: Song, clip: PlacedClip, second: number): number {
+  const { audio, start } = clip;
+  if (clipFollows(audio)) return start + (second - audio.offset) * ticksPerSecond(audio.bpm);
+  return tickAtSeconds(song, secondsAt(song, start) + second - audio.offset);
+}
+
+/** How a following clip's file is stretched: the whole file, so trimming it needs nothing new. */
+export interface ClipWarp {
+  /** Names the stretch: the same file with the same key is the same audio. */
+  key: string;
+  /** Pairs (second of the file, second of the stretched file), rising, from its start to its end. */
+  map: Array<[number, number]>;
+}
+
+/** The song tick where the stretched file starts: whole, so an edge's rounding never makes a new one. */
+const warpStart = (clip: PlacedClip & { audio: { bpm: number } }): number => Math.round(clip.start - clip.audio.offset * ticksPerSecond(clip.audio.bpm));
+
+/** Closer than this the file is already at the song's tempo: 6 ms in five minutes. */
+const SAME_SPEED = 2e-5;
+
+/**
+ * The stretch a clip needs, or null when it sounds as it is (it does not follow, or the song is
+ * already at its tempo). With one tempo under it the stretch does not depend on where the clip is,
+ * so moving, cutting and copying it need nothing new either; over tempo changes it does.
+ */
+export function clipWarp(song: Song, clip: Pick<Part, "start" | "audio">): ClipWarp | null {
+  const audio = clip.audio;
+  if (!audio || !clipFollows(audio)) return null;
+  // Asked on every redraw: kept with the clip (an edit makes another object of it).
+  const under = `${clip.start}|${song.tempo}|${JSON.stringify(song.tempoChanges ?? [])}`;
+  const known = warps.get(audio);
+  if (known?.under === under) return known.warp;
+  const warp = makeWarp(song, clip.start, audio);
+  warps.set(audio, { under, warp });
+  return warp;
+}
+
+const warps = new WeakMap<object, { under: string; warp: ClipWarp | null }>();
+
+function makeWarp(song: Song, start: number, audio: AudioClip & { bpm: number; follow: true }): ClipWarp | null {
+  const zero = warpStart({ start, audio });
+  const base = secondsAt(song, zero);
+  const out = (second: number) => secondsAt(song, zero + second * ticksPerSecond(audio.bpm)) - base;
+  const total = out(audio.length);
+  const ratio = total / audio.length;
+  // A point every half beat of the file: over a ramp, closer or further apart lands worse (14.1).
+  const half = 30 / audio.bpm;
+  const map: Array<[number, number]> = [[0, 0]];
+  for (let k = 1; k * half < audio.length - half / 4; k++) map.push([k * half, out(k * half)]);
+  if (map.every(([a, b]) => Math.abs(b - a * ratio) < 0.0005)) {
+    if (Math.abs(ratio - 1) < SAME_SPEED) return null;
+    return { key: `t${Math.round(ratio * 1e7)}`, map: [[0, 0], [audio.length, total]] };
+  }
+  map.push([audio.length, total]);
+  return { key: `m${hash(map.map(([a, b]) => `${Math.round(a * 1e4)}:${Math.round(b * 1e4)}`).join(","))}`, map };
+}
+
+/** The second of the file the engine plays (the stretched one, if it has one) at a song tick. */
+export function clipSoundingSecond(song: Song, clip: Pick<Part, "start" | "audio">, tick: number, warp: ClipWarp | null = clipWarp(song, clip)): number {
+  const audio = clip.audio!;
+  if (warp && clipFollows(audio)) return Math.max(0, secondsAt(song, tick) - secondsAt(song, warpStart({ start: clip.start, audio })));
+  return Math.max(0, clipSecondAt(song, { start: clip.start, audio }, tick));
+}
+
+/** 64 bits of FNV-1a in two halves: names a stretch, nothing secret. */
+function hash(text: string): string {
+  let a = 0x811c9dc5;
+  let b = 0x9e3779b9;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    a = Math.imul(a ^ c, 0x01000193);
+    b = Math.imul(b ^ c, 0x01000197);
+  }
+  return (a >>> 0).toString(16).padStart(8, "0") + (b >>> 0).toString(16).padStart(8, "0");
+}

@@ -36,7 +36,7 @@ import { activeTrack } from "./context.js";
 import type { Editor, MenuItem } from "./editor.js";
 import { PALETTE, type PaletteItem, instrumentName, paletteName } from "../shared/instruments.js";
 import { barRange, keyName } from "./music.js";
-import { type ClipFile, MidiFileError, type Part, clipName, isAudioTrack, midiFragment, partAt, trackParts } from "@fourhands/core";
+import { type ClipFile, type ClipTempo, MidiFileError, type Part, clipName, isAudioTrack, midiFragment, partAt, trackParts } from "@fourhands/core";
 import { heardCommands, type NotesKind } from "../shared/heard.js";
 import type { NotesWorking } from "../shared/protocol.js";
 import { type MidiDropTarget, baseName, isMidiFile, planMidiDrop } from "./midi-drop.js";
@@ -44,6 +44,7 @@ import { gridTicks, snapNearest } from "./roll/geometry.js";
 import type { Replica } from "./replica.js";
 import { SIZE, TRACK_PALETTE, trackColor, trackColorIndex } from "./theme.js";
 import { dbToVolume, formatDb, parseDb, parsePan, parseReverb, volumeToDb } from "../shared/mix.js";
+import { type FileTempo, formatBpm, tempoForSong } from "../shared/clip-fit.js";
 import { SILENCE_DB, type AutoPoint, laneValueAt, lanesOf, parseLaneKey } from "@fourhands/core";
 import { staticValue } from "../shared/automation.js";
 
@@ -482,7 +483,7 @@ export class SongActions {
       this.changed();
     }
     for (const a of added) if (!a.ok) this.say(this.t("audioNotAdded", { name: a.name, error: a.error }));
-    const ok: ClipFile[] = added.flatMap((a) => (a.ok ? [{ file: a.file, name: a.name, length: a.length }] : []));
+    const ok: ClipFile[] = added.flatMap((a) => (a.ok ? [{ file: a.file, name: a.name, length: a.length, ...this.arrivesWith(a.tempo, tick) }] : []));
     if (!ok.length) return;
     if (onTrack) {
       const track = this.song.tracks[onTrack]!;
@@ -509,6 +510,30 @@ export class SongActions {
   /** «Pista de audio…» at the top of the add-track menu (A1), before the long list of sounds. */
   audioTrackItems(): MenuItem[] {
     return [{ label: this.t("audioAddTrack"), run: () => (this.editor.closeMenus(), void this.addAudio(null)) }, { separator: true }];
+  }
+
+  /**
+   * The tempo an audio is written with when it is added at `tick`. One that is only heard and does
+   * not follow yet is left out: the card proposes it by the song's tempo at each moment, which often
+   * is set after the audio comes in.
+   */
+  private arrivesWith(tempo: FileTempo | undefined, tick: number): Pick<ClipFile, "bpm" | "bpmFrom" | "follow"> {
+    if (!tempo || (tempo.from === "heard" && !tempo.loop)) return {};
+    const own = tempoForSong(tempo, bpmAt(this.song, tick));
+    return { bpm: own.bpm, bpmFrom: own.from, follow: own.loop };
+  }
+
+  /**
+   * A4a: the chosen clips' own tempo, and whether they follow the song's, one undo step. Each one
+   * brings its own, because what Four Hands heard in each is not written in the song until then.
+   */
+  setClipTempo(changes: ReadonlyArray<{ id: string } & ClipTempo>): void {
+    const parts = changes.flatMap((c) => this.song.parts?.[c.id] ?? []);
+    if (!parts.length) return;
+    const name = parts.length === 1 ? parts[0]!.name : this.h("hClips", { n: parts.length });
+    const { bpm, follow } = changes[0]!;
+    const label = follow === true ? this.h("hClipFollow", { name }) : follow === false ? this.h("hClipFree", { name }) : this.h("hClipTempo", { name, bpm: formatBpm(bpm!, this.lang) });
+    void this.run(label, changes.map(({ id, ...tempo }) => ({ type: "setClipTempo", ids: [id], tempo })));
   }
 
   /** Shows or hides an audio track over the piano roll. */

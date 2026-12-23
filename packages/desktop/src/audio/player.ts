@@ -415,6 +415,7 @@ export class Player {
     const key: unknown[] = [];
     for (const [k, v] of Object.entries(song)) if (k !== "context") key.push(k, v);
     key.push(this.loop?.start, this.loop?.end, this.metronome, horizon, this.metronomeStrip(), seq.where(this.metronomeStrip()));
+    key.push(seq.clips?.() ?? 0);
     for (const id of song.trackOrder) {
       const track = song.tracks[id];
       if (!track) continue;

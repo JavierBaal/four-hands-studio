@@ -3,7 +3,7 @@
  * as compact text in English. Pure functions of the song, so they are tested without the app.
  * Notes themselves are formatted by the core (compact.ts).
  */
-import { DYNAMIC_BANDS, type Insert, automationSummary, busList, trackParts, laneLabel, insertName, kindName, paramDefs, paramText } from "@fourhands/core";
+import { type AudioClip, DYNAMIC_BANDS, type Insert, automationSummary, busList, trackParts, laneLabel, insertName, kindName, paramDefs, paramText } from "@fourhands/core";
 import { type EngineLevels, type EngineLoad, levelsReport } from "../../shared/mix.js";
 import { trackColorId } from "../../shared/track-colors.js";
 import {
@@ -115,7 +115,7 @@ export function overviewText(song: Song, extras: OverviewExtras = { open: [] }):
     // A1: an audio track plays audio clips; there are no notes in it to read.
     if (track.kind === "audio") {
       const clips = trackParts(song, track.id).filter((p) => p.audio);
-      const parts = [`${track.id} ${track.name} · audio track (it plays audio files the user added; it has no notes: you cannot read or write notes in it; get_clip_notes writes down a clip's notes in tracks of their own)`];
+      const parts = [`${track.id} ${track.name} · audio track (it plays audio files the user added; it has no notes: you cannot read or write notes in it; get_clip_notes writes down a clip's notes in tracks of their own; set_clip makes a clip follow the song's tempo)`];
       parts.push(clips.length ? `clips: ${clipsText(song, clips)}` : "no clips yet");
       parts.push(mixText(track, song), `color ${trackColorId(track.color)}`);
       if (track.inserts?.length) parts.push(`effects: ${chainText(track.inserts)}`);
@@ -218,10 +218,17 @@ function partBars(song: Song, p: { start: number; end: number }): string {
 
 /** A track's parts for the overview: id, name and bars, the first 12 and how many more. */
 /** A1: an audio track's clips: where each sounds and what of its file ("from 0:12, 41.0 s of «Voz.wav»"). */
-function clipsText(song: Song, list: readonly Part[]): string {
+export function clipsText(song: Song, list: readonly Part[]): string {
   const time = (s: number) => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, "0")}`;
-  const shown = list.slice(0, 12).map((p) => `${p.id} ${p.name} ${partBars(song, p).replace(/^c\. /, "")} (${p.audio!.seconds.toFixed(1)} s of «${p.audio!.name}» from ${time(p.audio!.offset)})`);
+  const shown = list.slice(0, 12).map((p) => `${p.id} ${p.name} ${partBars(song, p).replace(/^c\. /, "")} (${p.audio!.seconds.toFixed(1)} s of «${p.audio!.name}» from ${time(p.audio!.offset)}${clipTempoText(p.audio!)})`);
   return shown.join(", ") + (list.length > 12 ? ` and ${list.length - 12} more` : "");
+}
+
+/** A4a: a clip's own tempo, when it is known, and whether it follows the song's. */
+function clipTempoText(a: AudioClip): string {
+  if (a.bpm === undefined) return "; at its own speed";
+  const from = { name: "from its name", heard: "heard by Four Hands", user: "set by the user", ai: "set by an AI", song: "taken from the song, no beat was heard in it" }[a.bpmFrom ?? "user"];
+  return `; own tempo ${a.bpm} BPM, ${from}; ${a.follow ? "follows the song's tempo" : "at its own speed"}`;
 }
 
 function partsText(song: Song, list: readonly { id: string; name: string; start: number; end: number }[]): string {

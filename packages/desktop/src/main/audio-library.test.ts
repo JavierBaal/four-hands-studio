@@ -61,6 +61,32 @@ describe("the audio folder (ESTUDIO_PISTAS_AUDIO.md, 3.3)", () => {
     expect(calls).toHaveLength(1);
   });
 
+  it("the user's tempo stays with the file, over its name and what is heard, and can be taken back (A4a)", async () => {
+    const src = temp();
+    const dir = path.join(temp(), "Audio");
+    let listened = 0;
+    const open = () => new AudioLibrary(dir, fakeEngine([]), async () => (listened++, { bpm: 75, loop: false }));
+    fs.writeFileSync(path.join(src, "voz.wav"), "RIFF voz");
+    let lib = open();
+    const added = await lib.add(path.join(src, "voz.wav"));
+    if (!added.ok) throw new Error();
+    expect(added.tempo).toEqual({ bpm: 75, from: "heard", loop: false });
+    lib.say(added.file, 150);
+    // At once, before it is on disk, and in the next run too.
+    expect(await lib.tempo(added.file, "voz.wav")).toEqual({ bpm: 150, from: "user", loop: false });
+    expect(await lib.tempo(added.file, "voz 90bpm.wav")).toEqual({ bpm: 150, from: "user", loop: true });
+    await lib.settled();
+    lib = open();
+    expect(await lib.add(path.join(src, "voz.wav"))).toMatchObject({ tempo: { bpm: 150, from: "user" } });
+    // A new number undone goes back to the one from before, not to none.
+    lib.say(added.file, 140);
+    lib.say(added.file, null);
+    expect((await lib.tempo(added.file, "voz.wav"))!.bpm).toBe(150);
+    await lib.settled();
+    expect((await open().tempo(added.file, "voz.wav"))!.bpm).toBe(150);
+    expect(listened).toBe(1);
+  });
+
   it("a file the engine cannot read is reported and leaves nothing behind", async () => {
     const src = temp();
     const dir = path.join(temp(), "Audio");

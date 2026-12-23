@@ -16,13 +16,33 @@ else()
   FetchContent_MakeAvailable(juce)
 endif()
 
+# Rubber Band 4 (GPL-2.0-or-later, which goes with the engine's AGPLv3): audio clips at the song's
+# tempo (A4, AudioStretch.h). Its own single-file build, with its built-in FFT and resampler.
+if(DEFINED FH_RUBBERBAND_DIR)
+  set(FH_RUBBERBAND_SOURCE ${FH_RUBBERBAND_DIR})
+else()
+  FetchContent_Declare(rubberband GIT_REPOSITORY https://github.com/breakfastquay/rubberband.git GIT_TAG v4.0.0 GIT_SHALLOW TRUE)
+  FetchContent_MakeAvailable(rubberband)
+  set(FH_RUBBERBAND_SOURCE ${rubberband_SOURCE_DIR})
+endif()
+add_library(fh_rubberband STATIC ${FH_RUBBERBAND_SOURCE}/single/RubberBandSingle.cpp)
+target_include_directories(fh_rubberband PUBLIC ${FH_RUBBERBAND_SOURCE})
+if(MSVC)
+  target_compile_definitions(fh_rubberband PRIVATE _USE_MATH_DEFINES NOMINMAX)
+  target_compile_options(fh_rubberband PRIVATE /W0 /bigobj)
+endif()
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+  # Unoptimised it is some ten times slower.
+  target_compile_options(fh_rubberband PRIVATE -O3)
+endif()
+
 juce_add_gui_app(FourHandsEngine
   PRODUCT_NAME "Four Hands Engine"
   COMPANY_NAME "Four Hands Studio"
   BUNDLE_ID com.fourhandsstudio.engine
   VERSION 0.1.0)
 
-target_sources(FourHandsEngine PRIVATE src/Main.cpp src/Engine.cpp src/Effects.cpp src/Analyzer.cpp src/Reference.cpp src/CrashDump.cpp src/Link.cpp src/SoundFontSynth.cpp src/SoundBank.cpp src/Sequencer.cpp src/SequencerTest.cpp src/ClipPlayer.cpp src/ClipTest.cpp src/AudioImport.cpp src/AudioWorkers.cpp src/ParallelTest.cpp src/ProAudioThread.cpp)
+target_sources(FourHandsEngine PRIVATE src/Main.cpp src/Engine.cpp src/Effects.cpp src/Analyzer.cpp src/Reference.cpp src/CrashDump.cpp src/Link.cpp src/SoundFontSynth.cpp src/SoundBank.cpp src/Sequencer.cpp src/SequencerTest.cpp src/ClipPlayer.cpp src/ClipTest.cpp src/AudioImport.cpp src/AudioStretch.cpp src/AudioWorkers.cpp src/ParallelTest.cpp src/ProAudioThread.cpp)
 # The built-in sounds (F2.1, 31/10 and 01/11/2026): voices that follow SpessaSynth (Apache-2.0), on
 # banks read by TinySoundFont (MIT) with stb_vorbis (MIT or public domain), single files kept in
 # third_party with their licences.
@@ -43,6 +63,7 @@ target_compile_definitions(FourHandsEngine PRIVATE
   JUCE_APPLICATION_VERSION_STRING="$<TARGET_PROPERTY:FourHandsEngine,JUCE_VERSION>")
 
 target_link_libraries(FourHandsEngine PRIVATE
+  fh_rubberband
   juce::juce_audio_utils
   juce::juce_dsp
   juce::juce_audio_processors

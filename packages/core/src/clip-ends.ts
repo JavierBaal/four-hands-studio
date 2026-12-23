@@ -2,13 +2,13 @@
  * The ends of audio clips (audio-clips.ts): apart, so the document can keep them right at the
  * close of every transaction without depending on the commands.
  */
-import type { Song } from "./model.js";
+import { type PlacedClip, clipTickAt } from "./clip-time.js";
+import type { AudioClip, Song } from "./model.js";
 import { trackParts } from "./parts-normalize.js";
-import { secondsAt, tickAtSeconds } from "./tempo.js";
 
-/** The tick where `seconds` of audio from `start` ends, at the song's tempo. */
-export function clipNaturalEnd(song: Song, start: number, seconds: number): number {
-  return Math.max(start + 1, Math.round(tickAtSeconds(song, secondsAt(song, start) + seconds)));
+/** The tick where a clip that starts at `start` ends: its seconds at the song's tempo, or its beats if it follows it. */
+export function clipNaturalEnd(song: Song, start: number, audio: PlacedClip["audio"] & Pick<AudioClip, "seconds">): number {
+  return Math.max(start + 1, Math.round(clipTickAt(song, { start, audio }, audio.offset + audio.seconds)));
 }
 
 /**
@@ -25,7 +25,7 @@ export function syncClipEnds(song: Song, write: { set: (path: string[], value: u
     const parts = trackParts(song, trackId);
     parts.forEach((p, i) => {
       if (!p.audio) return;
-      const natural = clipNaturalEnd(song, p.start, p.audio.seconds);
+      const natural = clipNaturalEnd(song, p.start, p.audio);
       const next = parts[i + 1];
       const end = next ? Math.min(natural, next.start) : natural;
       // A tick either way is rounding: the edge stays where it was put.

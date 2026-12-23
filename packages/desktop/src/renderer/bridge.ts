@@ -14,6 +14,7 @@ import type { ReferenceAction } from "./references-store.js";
 import type { ExportDefaults, ExportPlan, ExportProgress, ExportRangeKind, ExportRequest, ExportResult, ExportedStem } from "../shared/export.js";
 import { type AddedAudio, type AudioProgress, type AiApply, type AiState, type AiTone, DEFAULT_AI_APPLY, DEFAULT_AI_TONE, type FileState, type FolderKind, type Folders, type MenuAction, type ToolKind, NO_AI, type PatchMessage, type Reply, type Request, type SkillCardInfo, type SkillImportResult, type Snapshot, type SoundBankInfo, type ViewInfo, type NotesModelState, type NotesWorking, undoStateOf } from "../shared/protocol.js";
 import type { NotesKind, ReadNotesResult } from "../shared/heard.js";
+import { type FileTempo, type FitState, type FitWanted, tempoInName } from "../shared/clip-fit.js";
 
 export interface AppInfo {
   soundFont: string | null;
@@ -169,6 +170,11 @@ export interface Bridge {
   revealAudio(file: string): Promise<void>;
   /** The files an audio track's slot plays, by index (the engine's clip player). */
   audioClips(slot: number, files: string[]): void;
+  /** A4a: a file's own tempo, from its name or heard in it; null when it has none to tell. */
+  audioTempo(file: string, name: string): Promise<FileTempo | null>;
+  /** The stretched copies the song needs now, in place of the ones it needed; how each is. */
+  audioFits(wanted: FitWanted[]): Promise<Record<string, FitState>>;
+  onAudioFits(listener: (states: Record<string, FitState>) => void): () => void;
   /** A5a, A5b: whether a notes model is downloaded, and its size. */
   notesModel(kind: NotesKind): Promise<NotesModelState>;
   /** Downloads a notes model once; resolves when done, cancelled or failed. */
@@ -254,6 +260,11 @@ const refListeners = new Set<(s: ReferencesWindowState) => void>();
 // A1: the harness's audio files: a name's hash, a waveform made from it, the clips each slot got.
 const audioListeners = new Set<(p: AudioProgress) => void>();
 const notesModelListeners = new Set<(p: { done: number; total: number }) => void>();
+const fitListeners = new Set<(states: Record<string, FitState>) => void>();
+function harnessFits(wanted: FitWanted[]): Record<string, FitState> {
+  const given = (globalThis as { __harnessFits?: FitState }).__harnessFits;
+  return Object.fromEntries(wanted.map((w) => [w.name, given ?? { state: "ready" }]));
+}
 const notesWorkingListeners = new Set<(w: NotesWorking) => void>();
 const harnessNotes: Record<NotesKind, { ready: boolean; bytes: number }> = { voice: { ready: false, bytes: 235_896_074 }, instrument: { ready: false, bytes: 111_723_080 } };
 const harnessClips = new Map<number, string[]>();
@@ -486,6 +497,11 @@ const libraryListeners = new Set<(c: LibraryCatalog) => void>();
     audioPeaks: async (file) => harnessPeaks(file),
     revealAudio: async () => {},
     audioClips: (slot, files) => harnessClips.set(slot, [...files]),
+    // A4a: the harness hears 90 BPM in every file whose name does not say otherwise, and has every
+    // stretched copy at once (or what a script leaves in __harnessFits).
+    audioTempo: async (_file, name) => ({ bpm: tempoInName(name) ?? 90, from: tempoInName(name) ? "name" : "heard", loop: false }),
+    audioFits: async (wanted) => harnessFits(wanted),
+    onAudioFits: (l) => on(fitListeners, l),
     // A5a, A5b: the harness has no models: it "downloads" in a few steps and hears a few notes, of a
     // voice or of a piano with strings.
     notesModel: async (kind) => ({ ...harnessNotes[kind] }),

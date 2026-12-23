@@ -18,6 +18,7 @@
 
 #include <functional>
 #include <map>
+#include <set>
 #include <memory>
 #include <vector>
 
@@ -72,6 +73,12 @@ public:
     void play (std::shared_ptr<const Plan> plan, double from, double startDelay, int id = 0);
     /** The song changed while playing: what is not placed yet comes from the new plan. */
     void update (std::shared_ptr<const Plan> plan);
+    /**
+     * An audio track's slot got other files while playing (a clip that finished adjusting to the
+     * tempo, one added next to another): its player is silent now, and at the next `update` the
+     * clips the song has there start again, each at its point of its file.
+     */
+    void clipsChanged (int slot);
     void stop();
     bool isPlaying() const;
     /** Where the song is (its seconds) at the engine's sample `at`; false when stopped. */
@@ -106,6 +113,7 @@ private:
     void emit (const Event& e, juce::int64 at, juce::int64 now);
     void seekIndices (double t);
     void restartLanes (juce::int64 at, double t);
+    void rejoinClips (juce::int64 now);
     static int keyOf (const Event& e);
 
     Engine& engine;
@@ -122,6 +130,8 @@ private:
     std::vector<size_t> nextPoint;
     /** Notes placed on (slot, channel, key) whose off is not placed yet: an edit must not leave them hanging. */
     std::map<int, int> sounding;
+    /** Slots whose files changed since the last plan (clipsChanged). */
+    std::set<int> newClips;
     Stats stats;
     double lastReport = 0;
 };

@@ -46,6 +46,14 @@ public:
     static std::vector<std::array<juce::uint8, 3>> startMessages (int clip, double offsetSeconds, int voice);
     static std::array<juce::uint8, 3> stopMessage (int voice);
 
+    /** What the controllers of a start say so far: which file, and where in it. */
+    struct Latch
+    {
+        juce::int64 micros = 0;
+        int clip = 0;
+        void apply (int cc, int value);
+    };
+
     struct Stats
     {
         juce::int64 missing = 0;   // samples that had not arrived from disk in time (heard as silence)
@@ -108,12 +116,6 @@ private:
         int fadeOutLeft = -1;               // -1: not ending
         bool first = true;                  // its first read (a start late from disk)
         std::unique_ptr<juce::Interpolators::Lagrange> resample[2];
-    };
-    struct Latch
-    {
-        juce::int64 micros = 0;
-        int clip = 0;
-        void apply (int cc, int value);
     };
     struct Prime
     {

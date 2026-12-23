@@ -63,6 +63,11 @@ export function ExportDialog({ audio }: { audio: AudioLayer }) {
   const [withMix, setWithMix] = useState(true);
   const running = stage.kind === "running";
   const first = useRef<HTMLButtonElement>(null);
+  /** Export waiting for the clips to be adjusted: closing the dialog gives it up. */
+  const waiting = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    if (!open) window.clearTimeout(waiting.current);
+  }, [open]);
 
   // Opening: as it was left, with the song's title.
   useEffect(() => {
@@ -87,7 +92,7 @@ export function ExportDialog({ audio }: { audio: AudioLayer }) {
       bridge.onExportPlanRequest(({ id, range, stems, measure }) => {
         // F2.4, second part: the AI measures without playing; the same plan, never while playing.
         const made = measure ? audio.measurePlan(measure.from !== undefined && measure.to !== undefined ? { from: measure.from, to: measure.to } : undefined) : audio.exportPlan(range, stems ? { keys: stems, builtInName: t("expStemsBuiltInName") } : undefined);
-        const error = "plan" in made ? undefined : made.error === "plugins" ? `plugins still loading: ${(made.tracks ?? []).join(", ")}` : made.error;
+        const error = "plan" in made ? undefined : made.error === "plugins" ? `plugins still loading: ${(made.tracks ?? []).join(", ")}` : made.error === "clips" ? `clips still loading: ${(made.tracks ?? []).join(", ")}` : made.error === "clipsFailed" ? `these clips could not be adjusted to the song's tempo: ${(made.tracks ?? []).join(", ")}` : made.error;
         if (!("plan" in made)) return bridge.exportPlanReply({ id, plan: null, error });
         bridge.exportPlanReply("measureFrom" in made ? { id, plan: made.plan, measureFrom: made.measureFrom as number } : { id, plan: made.plan });
       }),
@@ -122,11 +127,18 @@ export function ExportDialog({ audio }: { audio: AudioLayer }) {
   const stemSum = stemsOn ? checkSum(song, picked) : null;
 
   const start = async () => {
+    window.clearTimeout(waiting.current);
     if ((!stemsOn || withMix) && !wavOn && !mp3) return setStage({ kind: "choose", problem: t("expNeedFormat") });
     if (stemsOn && picked.size === 0) return setStage({ kind: "choose", problem: t("expStemsEmpty") });
     const made = audio.exportPlan(range, stemsOn ? { keys: [...picked], builtInName: t("expStemsBuiltInName") } : undefined);
     if ("error" in made) {
-      const problem = made.error === "plugins" ? t("expWaitPlugins", { tracks: (made.tracks ?? []).join(", ") }) : made.error === "sounds" ? t("expWaitSounds") : made.error === "empty" ? t("expEmpty") : t("expEngineOff");
+      // A4a: the clips are being taken to the song's tempo: it goes on by itself when they are ready.
+      if (made.error === "clips") {
+        setStage({ kind: "choose", problem: t("expWaitClips", { clips: (made.tracks ?? []).join(", ") }) });
+        waiting.current = window.setTimeout(() => void start(), 300);
+        return;
+      }
+      const problem = made.error === "clipsFailed" ? t("expClipsFailed", { clips: (made.tracks ?? []).join(", ") }) : made.error === "plugins" ? t("expWaitPlugins", { tracks: (made.tracks ?? []).join(", ") }) : made.error === "sounds" ? t("expWaitSounds") : made.error === "empty" ? t("expEmpty") : t("expEngineOff");
       return setStage({ kind: "choose", problem });
     }
     setStage({ kind: "running", progress: null, mp3, title: title.trim() || base });

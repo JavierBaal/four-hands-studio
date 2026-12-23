@@ -4,8 +4,9 @@
  * as one command at the end, so the whole take undoes in one step, and it is never quantized.
  */
 import { currentProposal, songWithProposal } from "./proposals.js";
-import { type Note, OWN_EFFECTS, type PedalSpan, type Song, type Track, PPQ, allInserts, audible, barAt, barStart, busList, orderedSections, reverbLevel, secondsBetween, isAudioTrack } from "@fourhands/core";
+import { type Note, OWN_EFFECTS, type PedalSpan, type Song, type Track, PPQ, allInserts, audible, barAt, barStart, busList, orderedSections, reverbLevel, secondsBetween, isAudioTrack, trackParts, type Part } from "@fourhands/core";
 import { clipFiles } from "../shared/clip-events.js";
+import { type FileTempo, type FitState, type FitWanted, clipPlays, fitsWanted, isFittedFile } from "../shared/clip-fit.js";
 import type { Lang, Strings, Translate } from "../shared/i18n.js";
 import { Engine } from "../audio/engine.js";
 import { INITIAL_KEYBOARD, type KeyboardState, keyAction } from "../audio/keyboard.js";
@@ -51,6 +52,8 @@ function loadGuide(): boolean {
 
 /** Bars that sound before a measured range without being measured (ESTUDIO_MEZCLA_MASTER.md, M3). */
 const MEASURE_PREPARATION_BARS = 2;
+/** A4a: how long the song's tempo stands still before its clips are stretched to it. */
+const FIT_WAIT_MS = 600;
 
 export class AudioLayer {
   readonly player: Player;
@@ -272,6 +275,7 @@ export class AudioLayer {
       this.protection = level;
       this.changed();
     });
+    this.bridge.onAudioFits((states) => this.setFits(states));
     this.bridge.onEngineStatus((s) => this.engineChanged(s));
     // P1 (docs/audio-engine.md, 11): where the engine's song is; the cursor follows it.
     this.bridge.onEnginePlayhead((p) => this.player.enginePlayhead(p));
@@ -423,7 +427,7 @@ export class AudioLayer {
    * proposal is not in it). Stops playback. Says why not when the engine is not ready for it: the
    * built-in sounds or a track's plugin still loading in the engine.
    */
-  exportPlan(kind: ExportRangeKind, stems?: { keys: readonly StemKey[]; builtInName: string }): { plan: ExportPlan } | { error: "empty" | "engine" | "sounds" | "plugins"; tracks?: string[] } {
+  exportPlan(kind: ExportRangeKind, stems?: { keys: readonly StemKey[]; builtInName: string }): { plan: ExportPlan } | { error: "empty" | "engine" | "sounds" | "plugins" | "clips" | "clipsFailed"; tracks?: string[] } {
     const range = exportRange(this.replica.song, kind);
     if (!range) return { error: "empty" };
     if (this.player.playing) this.stop();
@@ -436,7 +440,7 @@ export class AudioLayer {
    * compressors start as they would). Never while the user plays or records: the render takes the
    * sound card, and the user's playing is theirs.
    */
-  measurePlan(bars?: { from: number; to: number }): { plan: ExportPlan; measureFrom: number } | { error: "empty" | "engine" | "sounds" | "plugins" | "playing"; tracks?: string[] } {
+  measurePlan(bars?: { from: number; to: number }): { plan: ExportPlan; measureFrom: number } | { error: "empty" | "engine" | "sounds" | "plugins" | "clips" | "clipsFailed" | "playing"; tracks?: string[] } {
     if (this.player.playing) return { error: "playing" };
     const song = this.replica.song;
     const whole = exportRange(song, "song");
@@ -453,13 +457,19 @@ export class AudioLayer {
     return "plan" in made ? { plan: made.plan, measureFrom: secondsBetween(song, from, start) } : made;
   }
 
-  private planFor(range: { from: number; to: number }, stems?: { keys: readonly StemKey[]; builtInName: string }): { plan: ExportPlan } | { error: "engine" | "sounds" | "plugins"; tracks?: string[] } {
+  private planFor(range: { from: number; to: number }, stems?: { keys: readonly StemKey[]; builtInName: string }): { plan: ExportPlan } | { error: "engine" | "sounds" | "plugins" | "clips" | "clipsFailed"; tracks?: string[] } {
     const song = this.replica.song;
     if (this.engineStatus.state !== "ready") return { error: "engine" };
     const audible = audibleTracks(song);
     const tracks = [...audible].map((id) => song.tracks[id]!).filter(Boolean);
     const waiting = tracks.filter((t) => t.output === "plugin" && t.plugin && !this.pluginReady(t.id, t.plugin.id)).map((t) => t.name);
     if (waiting.length) return { error: "plugins", tracks: waiting };
+    // A4a: every clip that sounds in the range, at the song's tempo.
+    const clips = tracks.filter(isAudioTrack).flatMap((t) => trackParts(song, t.id)).filter((p) => p.audio && p.start < range.to && range.from < p.end);
+    const adjusting = clips.filter((p) => this.fitOf(p)?.state === "working");
+    if (adjusting.length) return { error: "clips", tracks: adjusting.map((p) => p.name) };
+    const unfit = clips.filter((p) => this.fitOf(p)?.state === "failed");
+    if (unfit.length) return { error: "clipsFailed", tracks: unfit.map((p) => p.name) };
     if (tracks.some((t) => t.output !== "plugin" && t.output !== "external" && !isAudioTrack(t)) && !this.soundsInEngine()) return { error: "sounds" };
     const plan = exportMessages(song, range, {
       stripOf: (t) => this.stripOf(t),
@@ -735,6 +745,7 @@ export class AudioLayer {
       automation: (lanes) => this.bridge.engineAutomation(lanes),
       panic: () => this.bridge.enginePanic(),
       latency: () => this.engineStatus.latency ?? 0,
+      clips: () => this.clipsRound,
       // P1 (12/12/2026): an engine with a sequencer plays the song on its own clock.
       ...(this.engineStatus.sequencer
         ? {
@@ -752,21 +763,87 @@ export class AudioLayer {
    * they change, when the track's strip changes and when the engine starts again.
    */
   private ensureClips(): void {
+    // What plays, not what shows: with «Sin» the plan's clips are the ones from before.
+    const song = this.heard();
+    this.syncFits(song);
     if (this.engineStatus.state !== "ready") return;
-    const song = this.replica.song;
     const now = new Map<number, string>();
     for (const id of song.trackOrder) {
       const track = song.tracks[id];
       if (!isAudioTrack(track)) continue;
       const strip = this.stripOf(track!);
       const files = clipFiles(song, id);
-      const sig = `${this.engineStatus.generation}:${files.join(",")}`;
+      // A stretched copy that arrives makes it another list: the engine opens it then.
+      const sig = `${this.engineStatus.generation}:${files.map((f) => (isFittedFile(f) && this.fits[f]?.state !== "ready" ? `(${f})` : f)).join(",")}`;
       now.set(strip, sig);
-      if (this.clipsSent.get(strip) !== sig) this.bridge.audioClips(strip, files);
+      if (this.clipsSent.get(strip) !== sig) {
+        this.bridge.audioClips(strip, files);
+        this.clipsRound++;
+      }
     }
     this.clipsSent = now;
   }
   private clipsSent = new Map<number, string>();
+  private clipsRound = 0;
+
+  /**
+   * A4a: the stretched copies the song needs. Asked for once the song has stood still a moment: a
+   * tempo that is being dragged or typed goes through many values, and each copy takes seconds.
+   */
+  private syncFits(song: Song): void {
+    const wanted = fitsWanted(song);
+    const sig = wanted.map((w) => w.name).sort().join(",");
+    if (sig === this.fitsSig) return;
+    this.fitsSig = sig;
+    clearTimeout(this.fitsTimer);
+    // The first song asks at once: its copies are usually there already.
+    const wait = this.fitsAsked ? FIT_WAIT_MS : 0;
+    this.fitsAsked = true;
+    this.fitsTimer = setTimeout(() => void this.askFits(wanted, sig), wait);
+  }
+
+  private async askFits(wanted: FitWanted[], sig: string): Promise<void> {
+    const states = await this.bridge.audioFits(wanted);
+    if (sig === this.fitsSig) this.setFits(states);
+  }
+
+  private setFits(states: Record<string, FitState>): void {
+    this.fits = states;
+    this.ensureClips();
+    this.changed();
+  }
+  private fits: Record<string, FitState> = {};
+  private fitsSig = "";
+  private fitsAsked = false;
+  private fitsTimer: ReturnType<typeof setTimeout> | undefined;
+
+  /** How a clip's stretched copy is, while it is not there; null when the clip can sound. */
+  fitOf(part: Part): Exclude<FitState, { state: "ready" }> | null {
+    const { file, warp } = clipPlays(this.replica.song, part);
+    if (!warp) return null;
+    const state = this.fits[file] ?? { state: "working", done: 0 };
+    return state.state === "ready" ? null : state;
+  }
+
+  /**
+   * A file's own tempo; undefined while it is being heard. Read once, and again when the user's own
+   * number for that file changes anywhere in the song (it is kept with the file, tempo-memory.ts).
+   */
+  tempoOf(file: string, name: string): FileTempo | null | undefined {
+    const theirs = Object.values(this.replica.song.parts ?? {}).flatMap((p) => (p.audio?.file === file && p.audio.bpmFrom === "user" ? [p.audio.bpm] : []));
+    const key = `${file}|${name}|${theirs.join()}`;
+    if (!this.tempoCache.has(key) && !this.tempoLoading.has(key)) {
+      this.tempoLoading.add(key);
+      void this.bridge.audioTempo(file, name).then((t) => {
+        this.tempoLoading.delete(key);
+        this.tempoCache.set(key, t);
+        this.changed();
+      });
+    }
+    return this.tempoCache.get(key);
+  }
+  private tempoCache = new Map<string, FileTempo | null>();
+  private tempoLoading = new Set<string>();
 
   /** A1: a file's waveform (one byte per 10 ms), read once; undefined while it is on its way. */
   peaks(file: string): Uint8Array | null | undefined {
