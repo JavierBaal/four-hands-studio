@@ -15,7 +15,7 @@ import { arrangementTotal, drawArrangement, drawArrangementViewport, drawAutomat
 import { type ArrangementRow, LANE_MAX, LANE_MIN, arrangementRows, laneHeight, rowAt } from "../roll/arrangement-rows.js";
 import { addPoint, drawStroke, eraseBetween, fromFraction, movePoint, pointAt, snapTick, toFraction } from "../roll/automation-edit.js";
 import type { AutoPoint } from "@fourhands/core";
-import { formatBpm } from "../../shared/clip-fit.js";
+import { formatBpm, signed } from "../../shared/clip-fit.js";
 import { busList, findInsert, insertName, laneValueAt, laneValueText, lanesOf, paramDefs, parseLaneKey } from "@fourhands/core";
 import { staticValue } from "../../shared/automation.js";
 import { SIZE, T, trackColor } from "../theme.js";
@@ -225,8 +225,16 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
         }),
         ...(actions.notesWorking ? [{ ...actions.notesWorking, label: (done: number) => t("notesWorking", { pct: Math.round(done * 100) }) }] : []),
       ],
-      // A4a: from which tempo to which, when they are not the same.
-      badge: (p: Part) => (p.audio && clipWarp(song, p) ? t("fitBadge", { from: formatBpm(p.audio.bpm!, lang), to: formatBpm(bpmAt(song, p.start), lang) }) : null),
+      // A4a, A4b: from which tempo to which, and how many semitones, when it does not sound as its file.
+      badge: (p: Part) => {
+        const warp = p.audio ? clipWarp(song, p) : null;
+        if (!warp) return null;
+        const stretched = p.audio!.follow && Math.abs(warp.map.at(-1)![1] / warp.map.at(-1)![0] - 1) > 1e-4;
+        return [
+          ...(stretched || warp.map.length > 2 ? [t("fitBadge", { from: formatBpm(p.audio!.bpm!, lang), to: formatBpm(bpmAt(song, p.start), lang) })] : []),
+          ...(warp.semitones ? [signed(warp.semitones)] : []),
+        ].join("  ·  ");
+      },
     });
     drawAutomationRows(s, song, rows, { totalTicks: total, startTick: t0, colors: autoColors, cursor: song.context.cursor, lang, preview, selected: selPoint });
     drawArrangementViewport(s, { totalTicks: total, startTick: t0, viewport: visible, height: bottom ?? SIZE.arrangeStrip + tracks.length * laneHeight });

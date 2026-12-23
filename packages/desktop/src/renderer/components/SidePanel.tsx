@@ -4,8 +4,9 @@
  * closes with Esc or its arrow.
  */
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { CLIP_BPM_MAX, CLIP_BPM_MIN, type Part, type Track, bpmAt, clipWarp, isAudioTrack, trackParts } from "@fourhands/core";
-import { formatBpm, tempoForSong } from "../../shared/clip-fit.js";
+import { CLIP_BPM_MAX, CLIP_BPM_MIN, CLIP_SEMITONES, type KeySignature, type Part, type Track, bpmAt, clipWarp, isAudioTrack, keyAt, keyShift, trackParts } from "@fourhands/core";
+import { formatBpm, signed, tempoForSong } from "../../shared/clip-fit.js";
+import { keyName } from "../music.js";
 import type { AudioLayer } from "../audio-layer.js";
 import { activeTrack, useActions, useApp, useSong, useView } from "../context.js";
 import { TRACK_PALETTE, trackColor, trackColorIndex } from "../theme.js";
@@ -212,7 +213,7 @@ function AudioSource({ audio, trackId }: { audio: AudioLayer; trackId: string })
           })}
         </div>
       )}
-      <ClipFit audio={audio} own={clips} />
+      <ClipCard audio={audio} own={clips} />
       <label className="tcguide" title={t("audioGuideTip")}>
         <input type="checkbox" checked={!!track.guide} onChange={(e) => actions.setGuide(trackId, e.currentTarget.checked)} />
         {t("audioGuide")}
@@ -227,10 +228,11 @@ function AudioSource({ audio, trackId }: { audio: AudioLayer; trackId: string })
 }
 
 /**
- * A4a (ESTUDIO_PISTAS_AUDIO.md, 14.2; the sketches tempo_2, 3 and 6): the chosen clips' own tempo,
- * and whether they follow the song's. With one clip on the track there is nothing to choose.
+ * A4a, A4b (ESTUDIO_PISTAS_AUDIO.md, 14.2; the sketches tempo_2 to 6): the chosen clips' own tempo
+ * and key, whether they follow the song's, and semitones by hand. With one clip on the track there
+ * is nothing to choose.
  */
-function ClipFit({ audio, own }: { audio: AudioLayer; own: readonly Part[] }) {
+function ClipCard({ audio, own }: { audio: AudioLayer; own: readonly Part[] }) {
   const { t, lang } = useApp();
   const actions = useActions();
   const song = useSong();
@@ -247,9 +249,9 @@ function ClipFit({ audio, own }: { audio: AudioLayer; own: readonly Part[] }) {
     const a = p.audio!;
     const under = bpmAt(song, p.start);
     if (a.bpm !== undefined) return { part: p, bpm: a.bpm, from: a.bpmFrom ?? ("user" as const), under };
-    const known = audio.tempoOf(a.file, a.name);
-    if (known === undefined) return { part: p, bpm: null, from: null, under };
-    const file = known && tempoForSong(known, under);
+    const facts = audio.factsOf(a.file, a.name);
+    if (!facts) return { part: p, bpm: null, from: null, under };
+    const file = facts.tempo && tempoForSong(facts.tempo, under);
     return file ? { part: p, bpm: file.bpm, from: file.from, under } : { part: p, bpm: Math.round(under * 100) / 100, from: "song" as const, under };
   });
   const hearing = clips.some((c) => c.bpm === null);
@@ -260,7 +262,7 @@ function ClipFit({ audio, own }: { audio: AudioLayer; own: readonly Part[] }) {
 
   const say = (bpm: number) => {
     if (!(bpm >= CLIP_BPM_MIN && bpm <= CLIP_BPM_MAX)) return actions.say(t("fitBadTempo", { min: CLIP_BPM_MIN, max: CLIP_BPM_MAX }));
-    actions.setClipTempo(clips.map((c) => ({ id: c.part.id, bpm })));
+    actions.setClipFit(clips.map((c) => ({ id: c.part.id, bpm })));
   };
   const commit = (input: HTMLInputElement) => {
     if (typed === null) return;
@@ -270,10 +272,10 @@ function ClipFit({ audio, own }: { audio: AudioLayer; own: readonly Part[] }) {
   };
   const times = (by: number) => {
     if (clips.some((c) => c.bpm! * by < CLIP_BPM_MIN || c.bpm! * by > CLIP_BPM_MAX)) return actions.say(t("fitBadTempo", { min: CLIP_BPM_MIN, max: CLIP_BPM_MAX }));
-    actions.setClipTempo(clips.map((c) => ({ id: c.part.id, bpm: c.bpm! * by })));
+    actions.setClipFit(clips.map((c) => ({ id: c.part.id, bpm: c.bpm! * by })));
   };
   const follow = (on: boolean) =>
-    actions.setClipTempo(
+    actions.setClipFit(
       // What was only heard is written down now: the clip goes by it from here on.
       clips.map((c) => (on ? { id: c.part.id, follow: true, ...(c.part.audio!.bpm === undefined ? { bpm: c.bpm!, bpmFrom: c.from! } : {}) } : { id: c.part.id, follow: false })),
     );
@@ -293,6 +295,37 @@ function ClipFit({ audio, own }: { audio: AudioLayer; own: readonly Part[] }) {
     return t(to < one.bpm! ? "fitSlower" : "fitFaster", { from: formatBpm(one.bpm!, lang), to: formatBpm(to, lang), pct });
   };
   const says = effect();
+  // The key, the same way: written, then the file's, then the song's own for audio without notes.
+  const keys = parts.map((p) => {
+    const a = p.audio!;
+    const under = keyAt(song, p.start);
+    if (a.key) return { part: p, key: a.key, from: a.keyFrom ?? ("user" as const), under };
+    const facts = audio.factsOf(a.file, a.name);
+    if (!facts) return { part: p, key: null, from: null, under };
+    return facts.key ? { part: p, key: facts.key.key, from: facts.key.from, under } : { part: p, key: under, from: "song" as const, under };
+  });
+  const keysHearing = keys.some((k) => !k.key);
+  const aKey = keys[0]!;
+  const sameKey = !keysHearing && keys.every((k) => keyId(k.key!) === keyId(aKey.key!));
+  const sameKeyFrom = keys.every((k) => k.from === aKey.from);
+  const fitted = parts.filter((p) => p.audio!.toKey).length;
+  const toKey = (on: boolean) =>
+    actions.setClipFit(keys.map((k) => (on ? { id: k.part.id, toKey: true, ...(k.part.audio!.key ? {} : { key: k.key!, keyFrom: k.from! }) } : { id: k.part.id, toKey: false })));
+  const keySays = () => {
+    if (fitted < parts.length || !sameKey || keys.some((k) => keyId(k.under) !== keyId(aKey.under))) return null;
+    const by = keyShift(aKey.key!, aKey.under);
+    const name = (key: KeySignature) => keyName(key, lang);
+    const own = aKey.key!;
+    const says = { from: name(own), n: signed(by), song: name(aKey.under), to: name({ fifths: aKey.under.fifths, mode: own.mode }) };
+    if (by === 0) return t(own.mode === aKey.under.mode ? "fitKeySame" : "fitKeySameNotes", says);
+    if (own.mode === aKey.under.mode) return t(Math.abs(by) === 1 ? "fitKeyMovesOne" : "fitKeyMoves", says);
+    return t(Math.abs(by) === 1 ? "fitKeyRelativeOne" : "fitKeyRelative", says);
+  };
+  const keyText = keySays();
+  const by = parts.map((p) => p.audio!.semitones ?? 0);
+  const sameBy = by.every((n) => n === by[0]);
+  const nudge = (d: number) => actions.setClipFit(parts.map((p, i) => ({ id: p.id, semitones: Math.max(-CLIP_SEMITONES, Math.min(CLIP_SEMITONES, by[i]! + d)) })));
+  const total = parts.length === 1 && fitted && by[0] !== 0 && aKey.key ? keyShift(aKey.key, aKey.under) + by[0]! : null;
   const value = hearing ? "" : sameBpm ? formatBpm(one.bpm!, lang) : "";
   return (
     <div className="clipfit">
@@ -338,6 +371,62 @@ function ClipFit({ audio, own }: { audio: AudioLayer; own: readonly Part[] }) {
           {t("fitFollow")}
         </label>
         {failed?.state === "failed" ? <p className="fitsays">{t("fitFailedWhy", { error: failed.error })}</p> : says && <p className="fitsays">{says}</p>}
+        <div className="fitrow fitnext">
+          <label htmlFor="fit-key">{t("fitKey")}</label>
+          <span className="fitfield">
+            <select
+              id="fit-key"
+              value={sameKey ? keyId(aKey.key!) : ""}
+              disabled={keysHearing}
+              onChange={(e) => {
+                const [fifths, mode] = e.currentTarget.value.split(":");
+                actions.setClipFit(parts.map((p) => ({ id: p.id, key: { fifths: Number(fifths), mode: mode as KeySignature["mode"] } })));
+              }}
+            >
+              {!sameKey && (
+                <option value="" disabled>
+                  {keysHearing ? "…" : t("fitMixed")}
+                </option>
+              )}
+              {(["major", "minor"] as const).map((mode) => (
+                <optgroup key={mode} label={t(mode === "major" ? "keysMajor" : "keysMinor")}>
+                  {keyChoices(mode, sameKey ? aKey.key! : null).map((k) => (
+                    <option key={keyId(k)} value={keyId(k)}>
+                      {keyName(k, lang)}
+                    </option>
+                  ))}
+                </optgroup>
+              ))}
+            </select>
+          </span>
+          {keysHearing ? <span className="fitfrom">{t("fitHearing")}</span> : sameKeyFrom && <span className="fitfrom">{keyFrom(t, aKey.from!)}</span>}
+        </div>
+        <label className="tcguide" title={t("fitToKeyTip")}>
+          <input
+            type="checkbox"
+            checked={fitted === parts.length}
+            disabled={keysHearing}
+            ref={(el) => {
+              if (el) el.indeterminate = fitted > 0 && fitted < parts.length;
+            }}
+            onChange={() => toKey(fitted < parts.length)}
+          />
+          {t("fitToKey")}
+        </label>
+        {keyText && <p className="fitsays">{keyText}</p>}
+        <div className="fitrow fitnext">
+          <span>{t("fitSemitones")}</span>
+          <span className="fitfield">
+            <button className="btn" aria-label={t("fitLower")} title={t("fitLower")} disabled={by.every((n) => n <= -CLIP_SEMITONES)} onClick={() => nudge(-1)}>
+              −
+            </button>
+            <span className="mono fitnum">{sameBy ? signed(by[0]!) : t("fitMixed")}</span>
+            <button className="btn" aria-label={t("fitHigher")} title={t("fitHigher")} disabled={by.every((n) => n >= CLIP_SEMITONES)} onClick={() => nudge(1)}>
+              +
+            </button>
+          </span>
+          {total !== null && <span className="fitfrom">{t("fitTotal", { n: signed(total) })}</span>}
+        </div>
       </div>
     </div>
   );
@@ -346,4 +435,17 @@ function ClipFit({ audio, own }: { audio: AudioLayer; own: readonly Part[] }) {
 function tempoFrom(t: ReturnType<typeof useApp>["t"], from: "heard" | "name" | "user" | "ai" | "song"): string {
   const keys = { heard: "fitFromHeard", name: "fitFromName", user: "fitFromUser", ai: "fitFromAi", song: "fitFromSong" } as const;
   return from === "ai" ? t("fitFromAi", { ai: t("aiName") }) : t(keys[from]);
+}
+
+const keyId = (key: KeySignature): string => `${key.fifths}:${key.mode}`;
+
+/** The keys to choose from, as in the song's own menu, and the clip's if it is written another way (C♭). */
+function keyChoices(mode: KeySignature["mode"], now: KeySignature | null): KeySignature[] {
+  const all = Array.from({ length: 13 }, (_, i) => ({ fifths: i - 6, mode }));
+  return now?.mode === mode && Math.abs(now.fifths) > 6 ? [...all, now] : all;
+}
+
+function keyFrom(t: ReturnType<typeof useApp>["t"], from: "heard" | "name" | "user" | "ai" | "song"): string {
+  const keys = { heard: "fitKeyHeard", name: "fitFromName", user: "fitKeyUser", song: "fitKeySong" } as const;
+  return from === "ai" ? t("fitKeyAi", { ai: t("aiName") }) : t(keys[from]);
 }

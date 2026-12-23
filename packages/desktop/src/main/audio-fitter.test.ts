@@ -14,7 +14,7 @@ function setup() {
   const dir = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "fh-fit-")), "Ajustados");
   dirs.push(path.dirname(dir));
   const jobs: Array<{ target: string; progress: (d: number) => void; signal: AbortSignal; end: (ok: boolean, error?: string) => void }> = [];
-  const job: StretchJob = (_source, target, _map, progress, signal) =>
+  const job: StretchJob = (_source, target, _how, progress, signal) =>
     new Promise((resolve) => {
       const end = (ok: boolean, error?: string) => {
         if (ok) {
@@ -30,7 +30,7 @@ function setup() {
   const fitter = new AudioFitter({ dir, original: (f) => (f === "gone.wav" ? null : `/audio/${f}`), job, onChange: (s) => said.push(s), log: () => {} });
   return { dir, fitter, jobs, said };
 }
-const want = (name: string, file = "aaaa.wav") => ({ name, file, map: [[0, 0], [10, 12]] as Array<[number, number]> });
+const want = (name: string, file = "aaaa.wav") => ({ name, file, map: [[0, 0], [10, 12]] as Array<[number, number]>, semitones: 0 });
 const settle = () => new Promise((r) => setTimeout(r, 5));
 
 describe("the stretched copies of the audio folder (A4a)", () => {

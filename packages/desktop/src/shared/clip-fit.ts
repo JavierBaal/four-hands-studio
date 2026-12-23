@@ -1,17 +1,18 @@
 /**
- * A4a (ESTUDIO_PISTAS_AUDIO.md, 14.2): what a clip that follows the song's tempo plays. The engine
+ * A4a, A4b (ESTUDIO_PISTAS_AUDIO.md, 14.2): what a clip at the song's tempo or key plays. The engine
  * makes a stretched copy of its file once (main/audio-fitter.ts) and the clip player plays it; both
  * sides name that copy the same way, from the file and the stretch it needs, so a plan built before
  * the copy exists is already right: the clip is silent until it arrives.
  */
 import { CLIP_BPM_MAX, CLIP_BPM_MIN, type ClipWarp, type Part, type Song, clipWarp, isAudioTrack } from "@fourhands/core";
+import type { FileKey } from "./clip-key.js";
 
 /** The name of a file's stretched copy, in the audio folder's own subfolder. */
 export function fittedFile(file: string, key: string): string {
   return `${file.replace(/\.wav$/, "")}-${key}.wav`;
 }
 /** A stretched copy's name, and only that. */
-export const isFittedFile = (name: string): boolean => /^[\w.-]+-(t\d+|m[0-9a-f]{16})\.wav$/.test(name);
+export const isFittedFile = (name: string): boolean => /^[\w.-]+-(t\d+|m[0-9a-f]{16})([ud]\d+)?\.wav$/.test(name);
 
 /** The file the engine plays for a clip, and its stretch when it is a copy. */
 export function clipPlays(song: Song, part: Pick<Part, "start" | "audio">): { file: string; warp: ClipWarp | null } {
@@ -26,6 +27,7 @@ export interface FitWanted {
   /** The file it comes from. */
   file: string;
   map: ClipWarp["map"];
+  semitones: number;
 }
 
 /** Every copy the song needs, once each. */
@@ -34,7 +36,7 @@ export function fitsWanted(song: Song): FitWanted[] {
   for (const part of Object.values(song.parts ?? {})) {
     if (!part.audio || !isAudioTrack(song.tracks[part.trackId])) continue;
     const { file, warp } = clipPlays(song, part);
-    if (warp && !out.has(file)) out.set(file, { name: file, file: part.audio.file, map: warp.map });
+    if (warp && !out.has(file)) out.set(file, { name: file, file: part.audio.file, map: warp.map, semitones: warp.semitones });
   }
   return [...out.values()];
 }
@@ -73,10 +75,30 @@ export function formatBpm(bpm: number, lang: "es" | "en"): string {
   return lang === "es" ? text.replace(".", ",") : text;
 }
 
-/** The tempo a file's name says ("Bass 90bpm.wav", "BPM_120 kick.wav"). */
-export function tempoInName(name: string): number | null {
+/** What Four Hands takes a file to be by itself. */
+export interface FileFacts {
+  tempo: FileTempo | null;
+  key: FileKey | null;
+}
+
+/** "−2", "+3", "0", with the minus sign of a number. */
+export const signed = (n: number): string => (n > 0 ? `+${n}` : n < 0 ? `−${-n}` : "0");
+
+/**
+ * The tempo a file's name says ("Bass 90bpm.wav", "BPM_120 kick.wav"). A number on its own says it
+ * too when the file lasts whole bars at it, as in the names of sample packs ("DS_145_drum_loop.wav",
+ * 6.62 s: four bars at 145).
+ */
+export function tempoInName(name: string, seconds?: number): number | null {
   const number = "(\\d{2,3}(?:[.,]\\d{1,3})?)";
   const m = new RegExp(`(?<![\\d.,])${number}[\\s_-]*bpm(?![a-z])`, "i").exec(name) ?? new RegExp(`(?<![a-z])bpm[\\s_-]*${number}(?!\\d)`, "i").exec(name);
+  const fits = (bpm: number) => bpm >= 40 && bpm <= 300;
   const bpm = m ? Number(m[1]!.replace(",", ".")) : Number.NaN;
-  return bpm >= 40 && bpm <= 300 ? bpm : null;
+  if (fits(bpm)) return bpm;
+  if (!seconds) return null;
+  for (const [, digits] of name.matchAll(/(?<![\p{L}\p{N}.,])(\d{2,3})(?![\p{L}\p{N}]|[.,]\d)/gu)) {
+    const beats = (seconds * Number(digits)) / 60;
+    if (fits(Number(digits)) && beats > 3.9 && Math.abs(beats - Math.round(beats / 4) * 4) < 0.03) return Number(digits);
+  }
+  return null;
 }

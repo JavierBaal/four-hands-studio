@@ -7,7 +7,7 @@
 import type { TrackSpec, NoteSpec } from "./commands.js";
 import type { Song } from "./model.js";
 import { isAudioTrack } from "./model.js";
-import { clipSecondAt, clipTickAt } from "./clip-time.js";
+import { clipSecondAt, clipShift, clipTickAt } from "./clip-time.js";
 
 /** A note read in an audio file: its pitch and where it starts and ends, in seconds of the file. */
 export interface HeardNote {
@@ -46,6 +46,8 @@ export function heardTracks(song: Song, partId: string, heard: readonly HeardTra
   const track = song.tracks[part.trackId];
   if (!isAudioTrack(track)) throw new Error(`Not an audio track: ${part.trackId}`);
   const { offset, seconds } = part.audio;
+  // Where the clip sounds higher or lower than its file (A4b), its notes do too.
+  const shift = clipShift(song, part);
   const placed = { start: part.start, audio: part.audio };
   // The clip may be cut short by the next part on its track (clip-ends.ts): its end in the song.
   const until = Math.min(offset + seconds, clipSecondAt(song, placed, part.end));
@@ -61,7 +63,7 @@ export function heardTracks(song: Song, partId: string, heard: readonly HeardTra
       const end = Math.round(clipTickAt(song, placed, b));
       if (end <= start) continue;
       const velocity = Math.min(127, Math.max(1, Math.round(n.velocity ?? VOICE_NOTES_VELOCITY)));
-      notes.push({ pitch: Math.min(127, Math.max(0, Math.round(n.pitch))), start, duration: end - start, velocity });
+      notes.push({ pitch: Math.min(127, Math.max(0, Math.round(n.pitch) + shift)), start, duration: end - start, velocity });
     }
     if (notes.length === 0) continue;
     notes.sort((x, y) => x.start - y.start || x.pitch - y.pitch);

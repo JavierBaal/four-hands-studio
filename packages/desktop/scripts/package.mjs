@@ -135,7 +135,7 @@ await builder({
     asar: true,
     // F2.4: LAME (LGPL-3.0) stays a file the user can replace, and the thread that loads it beside it.
     // A5a: the threads that read notes too, so they load ONNX Runtime from the resources beside it.
-    asarUnpack: ["dist/lame/**", "dist/mp3-worker.mjs", "dist/tempo-worker.mjs", "dist/voice-worker.mjs", "dist/instrument-worker.mjs"],
+    asarUnpack: ["dist/lame/**", "dist/mp3-worker.mjs", "dist/listen-worker.mjs", "dist/voice-worker.mjs", "dist/instrument-worker.mjs"],
     extraResources,
     fileAssociations: [{ ext: "fourhands", name: "Four Hands Studio song", description: "Four Hands Studio song", role: "Editor" }],
     win: { target: target === "dir" ? "dir" : "nsis", icon: path.join(pkgDir, "installer", "icon.png") },

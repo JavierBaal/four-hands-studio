@@ -370,12 +370,19 @@ export interface AudioClip {
   bpm?: number;
   /** Where `bpm` comes from: the file's name, what Four Hands heard in it, who set it, or
    * the song's own when it was told to follow and there was no beat to hear. */
-  bpmFrom?: ClipTempoFrom;
+  bpmFrom?: ClipFrom;
   /** It follows the song's tempo (clip-time.ts); needs `bpm`. Absent: it plays at its own speed. */
   follow?: true;
+  /** A4b: the file's own key, once known, and where that comes from. */
+  key?: KeySignature;
+  keyFrom?: ClipFrom;
+  /** It is moved to the song's key where it starts (`clipShift`); needs `key`. */
+  toKey?: true;
+  /** Semitones the user moves it by hand, on top of that. Absent: none. */
+  semitones?: number;
 }
 
-export type ClipTempoFrom = "name" | "heard" | "user" | "ai" | "song";
+export type ClipFrom = "name" | "heard" | "user" | "ai" | "song";
 
 export function isAudioTrack(track: Pick<Track, "kind"> | undefined): boolean {
   return track?.kind === "audio";

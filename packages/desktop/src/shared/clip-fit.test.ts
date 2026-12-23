@@ -13,6 +13,15 @@ describe("clips at the song's tempo (A4a)", () => {
     expect(tempoInName("999 bpm.wav")).toBeNull();
   });
 
+  it("takes a number on its own for the tempo when the file lasts whole bars at it (Fran's sample packs, 23/12/2026)", () => {
+    expect(tempoInName("DS_SRD2_145_drum_loop_cleanbreaks_variation.wav", 6.620703)).toBe(145);
+    expect(tempoInName("AB_DL5_Toby_Schay_60_Synth_Chords_Desire_F#m.wav", 32)).toBe(60);
+    expect(tempoInName("D_OLIVER_vocal_fx_swirl_melody_main_dry_100_E.wav", 9.6)).toBe(100);
+    expect(tempoInName("Toma 106.wav", 30)).toBeNull();
+    expect(tempoInName("Vox 104.wav", 58.13)).toBeNull();
+    expect(tempoInName("Kick 120.wav", 0.5)).toBeNull();
+  });
+
   it("counts a heard beat as the song does, never what the user or the name says (Fran's voices, 23/12/2026)", () => {
     const heard = (bpm: number, song: number) => tempoForSong({ bpm, from: "heard", loop: false }, song).bpm;
     expect([heard(75, 150), heard(75, 140), heard(75, 120)]).toEqual([150, 150, 150]);

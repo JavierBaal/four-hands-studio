@@ -3,7 +3,7 @@
  * as compact text in English. Pure functions of the song, so they are tested without the app.
  * Notes themselves are formatted by the core (compact.ts).
  */
-import { type AudioClip, DYNAMIC_BANDS, type Insert, automationSummary, busList, trackParts, laneLabel, insertName, kindName, paramDefs, paramText } from "@fourhands/core";
+import { type AudioClip, DYNAMIC_BANDS, clipShift, type Insert, automationSummary, busList, trackParts, laneLabel, insertName, kindName, paramDefs, paramText } from "@fourhands/core";
 import { type EngineLevels, type EngineLoad, levelsReport } from "../../shared/mix.js";
 import { trackColorId } from "../../shared/track-colors.js";
 import {
@@ -115,7 +115,7 @@ export function overviewText(song: Song, extras: OverviewExtras = { open: [] }):
     // A1: an audio track plays audio clips; there are no notes in it to read.
     if (track.kind === "audio") {
       const clips = trackParts(song, track.id).filter((p) => p.audio);
-      const parts = [`${track.id} ${track.name} · audio track (it plays audio files the user added; it has no notes: you cannot read or write notes in it; get_clip_notes writes down a clip's notes in tracks of their own; set_clip makes a clip follow the song's tempo)`];
+      const parts = [`${track.id} ${track.name} · audio track (it plays audio files the user added; it has no notes: you cannot read or write notes in it; get_clip_notes writes down a clip's notes in tracks of their own; set_clip makes a clip follow the song's tempo and key)`];
       parts.push(clips.length ? `clips: ${clipsText(song, clips)}` : "no clips yet");
       parts.push(mixText(track, song), `color ${trackColorId(track.color)}`);
       if (track.inserts?.length) parts.push(`effects: ${chainText(track.inserts)}`);
@@ -220,15 +220,21 @@ function partBars(song: Song, p: { start: number; end: number }): string {
 /** A1: an audio track's clips: where each sounds and what of its file ("from 0:12, 41.0 s of «Voz.wav»"). */
 export function clipsText(song: Song, list: readonly Part[]): string {
   const time = (s: number) => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, "0")}`;
-  const shown = list.slice(0, 12).map((p) => `${p.id} ${p.name} ${partBars(song, p).replace(/^c\. /, "")} (${p.audio!.seconds.toFixed(1)} s of «${p.audio!.name}» from ${time(p.audio!.offset)}${clipTempoText(p.audio!)})`);
+  const shown = list.slice(0, 12).map((p) => `${p.id} ${p.name} ${partBars(song, p).replace(/^c\. /, "")} (${p.audio!.seconds.toFixed(1)} s of «${p.audio!.name}» from ${time(p.audio!.offset)}; ${clipFitText(song, p)})`);
   return shown.join(", ") + (list.length > 12 ? ` and ${list.length - 12} more` : "");
 }
 
-/** A4a: a clip's own tempo, when it is known, and whether it follows the song's. */
-function clipTempoText(a: AudioClip): string {
-  if (a.bpm === undefined) return "; at its own speed";
-  const from = { name: "from its name", heard: "heard by Four Hands", user: "set by the user", ai: "set by an AI", song: "taken from the song, no beat was heard in it" }[a.bpmFrom ?? "user"];
-  return `; own tempo ${a.bpm} BPM, ${from}; ${a.follow ? "follows the song's tempo" : "at its own speed"}`;
+/** A4a, A4b: a clip's own tempo and key, when they are known, and whether it follows the song's. */
+function clipFitText(song: Song, p: Part): string {
+  const a = p.audio!;
+  const from = (x: AudioClip["bpmFrom"]) => ({ name: "from its name", heard: "heard by Four Hands", user: "set by the user", ai: "set by an AI", song: "taken from the song, nothing was heard" })[x ?? "user"];
+  const by = clipShift(song, p);
+  const semitones = `${by > 0 ? "+" : ""}${by} semitone${Math.abs(by) === 1 ? "" : "s"}`;
+  return [
+    a.bpm === undefined ? "at its own speed" : `own tempo ${a.bpm} BPM, ${from(a.bpmFrom)}; ${a.follow ? "follows the song's tempo" : "at its own speed"}`,
+    ...(a.key ? [`own key ${keyText(a.key)}, ${from(a.keyFrom)}${a.toKey ? "; fitted to the song's key" : ""}`] : []),
+    ...(by || a.semitones ? [`sounds ${semitones} from its file${a.semitones ? ` (${a.semitones > 0 ? "+" : ""}${a.semitones} by hand)` : ""}`] : []),
+  ].join("; ");
 }
 
 function partsText(song: Song, list: readonly { id: string; name: string; start: number; end: number }[]): string {

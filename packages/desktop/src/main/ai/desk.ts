@@ -21,7 +21,7 @@ import { levelsText } from "./texts.js";
 import { type AnalysisContext, mixReport, referenceReport } from "./listen.js";
 import type { ChannelAnalysis } from "../../shared/analysis.js";
 import { type LoudnessTarget, TARGETS } from "../../shared/analysis.js";
-import { CLIP_BPM_MAX, CLIP_BPM_MIN, type ClipTempo, SILENCE_DB, clipWarp, setClipTempo, automationOwners, bpmAt, kindName, laneLabel, laneText, lanesOf, shiftAutomation, writeAutomation, setAutomation } from "@fourhands/core";
+import { CLIP_BPM_MAX, CLIP_BPM_MIN, CLIP_SEMITONES, type ClipFit, SILENCE_DB, clipWarp, setClipFit, automationOwners, bpmAt, kindName, laneLabel, laneText, lanesOf, shiftAutomation, writeAutomation, setAutomation } from "@fourhands/core";
 import { staticValue } from "../../shared/automation.js";
 import { parsePan } from "../../shared/mix.js";
 import { type ChainTarget, type Insert, type InsertKind, type InsertSpec, DYNAMIC_BANDS, OWN_EFFECTS, OWN_KINDS, SIDECHAIN_KINDS, type Sidechain, addInsert, allInserts, chainOf, findInsert, insertName, moveInsert, paramDefs, paramText, removeInsert, updateInsert, parseParamValue, NOTE_VALUES } from "@fourhands/core";
@@ -114,7 +114,7 @@ import type { SongSession } from "../session.js";
 import type { EnginePlugin } from "../../shared/engine.js";
 import type { BankPreset } from "../../shared/soundbank-info.js";
 import { type LibraryCard, type LibraryStore, cardText, emptyCard, newCardId, parseKeyswitches, parseRange, parseResponse } from "../../shared/library-cards.js";
-import { type FileTempo, tempoForSong } from "../../shared/clip-fit.js";
+import { type FileFacts, tempoForSong } from "../../shared/clip-fit.js";
 import { type NotesKind, type ReadNotesResult, type ReadTrack, isNotesKind } from "../../shared/heard.js";
 import { SkillError, type SkillSource, skillText, skillsFooter, skillsListText } from "./skills.js";
 import type { ExportResult, ExportedStems, StemRequest, WavQuality } from "../../shared/export.js";
@@ -184,8 +184,8 @@ export interface AiDeskOptions {
     read: (kind: NotesKind, partId: string, file: string, offset: number, seconds: number) => Promise<ReadNotesResult>;
     commands: (song: Song, partId: string, offset: number, tracks: readonly ReadTrack[]) => { commands: CommandData[]; notes: number; label: string };
   };
-  /** A4a: a file's own tempo, from its name or heard in it (set_clip). */
-  clipTempo?: (file: string, name: string) => Promise<FileTempo | null>;
+  /** A4a, A4b: a file's own tempo and key, as the user or its name say, or heard in it (set_clip). */
+  clipFacts?: (file: string, name: string) => Promise<FileFacts>;
   now?: () => number;
   /** 5 minutes (docs/mcp.md, 5.1). */
   autoCloseMs?: number;
@@ -2128,42 +2128,68 @@ export class AiDesk {
       return exportText(result, range, stems ? checkSum(this.song, new Set(stems.keys)) : undefined);
     },
 
-    // A4a: a clip's own tempo and whether it follows the song's, as in its track's card (14.2).
+    // A4a, A4b: a clip's own tempo and key, and whether it follows the song's, as in its track's card.
     set_clip: async (conn, args) => {
       this.intervention(conn, args);
       const names = args.clips;
       if (!Array.isArray(names) || !names.length || !names.every((x) => typeof x === "string")) throw new MusicError("'clips' is a list of clip ids or names");
-      const { bpm, follow_tempo: follow } = args as { bpm?: unknown; follow_tempo?: unknown };
+      const { bpm, follow_tempo: follow, fit_key: toKey, semitones } = args as Record<string, unknown>;
       if (bpm !== undefined && (typeof bpm !== "number" || !(bpm >= CLIP_BPM_MIN && bpm <= CLIP_BPM_MAX))) throw new MusicError(`bpm is the audio's own tempo, from ${CLIP_BPM_MIN} to ${CLIP_BPM_MAX}`);
       if (follow !== undefined && typeof follow !== "boolean") throw new MusicError("follow_tempo is true or false");
-      if (bpm === undefined && follow === undefined) throw new MusicError("Say what to change: follow_tempo, bpm or both");
+      if (toKey !== undefined && typeof toKey !== "boolean") throw new MusicError("fit_key is true or false");
+      if (semitones !== undefined && (!Number.isInteger(semitones) || Math.abs(semitones as number) > CLIP_SEMITONES)) throw new MusicError(`semitones is a whole number from -${CLIP_SEMITONES} to ${CLIP_SEMITONES}`);
+      const keyArg = this.str(args, "key", false);
+      const key = keyArg === undefined ? undefined : parseKey(keyArg);
+      const given: ClipFit = {
+        ...(follow === undefined ? {} : { follow }),
+        ...(bpm === undefined ? {} : { bpm }),
+        ...(toKey === undefined ? {} : { toKey }),
+        ...(key === undefined ? {} : { key }),
+        ...(semitones === undefined ? {} : { semitones: semitones as number }),
+      };
+      if (!Object.keys(given).length) throw new MusicError("Say what to change: follow_tempo, bpm, fit_key, key or semitones");
       const document = this.session.document;
       const clips = names.map((n: string) => this.clip(n));
-      const changes: Array<{ id: string; tempo: ClipTempo }> = [];
-      const deaf: string[] = [];
+      const changes: Array<{ id: string; fit: ClipFit }> = [];
+      const deaf = { bpm: [] as string[], key: [] as string[] };
       for (const c of clips) {
-        const tempo: ClipTempo = { ...(follow === undefined ? {} : { follow }), ...(bpm === undefined ? {} : { bpm }) };
-        if (follow && bpm === undefined && c.audio.bpm === undefined) {
-          const file = await this.options.clipTempo?.(c.audio.file, c.audio.name);
+        const fit: ClipFit = { ...given };
+        const needsBpm = follow === true && bpm === undefined && c.audio.bpm === undefined;
+        const needsKey = toKey === true && !key && !c.audio.key;
+        const file = needsBpm || needsKey ? await this.options.clipFacts?.(c.audio.file, c.audio.name) : undefined;
+        if (needsBpm) {
           // What is heard may be half or double: the count nearest to the song's.
-          const own = file && tempoForSong(file, bpmAt(this.song, this.song.parts?.[c.id]?.start ?? 0));
-          if (own) Object.assign(tempo, { bpm: own.bpm, bpmFrom: own.from });
-          else deaf.push(`${c.id} «${c.name}»`);
+          const own = file?.tempo && tempoForSong(file.tempo, bpmAt(this.song, this.song.parts?.[c.id]?.start ?? 0));
+          if (own) Object.assign(fit, { bpm: own.bpm, bpmFrom: own.from });
+          else deaf.bpm.push(`${c.id} «${c.name}»`);
         }
-        changes.push({ id: c.id, tempo });
+        if (needsKey) {
+          if (file?.key) Object.assign(fit, { key: file.key.key, keyFrom: file.key.from });
+          else deaf.key.push(`${c.id} «${c.name}»`);
+        }
+        changes.push({ id: c.id, fit });
       }
-      if (deaf.length) throw new MusicError(`Four Hands hears no beat in ${deaf.join(", ")}: give 'bpm', the tempo it was recorded at (the other tracks of the same recording have the same one; if not, ask the user). Nothing was changed`);
+      const missing = [
+        ...(deaf.bpm.length ? [`Four Hands hears no beat in ${deaf.bpm.join(", ")}: give 'bpm', the tempo it was recorded at (the other tracks of the same recording have the same one; if not, ask the user)`] : []),
+        ...(deaf.key.length ? [`Four Hands hears no clear key in ${deaf.key.join(", ")}: drums need none, so leave them out; for the rest give 'key' (the other tracks of the same recording have the same one; if not, ask the user)`] : []),
+      ];
+      if (missing.length) throw new MusicError(`${missing.join(". ")}. Nothing was changed`);
       if (this.session.document !== document) throw new MusicError("The user opened another song while the clips were being listened to");
       // Again: it may have closed while a file was being listened to.
       const iv = this.intervention(conn, args);
       this.write(iv, (tx) => {
-        for (const c of changes) setClipTempo(tx, [c.id], c.tempo);
+        for (const c of changes) setClipFit(tx, [c.id], c.fit);
       });
-      iv.other.push(`${plural(changes.length, "audio clip")} ${follow === true ? "following the tempo" : follow === false ? "at their own speed" : "with another original tempo"}`);
+      const did = [
+        ...(follow === undefined ? [] : [follow ? "following the tempo" : "at their own speed"]),
+        ...(toKey === undefined ? [] : [toKey ? "fitted to the key" : "in their own key"]),
+        ...(semitones === undefined ? [] : [`${semitones as number} semitones by hand`]),
+      ];
+      iv.other.push(`${plural(changes.length, "audio clip")} ${did.join(", ") || "with another original tempo or key"}`);
       this.emit();
       const now = changes.map((c) => this.song.parts![c.id]!);
       const making = now.some((p) => clipWarp(this.song, p));
-      return `${clipsText(this.song, now)}. ${making ? "The app is adjusting the audio now: until it ends those clips are silent. " : ""}${this.rev()}`;
+      return `${clipsText(this.song, now)}. ${making ? "The app is adjusting the audio now: until it ends those clips are silent. " : ""}${toKey || semitones ? "The MIDI notes stay where they are: the ones taken out of these clips before no longer match them, and repitch_notes moves them if the user wants it. " : ""}${this.rev()}`;
     },
 
     // A5b: the notes of an audio clip, as its menu does (ESTUDIO_PISTAS_AUDIO.md, 13.7).

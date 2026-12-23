@@ -9,8 +9,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { type FitState, type FitWanted, isFittedFile } from "../shared/clip-fit.js";
 
-/** The engine's half: `source` stretched by `map` to the new file `target` (Link.cpp, "audioStretch"). */
-export type StretchJob = (source: string, target: string, map: FitWanted["map"], progress: (done: number) => void, cancelled: AbortSignal) => Promise<{ ok: boolean; error?: string; ms?: number }>;
+/** The engine's half: `source` stretched by `map` and moved `semitones` to the new file `target` (Link.cpp, "audioStretch"). */
+export type StretchJob = (source: string, target: string, how: Pick<FitWanted, "map" | "semitones">, progress: (done: number) => void, cancelled: AbortSignal) => Promise<{ ok: boolean; error?: string; ms?: number }>;
 
 export interface AudioFitterOptions {
   dir: string;
@@ -91,7 +91,7 @@ export class AudioFitter {
     this.running.set(w.name, abort);
     let result: Awaited<ReturnType<StretchJob>>;
     try {
-      result = await this.options.job(source, this.path(w.name), w.map, (done) => this.say(w.name, { state: "working", done }), abort.signal);
+      result = await this.options.job(source, this.path(w.name), w, (done) => this.say(w.name, { state: "working", done }), abort.signal);
     } catch (e) {
       result = { ok: false, error: e instanceof Error ? e.message : String(e) };
     }
@@ -107,7 +107,7 @@ export class AudioFitter {
       }
       return;
     }
-    this.options.log({ type: "clip_fit", name: w.name, ok: result.ok, seconds, ratio: Math.round((w.map.at(-1)![1] / seconds) * 1e4) / 1e4, points: w.map.length, ms: result.ms, ...(result.ok ? {} : { error: result.error }) });
+    this.options.log({ type: "clip_fit", name: w.name, ok: result.ok, seconds, ratio: Math.round((w.map.at(-1)![1] / seconds) * 1e4) / 1e4, points: w.map.length, semitones: w.semitones, ms: result.ms, ...(result.ok ? {} : { error: result.error }) });
     this.say(w.name, result.ok ? { state: "ready" } : { state: "failed", error: result.error || "The engine could not adjust it" });
   }
 

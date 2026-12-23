@@ -1293,7 +1293,7 @@ await settle();
 check("…and it is gone", (await page.locator(".setplugins .setlist li", { hasText: "D:\\VST3" }).count()) === 0);
 await page.locator('.setnavb[data-section="folders"]').click();
 await settle();
-check("Carpetas lists songs, backups, sounds and skills", (await page.locator(".setfolders li").count()) === 4);
+check("Carpetas lists songs, exports, backups, sounds and skills", (await page.locator(".setfolders li").count()) === 5, await page.locator(".setfolders li").allInnerTexts());
 await page.keyboard.press("Escape");
 await settle();
 check("Esc closes Ajustes", (await page.locator(".settings").count()) === 0);
@@ -2015,7 +2015,7 @@ check("«Usar otra ficha…» lists the catalog's cards and links the chosen one
   const fit = page.locator(".clipfit");
   check("the chosen clip's card says the tempo heard in it, and nothing is written yet", (await fit.locator("#fit-tempo").inputValue()) === "90" && /detectado/.test(await fit.innerText()) && (await clipNow()).audio.bpm === undefined, await fit.innerText());
   const asWas = await clipNow();
-  await fit.locator("input[type=checkbox]").click();
+  await fit.getByLabel("Seguir el tempo").click();
   await settle();
   let nowClip = await clipNow();
   const beats = (nowClip.audio.seconds * 90) / 60;
@@ -2036,6 +2036,20 @@ check("«Usar otra ficha…» lists the catalog's cards and links the chosen one
   for (let i = 0; i < 3; i++) await page.evaluate(() => window.fhTest.ai.request({ type: "undo" }));
   await settle();
   check("each change is one undo step", JSON.stringify(await clipNow()) === JSON.stringify(asWas), JSON.stringify(await clipNow()));
+  // A4b: its key (the harness hears B minor in every file; by here the song is in D minor).
+  check("the card says the key heard in it", (await fit.locator("#fit-key").inputValue()) === "2:minor" && /detectada/.test(await fit.innerText()), await fit.innerText());
+  await fit.getByLabel("Ajustar a la tonalidad").click();
+  await settle();
+  check("«Ajustar a la tonalidad» moves it to the song's, and says how far", /De Si menor a Re menor: \+3.semitonos\./.test(await fit.innerText()) && (await clipNow()).audio.toKey === true && (await clipNow()).audio.keyFrom === "heard", await fit.innerText());
+  await fit.getByRole("button", { name: "Un semitono más" }).click();
+  await settle();
+  check("a semitone by hand goes on top", /\+4 en total/.test(await fit.innerText()) && (await clipNow()).audio.semitones === 1, await fit.innerText());
+  await fit.locator("#fit-key").selectOption("4:major");
+  await settle();
+  check("audio in the other mode goes to the relative", /De Mi mayor a Fa mayor, que tiene las notas de Re menor: \+1.semitono\./.test(await fit.innerText()) && /puesta por ti/.test(await fit.innerText()), await fit.innerText());
+  for (let i = 0; i < 3; i++) await page.evaluate(() => window.fhTest.ai.request({ type: "undo" }));
+  await settle();
+  check("…each one undo step too", JSON.stringify(await clipNow()) === JSON.stringify(asWas), JSON.stringify(await clipNow()));
   await page.locator(".tcguide input").last().click();
   await settle();
   check("«Ver sobre el piano roll» off takes its row away", (await page.locator(".rlab.guidelab").count()) === 0 && !(await song()).tracks[added[0].id].guide);

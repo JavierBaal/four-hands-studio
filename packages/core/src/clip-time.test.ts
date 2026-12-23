@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { addClips, setClipTempo } from "./audio-clips.js";
-import { clipSecondAt, clipSoundingSecond, clipTickAt, clipWarp } from "./clip-time.js";
-import { addTrack, setSongProperties, setTempoChanges } from "./commands.js";
+import { addClips, setClipFit } from "./audio-clips.js";
+import { clipSecondAt, clipShift, clipSoundingSecond, clipTickAt, clipWarp, keyShift } from "./clip-time.js";
+import { addTrack, setKeyChanges, setSongProperties, setTempoChanges } from "./commands.js";
 import { SongDocument } from "./document.js";
 import { parseSongFile, serializeSong } from "./file.js";
 import { USER, ai, emptySong } from "./model.js";
@@ -31,7 +31,7 @@ describe("clips that follow the song's tempo (ESTUDIO_PISTAS_AUDIO.md, 14.2, A4a
     const [clip] = clips(doc, track);
     edit(doc, (tx) => setSongProperties(tx, { tempo: 1_000_000 }));
     expect(clips(doc, track)[0]!.end).toBe(6 * BAR);
-    edit(doc, (tx) => setClipTempo(tx, [clip!.id], { follow: true }));
+    edit(doc, (tx) => setClipFit(tx, [clip!.id], { follow: true }));
     expect([clips(doc, track)[0]!.start / BAR, clips(doc, track)[0]!.end / BAR]).toEqual([2, 10]);
     edit(doc, (tx) => setSongProperties(tx, { tempo: 400_000 }));
     expect(clips(doc, track)[0]!.end).toBe(10 * BAR);
@@ -46,12 +46,12 @@ describe("clips that follow the song's tempo (ESTUDIO_PISTAS_AUDIO.md, 14.2, A4a
   it("needs its own tempo to follow, and says who set it", () => {
     const { doc, track } = setup();
     const [id] = edit<string[]>(doc, (tx) => addClips(tx, track, 0, [{ file: "a.wav", name: "a.wav", length: 10 }]));
-    expect(() => edit(doc, (tx) => setClipTempo(tx, [id!], { follow: true }))).toThrow(/its own tempo/);
-    expect(() => edit(doc, (tx) => setClipTempo(tx, [id!], { bpm: 5 }))).toThrow(/Invalid tempo/);
+    expect(() => edit(doc, (tx) => setClipFit(tx, [id!], { follow: true }))).toThrow(/its own tempo/);
+    expect(() => edit(doc, (tx) => setClipFit(tx, [id!], { bpm: 5 }))).toThrow(/Invalid tempo/);
     expect(() => edit(doc, (tx) => addClips(tx, track, 0, [{ file: "a.wav", name: "a.wav", length: 10, follow: true }]))).toThrow(/its own tempo/);
-    edit(doc, (tx) => setClipTempo(tx, [id!], { bpm: 100.12345 }));
+    edit(doc, (tx) => setClipFit(tx, [id!], { bpm: 100.12345 }));
     expect(clips(doc, track)[0]!.audio).toMatchObject({ bpm: 100.123, bpmFrom: "user" });
-    doc.transact({ actor: ai("Claude"), label: "x" }, (tx) => setClipTempo(tx, [id!], { bpm: 98 }));
+    doc.transact({ actor: ai("Claude"), label: "x" }, (tx) => setClipFit(tx, [id!], { bpm: 98 }));
     expect(clips(doc, track)[0]!.audio).toMatchObject({ bpm: 98, bpmFrom: "ai" });
   });
 
@@ -67,7 +67,7 @@ describe("clips that follow the song's tempo (ESTUDIO_PISTAS_AUDIO.md, 14.2, A4a
       [3, 7, 6, 8],
     ]);
     // Halves at different tempos are no longer one stretch.
-    edit(doc, (tx) => setClipTempo(tx, [right], { bpm: 118 }));
+    edit(doc, (tx) => setClipFit(tx, [right], { bpm: 118 }));
     expect(() => edit(doc, (tx) => mergeParts(tx, [id!, right]))).toThrow(/same audio/);
     doc.undo(USER);
     edit(doc, (tx) => mergeParts(tx, [id!, right]));
@@ -87,7 +87,7 @@ describe("clips that follow the song's tempo (ESTUDIO_PISTAS_AUDIO.md, 14.2, A4a
     edit(doc, (tx) => updatePart(tx, id!, { start: 1234, end: 5 * BAR }));
     edit(doc, (tx) => moveParts(tx, [id!], { ticks: 777 }));
     expect(clipWarp(doc.song, clip())!.key).toBe(whole.key);
-    edit(doc, (tx) => setClipTempo(tx, [id!], { follow: false }));
+    edit(doc, (tx) => setClipFit(tx, [id!], { follow: false }));
     expect(clipWarp(doc.song, clip())).toBeNull();
   });
 
@@ -133,5 +133,70 @@ describe("clips that follow the song's tempo (ESTUDIO_PISTAS_AUDIO.md, 14.2, A4a
     expect(back.parts).toEqual(doc.song.parts);
     const bad = serializeSong({ song: doc.song, history: [], proposals: [] }).replace(/"bpm":\s*120,/, "");
     expect(() => parseSongFile(bad)).toThrow(/without having one/);
+  });
+});
+
+describe("clips moved to the song's key (ESTUDIO_PISTAS_AUDIO.md, 7, decision 9, and 14.2; A4b)", () => {
+  const minor = (fifths: number) => ({ fifths, mode: "minor" as const });
+  const major = (fifths: number) => ({ fifths, mode: "major" as const });
+
+  it("moves the tonic the short way, never more than six, and audio of the other mode to the relative", () => {
+    expect(keyShift(minor(2), minor(0))).toBe(-2); // B minor to A minor
+    expect(keyShift(minor(1), minor(-1))).toBe(-2); // E minor to D minor
+    expect(keyShift(major(4), minor(-1))).toBe(1); // E major to F major, the relative of D minor
+    expect(keyShift(minor(3), major(0))).toBe(3); // F# minor to A minor, the relative of C major
+    expect(keyShift(major(0), major(6))).toBe(-6);
+    expect(keyShift(major(6), major(-6))).toBe(0); // F# is Gb
+    for (let a = -7; a <= 7; a++) for (let b = -7; b <= 7; b++) expect(Math.abs(keyShift(major(a), minor(b)))).toBeLessThanOrEqual(6);
+  });
+
+  it("goes to the key where the clip starts, plus the semitones by hand, and says who set its key", () => {
+    const { doc, track } = setup();
+    edit(doc, (tx) => setSongProperties(tx, { key: minor(0) }));
+    edit(doc, (tx) => setKeyChanges(tx, [{ tick: 8 * BAR, key: minor(-1) }]));
+    const [id] = edit<string[]>(doc, (tx) => addClips(tx, track, 0, [{ ...LOOP, key: minor(2), keyFrom: "name" }]));
+    const clip = () => doc.song.parts![id!]!;
+    expect(clipShift(doc.song, clip())).toBe(0); // off until told
+    edit(doc, (tx) => setClipFit(tx, [id!], { toKey: true }));
+    expect(clipShift(doc.song, clip())).toBe(-2);
+    edit(doc, (tx) => setClipFit(tx, [id!], { semitones: 12 }));
+    expect(clipShift(doc.song, clip())).toBe(10);
+    edit(doc, (tx) => moveParts(tx, [id!], { ticks: 8 * BAR }));
+    expect(clipShift(doc.song, clip())).toBe(15);
+    edit(doc, (tx) => setClipFit(tx, [id!], { semitones: 0, key: major(0) }));
+    expect(clip().audio).toMatchObject({ key: major(0), keyFrom: "user", toKey: true });
+    expect("semitones" in clip().audio!).toBe(false);
+    expect(() => edit(doc, (tx) => setClipFit(tx, [id!], { semitones: 13 }))).toThrow(/Invalid semitones/);
+    const [other] = edit<string[]>(doc, (tx) => addClips(tx, track, 0, [{ file: "b.wav", name: "b.wav", length: 3 }]));
+    expect(() => edit(doc, (tx) => setClipFit(tx, [other!], { toKey: true }))).toThrow(/its own key/);
+  });
+
+  it("needs a copy of its own, at its speed or at the song's, and still plays the right second", () => {
+    const { doc, track } = setup(120);
+    const [id] = edit<string[]>(doc, (tx) => addClips(tx, track, BAR, [LOOP]));
+    const clip = () => doc.song.parts![id!]!;
+    edit(doc, (tx) => setClipFit(tx, [id!], { semitones: -3 }));
+    expect(clipWarp(doc.song, clip())).toEqual({ key: "t10000000d3", map: [[0, 0], [16, 16]], semitones: -3 });
+    edit(doc, (tx) => updatePart(tx, id!, { start: 2 * BAR }));
+    expect(clipSoundingSecond(doc.song, clip(), 3 * BAR)).toBeCloseTo(4, 6);
+    edit(doc, (tx) => setClipFit(tx, [id!], { follow: true }));
+    expect(clipWarp(doc.song, clip())!.key).toBe("t10000000d3"); // already at its tempo
+    edit(doc, (tx) => setSongProperties(tx, { tempo: 1_000_000 }));
+    expect(clipWarp(doc.song, clip())).toMatchObject({ key: "t20000000d3", semitones: -3 });
+    expect(clipSoundingSecond(doc.song, clip(), 3 * BAR)).toBeCloseTo(8, 6);
+    // Another pitch is another stretch of audio: the halves no longer join.
+    const right = edit<string>(doc, (tx) => splitPart(tx, id!, 5 * BAR));
+    edit(doc, (tx) => setClipFit(tx, [right], { semitones: 1 }));
+    expect(() => edit(doc, (tx) => mergeParts(tx, [id!, right]))).toThrow(/same audio/);
+  });
+
+  it("the notes heard in it are the ones it sounds, and it survives saving", () => {
+    const { doc, track } = setup();
+    const [id] = edit<string[]>(doc, (tx) => addClips(tx, track, 0, [{ ...LOOP, key: minor(2) }]));
+    edit(doc, (tx) => setClipFit(tx, [id!], { toKey: true, semitones: -1 })); // C major song: B minor to A minor
+    const [made] = heardTracks(doc.song, id!, [{ name: "Voz", program: 52, notes: [{ pitch: 71, start: 0, end: 1 }] }]);
+    expect(made!.spec.notes!.map((n) => n.pitch)).toEqual([68]);
+    const saved = serializeSong({ song: doc.song, history: [], proposals: [] });
+    expect(parseSongFile(saved).song.parts).toEqual(doc.song.parts);
   });
 });
