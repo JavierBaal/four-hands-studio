@@ -303,3 +303,18 @@ One of Four Hands' own effects, `curves`: three curves move the **time**, a **fi
 Checks: `--selftest` codes 120 to 128 (alone, `--curves-test`): the shapes; the gate, the same with any block size; automated amount and length; repeats, half speed, backwards and tape stop against the exact answer; steps of a low tone; the filter; the notes; and its place in the song after a late instrument, after a limiter, on a bus, on the Master and with a kick.
 
 **Still to come:** drawing the curves in the window (FX4), more modules (FX5).
+
+## 20. Transitions: the sound (phase FX1, 24/12/2026)
+
+The sound of an instrument of transitions, for the change from one section to the next: **riser, downlifter, sweep, whoosh, impact, sub drop and splash**. Each is one note: it starts where the note starts and arrives when it ends. For now only the sound exists (`engine/src/TransitionDsp.h`), waiting for Fran's ears; choosing it in a track, its kit and its settings come with FX2.
+
+**Built on Snarl's parts** (`SnarlDsp.h`, brought from the `snarl` branch as it is): its oscillators, noise and MS-20 style filter. It has its own room, a feedback delay network with damping.
+
+- **Riser and downlifter:** noise through a filter that opens (or shuts), and as much of a chord of saws as `tone` says, climbing or falling. No third, so it fits any chord of the key. A riser loses its lows as it climbs and leaves the room 0.35 s after it ends: the drop finds the place empty.
+- **Its rhythm is counted from the end,** so the last cut always lands on the hit; accelerating, it goes from 1/8 to 1/16 to 1/32.
+- **Sweep and whoosh** go and come back; the whoosh crosses from side to side.
+- **Impact:** a blow that falls to the song's note in the lowest octave, driven noise and a long tail. **Sub drop:** a sine that lands on that note, in mono.
+- **Splash:** three hundred ways of ringing, none in tune with another, and air.
+- The lows are always in the centre, and nothing goes over -1.5 dBFS.
+
+Checks: `--selftest` codes 130 to 135 (alone, `--transitions-test`): level, end and repeatability of each; where they go; tuning; rhythm; mono; limits.
