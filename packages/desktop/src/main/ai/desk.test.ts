@@ -1418,8 +1418,23 @@ describe("set_clip: an audio clip and the song's tempo and key (A4a, A4b, ESTUDI
     expect(ids.map((_, i) => audioOf(i).toKey ?? audioOf(i).semitones)).toEqual([undefined, undefined, undefined]);
   });
 
+  it("sets a clip's volume and fades without touching its tempo or key, says them, and nothing is adjusted (A2)", async () => {
+    const r = await set({ clips: [ids[0], "Voz"], gain_db: -4.5, fade_in: 1.5, fade_out: 3 });
+    expect(r.ok ? r.text : r.error).toMatch(/its own volume -4\.5 dB; fades in over 1\.5 s and out over 3 s/);
+    expect(r.ok ? r.text : "").not.toMatch(/adjusting|MIDI notes/);
+    expect(audioOf(0)).toMatchObject({ gain: -4.5, fadeIn: 1.5, fadeOut: 3 });
+    expect(audioOf(0).bpm).toBeUndefined();
+    expect(ok("get_song_overview")).toMatch(/its own volume -4\.5 dB/);
+    const long = await set({ clips: ["Voz"], fade_in: 9 });
+    expect(long.ok ? "" : long.error).toMatch(/lasts 10\.00 s: its fades do not fit/);
+    await set({ clips: ids, gain_db: 0, fade_in: 0, fade_out: 0 });
+    expect([audioOf(0).gain, audioOf(0).fadeIn, audioOf(2).fadeOut]).toEqual([undefined, undefined, undefined]);
+  });
+
   it("refuses what it cannot do", async () => {
     for (const [args, why] of [
+      [{ clips: ids, gain_db: 20 }, /from -24 to 12/],
+      [{ clips: ids, fade_in: -1 }, /number of seconds/],
       [{ clips: ids, semitones: 13 }, /whole number from -12 to 12/],
       [{ clips: ids, key: "H minor" }, /key/i],
       [{ clips: ids }, /Say what to change/],

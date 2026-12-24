@@ -33,8 +33,8 @@ import {
   updateTrack,
 } from "./commands.js";
 import { CommandError, type Transaction } from "./document.js";
-import { type ClipFile, type ClipFit, addClips, setClipFit } from "./audio-clips.js";
-import { type PartChanges, type PartMove, type PartSpec, addPart, duplicateParts, mergeParts, moveParts, removeParts, splitPart, updatePart } from "./parts.js";
+import { type ClipFile, type ClipFit, type ClipShaping, addClips, setClipFit, setClipShape } from "./audio-clips.js";
+import { type PartChanges, type PartMove, type PartSpec, addPart, duplicateParts, mergeParts, moveParts, removeParts, repeatParts, splitPart, updatePart } from "./parts.js";
 import { type AutomationOwner, setAutomation, shiftAutomation, writeAutomation } from "./automation.js";
 import type { Annotation, AutoPoint, CcPoint, CurveKind, KeyChange, PedalSpan, Section, TempoPoint } from "./model.js";
 
@@ -79,9 +79,11 @@ export type CommandData =
   | { type: "addClips"; trackId: string; at: number; files: ClipFile[] }
   | { type: "updatePart"; id: string; changes: PartChanges }
   | { type: "setClipFit"; ids: string[]; fit: ClipFit }
+  | { type: "setClipShape"; ids: string[]; shape: ClipShaping }
   | { type: "removeParts"; ids: string[] }
   | { type: "moveParts"; ids: string[]; by: PartMove }
   | { type: "duplicateParts"; ids: string[] }
+  | { type: "repeatParts"; ids: string[]; times: number }
   | { type: "splitPart"; id: string; at: number }
   | { type: "mergeParts"; ids: string[] };
 
@@ -147,6 +149,9 @@ export function runCommand(tx: Transaction, c: CommandData): CommandResult {
     case "setClipFit":
       setClipFit(tx, c.ids, c.fit);
       return null;
+    case "setClipShape":
+      setClipShape(tx, c.ids, c.shape);
+      return null;
     case "removeParts":
       removeParts(tx, c.ids);
       return null;
@@ -154,6 +159,8 @@ export function runCommand(tx: Transaction, c: CommandData): CommandResult {
       return moveParts(tx, c.ids, c.by);
     case "duplicateParts":
       return duplicateParts(tx, c.ids);
+    case "repeatParts":
+      return repeatParts(tx, c.ids, c.times);
     case "splitPart":
       return splitPart(tx, c.id, c.at);
     case "mergeParts":

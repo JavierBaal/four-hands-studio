@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { PPQ, SongDocument, USER, addClips, addTrack, emptySong } from "@fourhands/core";
+import { PPQ, SongDocument, USER, addClips, addTrack, emptySong, setClipShape } from "@fourhands/core";
 import { clipEvents, clipFiles, clipStartBytes, clipsSoundingAt } from "./clip-events.js";
 import { playbackPlan, playbackStart } from "../audio/playback-plan.js";
 
@@ -19,7 +19,7 @@ function makeSong() {
     ]);
     return id;
   });
-  return { song: doc.song, voz };
+  return { doc, song: doc.song, voz };
 }
 const strips = (voz: string) => (id: string) => (id === voz ? 7 : null);
 
@@ -75,5 +75,32 @@ describe("audio clips for the engine's clip player (A1)", () => {
     expect(plan.wrap.filter((e) => e.slot === 7).at(-1)!.data).toEqual([0x90, 0, 127]);
     const start = playbackStart(song, routing, 3 * BAR, 0).filter((e) => e.slot === 7);
     expect(start.at(-1)).toEqual({ t: 6, slot: 7, data: [0x90, 0, 127] });
+  });
+
+  it("a clip with a volume or fades says them before its start, and where in the clip it starts (A2)", () => {
+    const { doc, song, voz } = makeSong();
+    const plain = clipEvents(song, strips(voz), 0, Infinity);
+    const [take] = Object.values(doc.song.parts!);
+    doc.transact({ actor: USER, label: "x" }, (tx) => setClipShape(tx, [take!.id], { gain: -4.5, fadeIn: 3, fadeOut: 2 }));
+    // Five values in CC 102 to 106, each named by CC 109: volume, fades, how long the clip is and where it starts.
+    const shapeOf = (events: Array<{ data: number[] }>) => {
+      const out: number[] = [];
+      let value = 0;
+      for (const { data } of events) {
+        if (data[1]! >= 102 && data[1]! <= 106) value = value * 128 + data[2]!;
+        if (data[1] === 106) out.push(value), (value = 0);
+      }
+      return out;
+    };
+    const named = (events: Array<{ data: number[] }>) => events.filter((e) => e.data[0] === 0xb0 && e.data[1] === 109).map((e) => e.data[2]);
+    const all = clipEvents(doc.song, strips(voz), 0, Infinity);
+    const first = all.slice(0, 38);
+    expect(named(first)).toEqual([0, 1, 2, 3, 4]);
+    expect(shapeOf(first)).toEqual([9550, 3_000_000, 2_000_000, 10_000_000, 0, 0]);
+    // The other clip, without any, sends what it always did.
+    expect(all.slice(39)).toEqual(plain.slice(9));
+    // Inside the way in: 1 s after bar 3, the clip and its file are both 1 s in.
+    const { starts } = clipsSoundingAt(doc.song, strips(voz), 2.5 * BAR);
+    expect(shapeOf(starts).slice(-2)).toEqual([1_000_000, 1_000_000]);
   });
 });

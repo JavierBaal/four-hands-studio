@@ -21,7 +21,7 @@ import { levelsText } from "./texts.js";
 import { type AnalysisContext, mixReport, referenceReport } from "./listen.js";
 import type { ChannelAnalysis } from "../../shared/analysis.js";
 import { type LoudnessTarget, TARGETS } from "../../shared/analysis.js";
-import { CLIP_BPM_MAX, CLIP_BPM_MIN, CLIP_SEMITONES, type ClipFit, SILENCE_DB, clipWarp, setClipFit, automationOwners, bpmAt, kindName, laneLabel, laneText, lanesOf, shiftAutomation, writeAutomation, setAutomation } from "@fourhands/core";
+import { CLIP_BPM_MAX, CLIP_BPM_MIN, CLIP_GAIN_MAX, CLIP_GAIN_MIN, CLIP_SEMITONES, type ClipFit, type ClipShaping, SILENCE_DB, clipWarp, setClipFit, setClipShape, automationOwners, bpmAt, kindName, laneLabel, laneText, lanesOf, shiftAutomation, writeAutomation, setAutomation } from "@fourhands/core";
 import { staticValue } from "../../shared/automation.js";
 import { parsePan } from "../../shared/mix.js";
 import { type ChainTarget, type Insert, type InsertKind, type InsertSpec, DYNAMIC_BANDS, OWN_EFFECTS, OWN_KINDS, SIDECHAIN_KINDS, type Sidechain, addInsert, allInserts, chainOf, findInsert, insertName, moveInsert, paramDefs, paramText, removeInsert, updateInsert, parseParamValue, NOTE_VALUES } from "@fourhands/core";
@@ -2128,7 +2128,7 @@ export class AiDesk {
       return exportText(result, range, stems ? checkSum(this.song, new Set(stems.keys)) : undefined);
     },
 
-    // A4a, A4b: a clip's own tempo and key, and whether it follows the song's, as in its track's card.
+    // A4a, A4b, A2: a clip's own tempo and key, whether it follows the song's, its volume and its fades, as in its track's card.
     set_clip: async (conn, args) => {
       this.intervention(conn, args);
       const names = args.clips;
@@ -2147,7 +2147,16 @@ export class AiDesk {
         ...(key === undefined ? {} : { key }),
         ...(semitones === undefined ? {} : { semitones: semitones as number }),
       };
-      if (!Object.keys(given).length) throw new MusicError("Say what to change: follow_tempo, bpm, fit_key, key or semitones");
+      const { gain_db: gain, fade_in: fadeIn, fade_out: fadeOut } = args as Record<string, unknown>;
+      if (gain !== undefined && (typeof gain !== "number" || !(gain >= CLIP_GAIN_MIN && gain <= CLIP_GAIN_MAX))) throw new MusicError(`gain_db is the clip's own volume in dB, from ${CLIP_GAIN_MIN} to ${CLIP_GAIN_MAX}; 0 leaves the audio as it is`);
+      for (const [name, x] of [["fade_in", fadeIn], ["fade_out", fadeOut]] as const) if (x !== undefined && (typeof x !== "number" || !(x >= 0))) throw new MusicError(`${name} is a number of seconds; 0 for none`);
+      const shape: ClipShaping = {
+        ...(gain === undefined ? {} : { gain: gain as number }),
+        ...(fadeIn === undefined ? {} : { fadeIn: fadeIn as number }),
+        ...(fadeOut === undefined ? {} : { fadeOut: fadeOut as number }),
+      };
+      const shapes = Object.keys(shape).length > 0;
+      if (!Object.keys(given).length && !shapes) throw new MusicError("Say what to change: follow_tempo, bpm, fit_key, key, semitones, gain_db, fade_in or fade_out");
       const document = this.session.document;
       const clips = names.map((n: string) => this.clip(n));
       const changes: Array<{ id: string; fit: ClipFit }> = [];
@@ -2178,12 +2187,16 @@ export class AiDesk {
       // Again: it may have closed while a file was being listened to.
       const iv = this.intervention(conn, args);
       this.write(iv, (tx) => {
-        for (const c of changes) setClipFit(tx, [c.id], c.fit);
+        for (const c of changes) if (Object.keys(c.fit).length) setClipFit(tx, [c.id], c.fit);
+        // After the tempo: how long a clip that follows it is heard, and so what fades fit, depends on it.
+        if (shapes) setClipShape(tx, changes.map((c) => c.id), shape);
       });
       const did = [
         ...(follow === undefined ? [] : [follow ? "following the tempo" : "at their own speed"]),
         ...(toKey === undefined ? [] : [toKey ? "fitted to the key" : "in their own key"]),
         ...(semitones === undefined ? [] : [`${semitones as number} semitones by hand`]),
+        ...(gain === undefined ? [] : [`at ${gain as number} dB of their own`]),
+        ...(fadeIn === undefined && fadeOut === undefined ? [] : ["with other fades"]),
       ];
       iv.other.push(`${plural(changes.length, "audio clip")} ${did.join(", ") || "with another original tempo or key"}`);
       this.emit();

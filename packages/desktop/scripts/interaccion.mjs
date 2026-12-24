@@ -2127,6 +2127,122 @@ check("«Usar otra ficha…» lists the catalog's cards and links the chosen one
   check("…and all of them undo in one step", (await song()).trackOrder.length === order);
 }
 
+// A2 (ESTUDIO_PISTAS_AUDIO.md, 15): a clip's handles (fades from its corners, its volume from the
+// middle), the same three typed in its card, and «Repetir…».
+{
+  let s = await song();
+  const track = s.trackOrder.find((id) => s.tracks[id].name === "Voz guía - toma 3");
+  const own = async () => Object.values((await song()).parts).filter((p) => p.trackId === track).sort((a, b) => a.start - b.start);
+  const clip = (await own())[0];
+  const now = async () => (await song()).parts[clip.id].audio;
+  const asWas = JSON.stringify(await now());
+  const span = clip.end + (clip.end - clip.start) * 4;
+  await page.evaluate(({ id, span, track }) => {
+    window.fhTest.view.set({ arrZoom: { start: 0, span }, arrHeight: 420, partSel: [], tool: "arrow", gridOn: true });
+    return window.fhTest.replica.setContext({ activeTrackId: track, selection: [] });
+  }, { id: clip.id, span, track });
+  await page.locator(`.thdr[title="Voz guía - toma 3"]`).scrollIntoViewIfNeeded();
+  await settle();
+  const cv = page.locator(".lanes canvas").first();
+  const box = await cv.boundingBox();
+  const t0 = Number(await cv.getAttribute("data-t0"));
+  const total = Number(await cv.getAttribute("data-total"));
+  const X = (tick) => box.x + ((tick - t0) / total) * box.width;
+  const hdr = await page.locator(`.thdr[title="Voz guía - toma 3"]`).boundingBox();
+  const top = hdr.y + 19; // the fades' handles: 1 px into the wave
+  const middle = hdr.y + 18 + 15.5; // 0 dB
+  const left = X(clip.start) + 2;
+  const right = X(clip.end) - 2;
+  const wide = right - left;
+  await page.mouse.move(left + wide * 0.3, middle);
+  await settle();
+  const cursor = () => cv.evaluate((c) => c.style.cursor);
+  check("over a clip, between its handles, the mouse would move it", (await cursor()) === "grab", await cursor());
+  await page.mouse.move(left + 9, top);
+  await settle();
+  check("over a corner's handle, it would drag a fade", (await cursor()) === "ew-resize", await cursor());
+  await page.mouse.down();
+  await page.mouse.move(left + wide * 0.25, top + 3, { steps: 5 });
+  await settle();
+  check("while it is dragged the song does not change", JSON.stringify(await now()) === asWas);
+  await page.mouse.up();
+  await settle();
+  const lasts = (await now()).seconds;
+  let a = await now();
+  check("the corner's handle, dragged in, fades the clip in over that long, and it does not move nor trim", Math.abs(a.fadeIn - lasts * 0.25) < lasts * 0.02 && a.offset === JSON.parse(asWas).offset && (await own())[0].start === clip.start, JSON.stringify(a));
+  check("…with its label", /^pusiste [\d,]+ s de fundido de entrada a /.test(await lastLabel()), await lastLabel());
+  await page.mouse.move(right - 9, top);
+  await page.mouse.down();
+  await page.mouse.move(left - 40, top, { steps: 6 });
+  await page.mouse.up();
+  await settle();
+  a = await now();
+  check("the way out stops where the way in ends", Math.abs(a.fadeIn + a.fadeOut - lasts) < 0.01, JSON.stringify(a));
+  await page.mouse.dblclick(left + wide * 0.25, top);
+  await settle();
+  a = await now();
+  // The two handles are at the same place here: either may be the one taken away, and only that one.
+  check("a double click on a fade's handle takes it away", (a.fadeIn === undefined) !== (a.fadeOut === undefined), JSON.stringify(a));
+  for (let i = 0; i < 3; i++) { await page.keyboard.press("Control+z"); await settle(); }
+  await settle();
+  check("…and each one is an undo step", JSON.stringify(await now()) === asWas, JSON.stringify(await now()));
+  await page.mouse.move(left + wide / 2, middle);
+  await settle();
+  check("over the middle's handle, it would change the volume", (await cursor()) === "ns-resize", await cursor());
+  await page.mouse.down();
+  await page.mouse.move(left + wide / 2 + 3, middle - 20, { steps: 4 });
+  await page.mouse.up();
+  await settle();
+  check("the middle's handle, dragged up 20 px, makes the clip 4 dB louder", (await now()).gain === 4 && /en \+4 dB$/.test(await lastLabel()), `${JSON.stringify(await now())} ${await lastLabel()}`);
+  // The same three, typed.
+  const card = page.locator(".clipfit");
+  check("its card says it", (await card.locator("#clip-gain").inputValue()) === "+4", await card.innerText());
+  const type = async (id, text) => {
+    await card.locator(id).fill(text);
+    await card.locator(id).press("Enter");
+    await settle();
+  };
+  await type("#clip-gain", "-40");
+  check("a volume typed out of range stops at its end", (await now()).gain === -24 && (await card.locator("#clip-gain").inputValue()) === "−24");
+  await type("#clip-fadeIn", "1,5");
+  await type("#clip-fadeOut", "9999");
+  a = await now();
+  check("a fade typed too long takes what the other leaves", a.fadeIn === 1.5 && Math.abs(a.fadeOut - (lasts - 1.5)) < 0.01, JSON.stringify(a));
+  await type("#clip-gain", "nada");
+  check("what is not a number changes nothing", (await now()).gain === -24 && (await card.locator("#clip-gain").inputValue()) === "−24");
+  await type("#clip-gain", "");
+  await type("#clip-fadeOut", "0");
+  await type("#clip-fadeIn", "0");
+  check("nothing typed, or 0, takes them away", JSON.stringify(await now()) === asWas, JSON.stringify(await now()));
+
+  // «Repetir…», from the menu of the last clip, so there is room after it.
+  const last = (await own()).at(-1);
+  const count = (await own()).length;
+  await page.mouse.click((X(last.start) + X(last.end)) / 2 + 20, hdr.y + 45, { button: "right" });
+  await settle();
+  await page.locator(".menu").last().getByText("Repetir…", { exact: true }).click();
+  await settle();
+  const dlg = page.locator('[role=dialog][aria-label="Repetir…"]');
+  check("«Repetir…» asks how many times more, and says which bars it will take", (await dlg.count()) === 1 && (await dlg.locator("input").inputValue()) === "1" && /Ocupará los compases [\d–-]+\./.test(await dlg.innerText()), await dlg.innerText().catch(() => ""));
+  await dlg.getByRole("button", { name: "Una vez más" }).click();
+  check("+ adds one", (await dlg.locator("input").inputValue()) === "2");
+  await page.keyboard.press("Escape");
+  await settle();
+  check("Esc closes it and nothing is repeated", (await dlg.count()) === 0 && (await own()).length === count);
+  await page.evaluate((id) => window.fhTest.actions.openRepeat([id], 500, 300), last.id);
+  await settle();
+  await dlg.locator("input").fill("3");
+  await dlg.locator("input").press("Enter");
+  await settle();
+  const after = await own();
+  const copies = after.slice(-4);
+  check("three times more puts three copies, one right after another", after.length === count + 3 && copies.every((p, i) => i === 0 || p.start === copies[i - 1].end), JSON.stringify(copies.map((p) => [p.start, p.end])));
+  check("…with its label and all of them selected", /^repetiste «.*» 3 veces más$/.test(await lastLabel()) && (await page.evaluate(() => window.fhTest.view.state.partSel)).length === 4, await lastLabel());
+  await page.evaluate(() => window.fhTest.ai.request({ type: "undo" }));
+  await settle();
+  check("…and it undoes in one step", (await own()).length === count);
+}
+
 // The summary at the very end, so every block above is counted.
 console.log(`${passed} passed, ${failures.length} failed`);
 for (const f of failures) console.log("FAIL", f);

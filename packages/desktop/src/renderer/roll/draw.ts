@@ -10,6 +10,7 @@ import { type NoteNames, isBlack, noteName } from "../music.js";
 import { FONT, SIZE, T, velocityOpacity } from "../theme.js";
 import { type RollView, endTick, pitchToY, rowH, rowMetrics, tickToX } from "./geometry.js";
 import { type NoteDrift, curveY } from "./edit.js";
+import { type DrawnShape, type Grip, type WaveBox, drawnShape, gainY, gripSpots } from "./clip-grips.js";
 
 export interface Surface {
   ctx: CanvasRenderingContext2D;
@@ -368,7 +369,8 @@ export interface ArrangementLayout {
  * A1: a clip's waveform in a box, from its file's peaks (one byte per 10 ms, square-root scale):
  * `offset` and `seconds` say which stretch of the file the box shows. Mirrored around the middle.
  */
-export function drawClipWave(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, color: string, peaks: Uint8Array | null | undefined, offset: number, seconds: number, alpha = 0.85): void {
+export function drawClipWave(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, color: string, peaks: Uint8Array | null | undefined, offset: number, seconds: number, alpha = 0.85, shape?: DrawnShape): void {
+  const level = shapeLevel(shape, w);
   const mid = Math.round(y + h / 2);
   ctx.save();
   ctx.beginPath();
@@ -387,11 +389,83 @@ export function drawClipWave(ctx: CanvasRenderingContext2D, x: number, y: number
       const b = Math.max(a + 1, Math.floor(offset * 100 + (i + 1) * per));
       let v = 0;
       for (let k = Math.max(0, a); k < Math.min(peaks.length, b); k++) v = Math.max(v, peaks[k]!);
-      const half = (v / 255) * (h / 2 - 1);
+      const half = Math.min(1, (v / 255) * level(i)) * (h / 2 - 1);
       if (half >= 0.5) ctx.fillRect(x + i, mid - half, 1, half * 2 + 1);
     }
   }
   ctx.restore();
+}
+
+/** The curve of a clip's fades (core's `fadeLevel`). */
+const fadeCurve = (x: number): number => Math.sin((Math.PI / 2) * Math.max(0, Math.min(1, x)));
+
+/** How much taller or shorter the wave is at each pixel of a clip `w` wide: its volume and its fades. */
+function shapeLevel(shape: DrawnShape | undefined, w: number): (i: number) => number {
+  if (!shape || (!shape.gain && !shape.fadeIn && !shape.fadeOut)) return () => 1;
+  const gain = 10 ** (shape.gain / 20);
+  return (i) => gain * (shape.fadeIn ? fadeCurve(i / shape.fadeIn) : 1) * (shape.fadeOut ? fadeCurve((w - i) / shape.fadeOut) : 1);
+}
+
+/** A2: a clip's fades: the curve, and what it takes away in shade. Clearer in the clip being worked on. */
+function drawFades(ctx: CanvasRenderingContext2D, box: WaveBox, shape: DrawnShape, strong: boolean): void {
+  const { x, y, w, h } = box;
+  ctx.save();
+  for (const [long, X] of [[shape.fadeIn, (k: number) => x + k], [shape.fadeOut, (k: number) => x + w - k]] as const) {
+    if (long < 1) continue;
+    const curve = () => {
+      for (let k = 0; k < long; k++) ctx.lineTo(X(k), y + h * (1 - fadeCurve(k / long)));
+      ctx.lineTo(X(long), y);
+    };
+    ctx.beginPath();
+    curve();
+    ctx.lineTo(X(0), y);
+    ctx.closePath();
+    ctx.fillStyle = "rgba(20,17,14,.5)";
+    ctx.fill();
+    ctx.beginPath();
+    curve();
+    ctx.strokeStyle = T.selectNote;
+    ctx.globalAlpha = strong ? 1 : 0.55;
+    ctx.lineWidth = strong ? 1.5 : 1;
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
+  ctx.restore();
+}
+
+/** A2: the handles of the clip under the mouse and of the chosen ones, and what the one being dragged says. */
+function drawGrips(ctx: CanvasRenderingContext2D, box: WaveBox, shape: DrawnShape, hot: Grip | null, tip: string | null): void {
+  const spots = gripSpots(box, shape);
+  ctx.save();
+  if (spots.gain && (shape.gain || hot === "gain")) {
+    const y = Math.round(gainY(box, shape.gain)) + 0.5;
+    ctx.strokeStyle = T.selectNote;
+    ctx.globalAlpha = 0.75;
+    ctx.setLineDash([4, 3]);
+    ctx.beginPath();
+    ctx.moveTo(box.x, y);
+    ctx.lineTo(box.x + box.w, y);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.globalAlpha = 1;
+  }
+  ctx.strokeStyle = "rgba(20,17,14,.9)";
+  ctx.lineWidth = 1.5;
+  for (const grip of ["gain", "fadeIn", "fadeOut"] as const) {
+    const at = spots[grip];
+    if (!at) continue;
+    if (grip === "gain") roundRect(ctx, at.x - 9, at.y - 3.5, 18, 7, 3.5);
+    else {
+      ctx.beginPath();
+      ctx.arc(at.x, at.y, hot === grip ? 5.5 : 4.5, 0, Math.PI * 2);
+    }
+    ctx.fillStyle = hot === grip ? T.authorUser : T.selectNote;
+    ctx.fill();
+    ctx.stroke();
+  }
+  ctx.restore();
+  const at = hot && spots[hot];
+  if (at && tip) drawTip(ctx, at.x + 14, box.y + box.h + 4, tip);
 }
 
 export function arrangementTotal(song: Song): number {
@@ -408,10 +482,21 @@ export interface PartsView {
   edit: { id: string; start: number; end: number } | null;
   /** Where the scissors would cut. */
   cut: { id: string; at: number } | null;
+  /** A2: a clip's handle being dragged: the clip as it would be, and what it says. */
+  shape?: { part: Part; grip: Grip; tip: string } | null;
+  /** The clip under the mouse, whose handles are shown, and the handle it is on. */
+  hover?: { id: string; grip: Grip | null } | null;
+  /** «Repeat…» open: which parts, and how far each copy would go (`repeatShifts`). */
+  repeat?: { ids: readonly string[]; shifts: readonly number[] } | null;
 }
 
 /** Name band at the top of a part (docs/design.md, 7, «Parts»). */
 const PART_BAND = 14;
+
+/** Where the wave of a clip goes: its left edge and its width in the row at `y0`. */
+export function waveBox(left: number, width: number, y0: number, laneHeight: number): WaveBox {
+  return { x: left + 2, y: y0 + 2 + PART_BAND + 2, w: Math.max(1, width - 4), h: laneHeight - 5 - PART_BAND - 4 };
+}
 
 export function drawArrangement(s: Surface, song: Song, tracks: readonly Track[], notesByTrack: ReadonlyMap<string, readonly Note[]>, layout: ArrangementLayout): void {
   const { ctx, width } = s;
@@ -421,6 +506,8 @@ export function drawArrangement(s: Surface, song: Song, tracks: readonly Track[]
   const pv = layout.parts;
   const rowOf = new Map(tracks.map((t, i) => [t.id, layout.trackY?.get(t.id) ?? layout.stripHeight + i * layout.laneHeight]));
   const h = layout.laneHeight - 5;
+  /** A clip as the handle being dragged would leave it. */
+  const shaped = (p: Part): Part => (pv?.shape?.part.id === p.id ? pv.shape.part : p);
   const pitchRange = new Map<string, { lo: number; hi: number }>();
   tracks.forEach((track) => {
     const y0 = rowOf.get(track.id)!;
@@ -441,7 +528,8 @@ export function drawArrangement(s: Surface, song: Song, tracks: readonly Track[]
     const color = layout.colors.get(track.id) ?? T.text2;
     // Parts (ESTUDIO_EDICION_ARREGLO.md, phase 1): a frame of the track's colour with its name on
     // top, and the notes in miniature under the name.
-    for (const p of trackParts(song, track.id)) {
+    for (const own of trackParts(song, track.id)) {
+      const p = shaped(own);
       const edited = pv?.edit?.id === p.id ? pv.edit : p;
       const moving = pv?.drag?.ids.includes(p.id) && !pv.drag.copy && (pv.drag.ticks !== 0 || pv.drag.tracks !== 0);
       const state = moving ? "source" : pv?.selected.has(p.id) ? "selected" : "normal";
@@ -449,14 +537,18 @@ export function drawArrangement(s: Surface, song: Song, tracks: readonly Track[]
     }
     // A1: an audio track's parts show their waveform instead of notes.
     if (isAudioTrack(track)) {
-      for (const p of trackParts(song, track.id)) {
+      for (const own of trackParts(song, track.id)) {
+        const p = shaped(own);
         if (!p.audio) continue;
         const edited = pv?.edit?.id === p.id ? pv.edit : p;
         // While an edge moves, the box shows the stretch of the file it would play.
         const placed = { start: p.start, audio: p.audio };
         const offset = clipSecondAt(song, placed, edited.start);
         const seconds = clipSecondAt(song, placed, edited.end) - offset;
-        drawClipWave(ctx, X(edited.start) + 2, y0 + 2 + PART_BAND + 2, Math.max(1, (edited.end - edited.start) * px - 4), h - PART_BAND - 4, color, layout.peaks?.(p.audio.file), offset, seconds);
+        const box = waveBox(X(edited.start), (edited.end - edited.start) * px, y0, layout.laneHeight);
+        const shape = drawnShape(song, { start: edited.start, end: edited.end, audio: p.audio }, px);
+        drawClipWave(ctx, box.x, box.y, box.w, box.h, color, layout.peaks?.(p.audio.file), offset, seconds, 0.85, shape);
+        drawFades(ctx, box, shape, pv?.selected.has(p.id) === true);
       }
     }
     ctx.fillStyle = color;
@@ -497,7 +589,7 @@ export function drawArrangement(s: Surface, song: Song, tracks: readonly Track[]
       const w = Math.max(2, (p.end - p.start) * px - 2);
       drawPartFrame(ctx, x, y0 + 2, w, h, partLabel(p, layout), color, "ghost");
       const { lo, hi } = pitchRange.get(p.trackId) ?? { lo: 0, hi: 127 };
-      if (p.audio) drawClipWave(ctx, x + 1, y0 + 2 + PART_BAND + 2, w - 2, h - PART_BAND - 4, color, layout.peaks?.(p.audio.file), p.audio.offset, p.audio.seconds, 0.6);
+      if (p.audio) drawClipWave(ctx, x + 1, y0 + 2 + PART_BAND + 2, w - 2, h - PART_BAND - 4, color, layout.peaks?.(p.audio.file), p.audio.offset, p.audio.seconds, 0.6, drawnShape(song, p, px));
       const range = Math.max(hi - lo, 1);
       const top = y0 + 2 + PART_BAND + 3;
       const inner = h - PART_BAND - 6;
@@ -513,6 +605,41 @@ export function drawArrangement(s: Surface, song: Song, tracks: readonly Track[]
       }
     }
     if (tip) drawTip(ctx, Math.min(tip.x, width - 160), tip.y, tip.text);
+  }
+  // A2: «Repeat…» open: the copies, where they would go.
+  for (const id of pv?.repeat?.ids ?? []) {
+    const p = song.parts?.[id];
+    const y0 = p && rowOf.get(p.trackId);
+    if (!p || y0 === undefined) continue;
+    const color = layout.colors.get(p.trackId) ?? T.text2;
+    const { lo, hi } = pitchRange.get(p.trackId) ?? { lo: 0, hi: 127 };
+    const w = Math.max(2, (p.end - p.start) * px - 2);
+    const inner = h - PART_BAND - 6;
+    for (const shift of pv!.repeat!.shifts) {
+      const x = X(p.start + shift) + 1;
+      if (x > width) break;
+      if (x + w < 0) continue;
+      drawPartFrame(ctx, x, y0 + 2, w, h, partLabel(p, layout), color, "ghost");
+      if (p.audio) drawClipWave(ctx, x + 1, y0 + 2 + PART_BAND + 2, w - 2, h - PART_BAND - 4, color, layout.peaks?.(p.audio.file), p.audio.offset, p.audio.seconds, 0.5, drawnShape(song, p, px));
+      ctx.fillStyle = color;
+      for (const n of notesByTrack.get(p.trackId) ?? []) {
+        if (n.start < p.start || n.start >= p.end) continue;
+        ctx.fillRect(X(n.start + shift), Math.round(y0 + 2 + PART_BAND + 3 + inner * (1 - (n.pitch - lo) / Math.max(hi - lo, 1))), Math.max(1.5, n.duration * px - 0.5), 2);
+      }
+    }
+  }
+  // A2: the handles go over everything else in the lanes, so what the dragged one says is never covered.
+  if (!drag) {
+    const handles = new Set([...(pv?.selected ?? []), ...(pv?.hover ? [pv.hover.id] : [])]);
+    if (pv?.shape) handles.delete(pv.shape.part.id), handles.add(pv.shape.part.id);
+    for (const id of handles) {
+      const own = song.parts?.[id];
+      const y0 = own && rowOf.get(own.trackId);
+      if (!own?.audio || y0 === undefined || pv?.edit?.id === id) continue;
+      const p = shaped(own);
+      const hot = pv?.shape?.part.id === id ? pv.shape.grip : pv?.hover?.id === id ? pv.hover.grip : null;
+      drawGrips(ctx, waveBox(X(p.start), (p.end - p.start) * px, y0, layout.laneHeight), drawnShape(song, p, px), hot, pv?.shape?.part.id === id ? pv.shape.tip : null);
+    }
   }
   // A1: files being prepared, where they will go: a frame with the file's name and how far it is.
   const pend = layout.pending;

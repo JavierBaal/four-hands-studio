@@ -244,6 +244,7 @@ void Sequencer::update (std::shared_ptr<const Plan> next)
     for (const auto& old : plan->lanes)
         if (std::none_of (next->lanes.begin(), next->lanes.end(), [&] (const Lane& l) { return l.target == old.target; }))
             engine.clearAutomation (old.target);
+    const auto before = std::move (plan);
     plan = std::move (next);
     // A loop drawn behind where it plays does not catch it (as before, player.ts).
     loopActive = plan->loop && fedPlan < plan->loopEnd;
@@ -275,7 +276,7 @@ void Sequencer::update (std::shared_ptr<const Plan> next)
             count = 0;
         }
     }
-    rejoinClips (now);
+    rejoinClips (*before, now);
 }
 
 void Sequencer::clipsChanged (int slot)
@@ -285,47 +286,90 @@ void Sequencer::clipsChanged (int slot)
         newClips.insert (slot);
 }
 
-void Sequencer::rejoinClips (juce::int64 now)
+namespace
+{
+/** What a voice of a clip player was last told: a start (its file, its place in it, its shape), or an end (`start` null). */
+struct Said
+{
+    const Sequencer::Event* start = nullptr;
+    int clip = 0;
+    juce::int64 micros = 0;
+    ClipPlayer::Shape shape;
+};
+
+/** What `plan` tells every clip player's voices before `t`, by slot * 128 + voice. */
+std::map<int, Said> saidBefore (const Sequencer::Plan& plan, double t, const std::function<bool (int)>& isClips)
+{
+    std::map<int, Said> out;
+    std::map<int, ClipPlayer::Latch> latches;
+    for (const auto& e : plan.events)
+    {
+        if (e.t >= t)
+            break;
+        if (! isClips (e.slot))
+            continue;
+        const int key = e.slot * 128 + e.data[1];
+        if ((e.data[0] & 0xf0) == 0xb0)
+            latches[e.slot].apply (e.data[1], e.data[2]);
+        else if (isNoteOn (e))
+        {
+            auto& latch = latches[e.slot];
+            out[key] = { &e, latch.clip, latch.micros, latch.takeShape() };
+        }
+        else if (isNoteOff (e))
+            out[key] = {};
+    }
+    return out;
+}
+} // namespace
+
+void Sequencer::rejoinClips (const Plan& old, juce::int64 now)
 {
     const double t = planAt (fedAbs);
-    for (const int slot : newClips)
+    std::map<int, bool> known;
+    auto isClips = [&] (int slot) {
+        const auto it = known.find (slot);
+        return it != known.end() ? it->second : (known[slot] = engine.clipPlayer (slot) != nullptr);
+    };
+    const auto before = saidBefore (old, t, isClips);
+    const auto after = saidBefore (*plan, t, isClips);
+    auto since = [t] (const Said& s) { return (juce::int64) std::llround ((t - s.start->t) * 1.0e6); };
+    auto send = [&] (int slot, const std::vector<std::array<juce::uint8, 3>>& messages) {
+        for (const auto& bytes : messages)
+        {
+            Event e;
+            e.t = t;
+            e.slot = slot;
+            std::copy (bytes.begin(), bytes.end(), e.data);
+            emit (e, juce::jmax (fedAbs, now), now);
+        }
+    };
+    constexpr juce::int64 kSame = 500;   // microseconds: closer than this it is where it was
+    for (const auto& [key, said] : after)
     {
-        // What each voice was last told before `t`: a start with its file and its place in it, or an end.
-        struct Said
+        // One that ends in the new plan: `update` ends it.
+        if (said.start == nullptr)
+            continue;
+        const int slot = key / 128, voice = key % 128;
+        const bool silenced = newClips.count (slot) > 0;   // its voices ended with its old files
+        const auto it = before.find (key);
+        const Said* was = ! silenced && it != before.end() && it->second.start != nullptr ? &it->second : nullptr;
+        const auto micros = said.micros + since (said);
+        auto shape = said.shape;
+        shape.at += since (said);
+        if (was != nullptr && was->clip == said.clip && std::abs (was->micros + since (*was) - micros) < kSame)
         {
-            const Event* start = nullptr;
-            int clip = 0;
-            juce::int64 micros = 0;
-        };
-        std::map<int, Said> voices;
-        ClipPlayer::Latch latch;
-        for (const auto& e : plan->events)
-        {
-            if (e.t >= t)
-                break;
-            if (e.slot != slot)
-                continue;
-            if ((e.data[0] & 0xf0) == 0xb0)
-                latch.apply (e.data[1], e.data[2]);
-            else if (isNoteOn (e))
-                voices[e.data[1]] = { &e, latch.clip, latch.micros };
-            else if (isNoteOff (e))
-                voices[e.data[1]] = {};
+            const bool same = shape.soundsAs (was->shape) && (shape.plain() || std::abs (was->shape.at + since (*was) - shape.at) < kSame);
+            if (! same)
+                send (slot, ClipPlayer::reshapeMessages (shape, voice));
+            continue;
         }
-        for (const auto& [voice, said] : voices)
-        {
-            if (said.start == nullptr)
-                continue;
-            sounding[keyOf (*said.start)] = 0;   // the one that was sounding ended with its file
-            for (const auto& bytes : ClipPlayer::startMessages (said.clip, (double) said.micros / 1.0e6 + (t - said.start->t), voice))
-            {
-                Event e;
-                e.t = t;
-                e.slot = slot;
-                std::copy (bytes.begin(), bytes.end(), e.data);
-                emit (e, juce::jmax (fedAbs, now), now);
-            }
-        }
+        if (silenced)
+            sounding[keyOf (*said.start)] = 0;
+        else if (was != nullptr)
+            send (slot, std::vector<std::array<juce::uint8, 3>> { ClipPlayer::stopMessage (voice) });
+        send (slot, ClipPlayer::shapeMessages (shape));
+        send (slot, ClipPlayer::startMessages (said.clip, (double) micros / 1.0e6, voice));
     }
     newClips.clear();
 }

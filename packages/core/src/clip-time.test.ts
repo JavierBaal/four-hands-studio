@@ -171,6 +171,21 @@ describe("clips moved to the song's key (ESTUDIO_PISTAS_AUDIO.md, 7, decision 9,
     expect(() => edit(doc, (tx) => setClipFit(tx, [other!], { toKey: true }))).toThrow(/its own key/);
   });
 
+  it("audio without a key of its own does not move when the song changes key, only by hand", () => {
+    const { doc, track } = setup();
+    edit(doc, (tx) => setSongProperties(tx, { key: minor(0) }));
+    const [id] = edit<string[]>(doc, (tx) => addClips(tx, track, 0, [LOOP]));
+    edit(doc, (tx) => setClipFit(tx, [id!], { toKey: true, key: minor(0), keyFrom: "song" }));
+    edit(doc, (tx) => setSongProperties(tx, { key: minor(1) }));
+    expect(clipShift(doc.song, doc.song.parts![id!]!)).toBe(0);
+    expect(clipWarp(doc.song, doc.song.parts![id!]!)).toBeNull();
+    edit(doc, (tx) => setClipFit(tx, [id!], { semitones: 2 }));
+    expect(clipShift(doc.song, doc.song.parts![id!]!)).toBe(2);
+    // Told its key, it goes with the song like any other.
+    edit(doc, (tx) => setClipFit(tx, [id!], { key: minor(0), semitones: 0 }));
+    expect(clipShift(doc.song, doc.song.parts![id!]!)).toBe(-5);
+  });
+
   it("needs a copy of its own, at its speed or at the song's, and still plays the right second", () => {
     const { doc, track } = setup(120);
     const [id] = edit<string[]>(doc, (tx) => addClips(tx, track, BAR, [LOOP]));

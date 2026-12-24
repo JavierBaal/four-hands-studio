@@ -1,6 +1,6 @@
 // Four Hands Engine: the tests of the audio tracks' player (ClipPlayer.h; docs/audio-engine.md, 16).
 //
-//   --selftest also runs clipSelfTest() (codes 100 to 107); alone, --clip-test.
+//   --selftest also runs clipSelfTest() (codes 100 to 109); alone, --clip-test.
 //   --play-clips <folder> [seconds] [from]: the listening test on a real sound card (ClipTest.h).
 #include "ClipTest.h"
 
@@ -47,9 +47,12 @@ bool writeWav (const juce::File& file, double rate, int channels, double seconds
 }
 
 /** The events that start clip `clip` of `slot` at song time `t`, `offset` seconds into its file. */
-void addStart (std::vector<Sequencer::Event>& to, int slot, double t, int clip, double offset, int voice)
+void addStart (std::vector<Sequencer::Event>& to, int slot, double t, int clip, double offset, int voice, const ClipPlayer::Shape& shape = {})
 {
+    auto messages = ClipPlayer::shapeMessages (shape);
     for (const auto& bytes : ClipPlayer::startMessages (clip, offset, voice))
+        messages.push_back (bytes);
+    for (const auto& bytes : messages)
     {
         Sequencer::Event e;
         e.t = t;
@@ -358,6 +361,114 @@ int clipSelfTest()
         {
             std::cout << "FAIL a clip did not go on when its file changed" << std::endl;
             return 106;
+        }
+    }
+
+    // 108: a clip's volume and its fades (A2), from its start and from the middle of its way in; and
+    // the next clip on the same track, which has none, sounds as always.
+    const auto flat = dir.getChildFile ("flat.wav");
+    writeWav (flat, kRate, 2, 8.0, [] (juce::int64, int) { return 0.4f; });
+    ClipPlayer::Shape shape;
+    shape.gain = -600;
+    shape.fadeIn = 1000000;
+    shape.fadeOut = 2000000;
+    shape.length = 4000000;
+    const double down = juce::Decibels::decibelsToGain (-6.0);
+    {
+        auto levelAt = [&] (double t) {   // seconds into the clip, from the definition
+            const double in = t < 1.0 ? std::sin (juce::MathConstants<double>::halfPi * t) : 1.0;
+            const double out = t > 2.0 ? std::sin (juce::MathConstants<double>::halfPi * (4.0 - t) / 2.0) : 1.0;
+            return down * in * out;
+        };
+        double worst = 0;
+        for (const double from : { 0.0, 0.8 })
+        {
+            Rig r (1);
+            r.players[0]->setClips ({ flat.getFullPathName() });
+            r.players[0]->setNonRealtime (true);
+            const auto start = r.engine.currentPosition();
+            std::vector<Sequencer::Event> ev;
+            addStart (ev, 0, 0.5, 0, 0.0, 0, shape);
+            addStop (ev, 0, 4.5, 0);
+            addStart (ev, 0, 4.6, 0, 0.0, 1);
+            auto plan = planOf (ev, 6.0);
+            if (from > 0)
+            {
+                auto mid = shape;
+                mid.at = (juce::int64) ((from - 0.5) * 1.0e6);
+                addStart (plan->start, 0, from, 0, from - 0.5, 0, mid);
+            }
+            r.seq.play (plan, from, 0.0);
+            r.run (5.2 - from);
+            for (const double t : { 0.55, 0.85, 1.0, 1.4, 2.0, 3.0, 3.5, 4.0, 4.4, 4.49 })
+                if (t > from + 0.01)
+                    worst = juce::jmax (worst, std::abs (r.at (start + sampleOf (t - from)) / gain / 0.4 - levelAt (t - 0.5)));
+            worst = juce::jmax (worst, std::abs (r.at (start + sampleOf (5.0 - from)) / gain / 0.4 - 1.0));
+        }
+        std::cout << "  volume and fades: off by " << juce::String (worst, 5) << " at most" << std::endl;
+        if (worst > 1.0e-3)
+        {
+            std::cout << "FAIL a clip's volume or fades are not the ones asked for" << std::endl;
+            return 108;
+        }
+    }
+    // 109: the clip under the playhead changes: its volume (it moves there without a click), then it
+    // is cut in two just behind (the second half goes on where the first was), then moved later (it
+    // sounds from its new place), then moved away (silence). An update that changes nothing is not heard.
+    {
+        const auto tone = dir.getChildFile ("ramp-long.wav");
+        writeWav (tone, kRate, 2, 8.0, [&] (juce::int64 i, int) { return 0.1f + 0.4f * (float) ((double) i / (8.0 * kRate)); });
+        auto whereNow = [&] (float played, double at) { return (played / gain / at - 0.1) / 0.4 * 8.0; };
+        Rig r (1);
+        r.players[0]->setClips ({ tone.getFullPathName() });
+        r.players[0]->setNonRealtime (true);
+        const auto start = r.engine.currentPosition();
+        auto clipAt = [&] (double at, const ClipPlayer::Shape& s) {
+            std::vector<Sequencer::Event> ev;
+            addStart (ev, 0, at, 0, 0.0, 0, s);
+            addStop (ev, 0, at + 8.0, 0);
+            return planOf (ev, 10.0);
+        };
+        r.seq.play (clipAt (0.0, {}), 0.0, 0.0);
+        r.run (0.5);
+        r.seq.update (clipAt (0.0, {}));
+        r.run (0.5);
+        const auto unheard = r.players[0]->takeStats().starts;
+        ClipPlayer::Shape quiet;
+        quiet.gain = -600;
+        quiet.length = 8000000;
+        r.seq.update (clipAt (0.0, quiet));
+        r.run (0.5);
+        float jump = 0;
+        for (auto i = start + sampleOf (0.1); i < start + sampleOf (1.4); ++i)
+            jump = juce::jmax (jump, std::abs (r.at (i + 1) - r.at (i)) / gain);
+        const auto afterVolume = whereNow (r.at (start + sampleOf (1.45)), down);
+        const auto still = r.players[0]->takeStats().starts;
+        {
+            // Cut at 1.2, behind the playhead: the first half has ended, the second is another voice.
+            std::vector<Sequencer::Event> ev;
+            addStart (ev, 0, 0.0, 0, 0.0, 0, quiet);
+            addStop (ev, 0, 1.2, 0);
+            addStart (ev, 0, 1.2, 0, 1.2, 1, quiet);
+            addStop (ev, 0, 8.0, 1);
+            r.seq.update (planOf (ev, 10.0));
+        }
+        r.run (0.5);
+        for (auto i = start + sampleOf (1.4); i < start + sampleOf (1.9); ++i)
+            jump = juce::jmax (jump, std::abs (r.at (i + 1) - r.at (i)) / gain);
+        const auto afterCut = whereNow (r.at (start + sampleOf (1.95)), down);
+        r.seq.update (clipAt (1.0, {}));
+        r.run (0.5);
+        const auto afterMove = whereNow (r.at (start + sampleOf (2.45)), 1.0);
+        r.seq.update (clipAt (5.0, {}));
+        r.run (0.5);
+        const bool gone = std::abs (r.at (start + sampleOf (2.95))) < 1.0e-6f;
+        std::cout << "  changes under the playhead: starts again " << (unheard - 1 + still) << " times for nothing, biggest step " << juce::String (jump, 4) << ", at " << juce::String (afterVolume, 3)
+                  << ", " << juce::String (afterCut, 3) << " and " << juce::String (afterMove, 3) << " s of the file, gone " << (gone ? "yes" : "no") << std::endl;
+        if (unheard != 1 || still != 0 || jump > 0.005f || std::abs (afterVolume - 1.45) > 0.01 || std::abs (afterCut - 1.95) > 0.01 || std::abs (afterMove - 1.45) > 0.01 || ! gone)
+        {
+            std::cout << "FAIL a clip did not take a change made while it sounded" << std::endl;
+            return 109;
         }
     }
 
