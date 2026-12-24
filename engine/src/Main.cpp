@@ -20,6 +20,7 @@
 #include "Effects.h"
 #include "SequencerTest.h"
 #include "ClipTest.h"
+#include "ParamText.h"
 #include "ParallelTest.h"
 #include "TruePeak.h"
 
@@ -260,6 +261,25 @@ int selfTest (const juce::String& folder)
         bool ok = false;
         engine.setParameter ({}, 0, 0, 1.0f, {}, ok);
         const auto pluginMiddle = rmsAt (pluginFade, 0, 0.5) / during;
+        // A real VST3 that shows its values but answers 0 to any text, as ShaperBox 3 does (ParamText.h).
+        for (const auto& p : engine.parameters ({}, 0))
+        {
+            const bool level = p.name == "Deaf Level";
+            if (p.name != "Deaf Mix" && ! level)
+                continue;
+            bool took = false, refused = true;
+            float set = -1;
+            const auto shown = engine.setParameter ({}, 0, p.index, 0, level ? "-12 dB" : "0.50", took, &set);
+            const auto lane = engine.parameterValueFor ({}, 0, p.index, level ? "-30" : "25 %");
+            const auto range = engine.setParameter ({}, 0, p.index, 0, level ? "20 dB" : "Saw", refused);
+            const auto kept = engine.parameters ({}, 0)[(size_t) p.index].value;
+            std::cout << "plugin that cannot read text: " << p.name << " reads " << shown << " (" << set << "), for automation " << lane << ", refused with \"" << range << "\"" << std::endl;
+            if (! took || std::abs (set - (level ? 0.8f : 0.5f)) > 0.002f || std::abs (lane - (level ? 0.5f : 0.25f)) > 0.002f || refused || std::abs (kept - set) > 1e-6f)
+            {
+                std::cout << "FAIL a value by text in a plugin that cannot read it" << std::endl;
+                return 113;
+            }
+        }
         std::cout << "automation: after a jump " << jumped << " dB, balance left L " << leftSide << " R " << rightSide << ", master -6 dB " << masterHalf
                   << ", plugin parameter at half way " << pluginMiddle << std::endl;
         if (std::abs (jumped + 12.0) > 0.01 || rightSide > 1e-4f || leftSide < 0.001f || std::abs (masterHalf - 0.5f) > 0.06f || std::abs (pluginMiddle - 0.5f) > 0.08f)
@@ -1442,6 +1462,8 @@ int selfTest (const juce::String& folder)
         return lat;
     if (const auto clips = fh::clipSelfTest(); clips != 0)
         return clips;
+    if (const auto text = fh::paramTextSelfTest(); text != 0)
+        return text;
 
     std::cout << "OK" << std::endl;
     return 0;

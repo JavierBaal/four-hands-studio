@@ -156,12 +156,13 @@ export interface AiDeskOptions {
   load?: () => EngineLoad | null;
   /**
    * F2.2 part C: a plugin effect's parameters (null: the engine is not running or does not have it),
-   * and setting one by its value text (what it reads after, and its normalised value).
+   * and setting one by its value text (what it reads after, and its normalised value). A text the
+   * plugin has nothing like is not ok and changes nothing: `range` says what it can be.
    */
   effectParams?: (insertId: string) => Promise<EffectParam[] | null>;
   /** MA5: each multiband's reduction per band since the last ask, mean and most in dB (null without engine). */
   bandStats?: (insertIds: string[]) => Promise<Record<string, Array<{ mean: number; max: number }>> | null>;
-  setEffectParam?: (insertId: string, index: number, text: string) => Promise<{ ok: boolean; text: string; value: number } | null>;
+  setEffectParam?: (insertId: string, index: number, text: string) => Promise<{ ok: boolean; text: string; value: number; range?: string } | null>;
   /**
    * F2.4: an instrument plugin's parameters (the track's), and the normalised value a plugin
    * parameter takes for a text, without setting it (automate). Null without the engine.
@@ -2300,13 +2301,19 @@ export class AiDesk {
       }
       const changes: Record<string, { value: number; base: number }> = {};
       const after: string[] = [];
+      const refused: string[] = [];
       for (const { p, text: value } of wanted) {
         const r = await this.options.setEffectParam?.(x.id, p.index, value);
-        if (!r?.ok) throw new MusicError(`${insertName(x)} did not take '${p.name}: ${value}'`);
+        if (!r?.ok) {
+          refused.push(`'${p.name}: ${value}' (${r?.range ? `it goes from ${r.range}` : `it reads '${p.text}' now: write it the same way`})`);
+          continue;
+        }
         changes[String(p.index)] = { value: r.value, base: p.value };
         after.push(`${p.name}: ${r.text}`);
       }
-      // In the song too, so it is undone in one step and kept with the song.
+      if (refused.length && !after.length && bypass === undefined && rename === undefined) throw new MusicError(`${insertName(x)} did not take ${refused.join(", ")}`);
+      // In the song too, so it is undone in one step and kept with the song: also what it did take
+      // when another line was refused, for the plugin already has it.
       if (Object.keys(changes).length || bypass !== undefined || rename !== undefined) {
         this.write(iv, (tx) => updateInsert(tx, x.id, { ...(Object.keys(changes).length ? { pluginParams: changes } : {}), ...(bypass === undefined ? {} : { bypass }), ...(rename === undefined ? {} : { name: rename }) }));
         iv.other.push(`effects of ${this.chainName(found.target)}`);
@@ -2314,7 +2321,7 @@ export class AiDesk {
       }
       if (bypass !== undefined) after.push(`bypass: ${bypass ? "on" : "off"}`);
       if (rename !== undefined) after.push(rename ? `name: "${rename}"` : "name removed");
-      return `${x.id} ${insertName(x)}: ${after.join(" · ") || "nothing changed"}\n${this.rev()}`;
+      return `${x.id} ${insertName(x)}: ${after.join(" · ") || "nothing changed"}${refused.length ? `\nIt did not take ${refused.join(", ")}` : ""}\n${this.rev()}`;
     },
   };
 

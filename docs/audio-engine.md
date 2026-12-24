@@ -84,6 +84,8 @@ VST3 plugins publish a list of parameters, the same list any DAW automates, each
 | **Effects** (EQs, compressors, reverbs, limiters) | Nearly everything in their window | Mixing and mastering |
 | **Kontakt** | Generic automation slots each instrument may connect | Little through parameters. In orchestral libraries the MIDI rules: dynamics on CC1, expression on CC11, keyswitches for articulations; the library card records which ones a library uses |
 
+**A value from its text** (`engine/src/ParamText.h`, 24/12/2026). The AI writes a value as the plugin shows it, and the plugin is asked what it is (`getValueForText`), but its answer is not taken on trust: ShaperBox 3 says it understood any text and answers 0, so everything written in it ended at zero, and for a plugin that does not read text JUCE takes "-12 dB" as the value −12. The way back does work, so the engine shows the answer as text and, if it does not read as asked, looks along the parameter's range for the value that does (by name, or by number in its unit: "2 kHz" is found where it shows "2000 Hz", "50 %" where it shows "0.50"). A plugin that reads back its own texts keeps its own answer. A text it has nothing like is refused and nothing changes: `setParam` answers `ok: false` and `range`, what it can be. The same goes for `paramValue` (automation). Self-test: codes 110–112 (`ParamText.cpp`) and 113, a real VST3 (the test synth's «Deaf» parameters).
+
 **What it cannot touch:** what a plugin keeps inside without publishing it as a parameter (which samples it loads, most modulation routings). That goes in an opaque block the engine saves and restores with the song, but does not read.
 
 **What it cannot do:** hear. That is what the measurements are for.

@@ -63,6 +63,12 @@ public:
             synth.addVoice (new SineVoice());
         synth.addSound (new SineSound());
         addParameter (gain = new juce::AudioParameterFloat ({ "gain", 1 }, "Gain", 0.0f, 1.0f, 1.0f));
+        // As ShaperBox 3 does: they show their value, and answer 0 to any text (engine/src/ParamText.h).
+        const auto deaf = [] (float low) { return [low] (const juce::String&) { return low; }; };
+        addParameter (new juce::AudioParameterFloat ({ "deafMix", 1 }, "Deaf Mix", juce::NormalisableRange<float> (0.0f, 1.0f), 1.0f,
+                                                     juce::AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return juce::String (v, 2); }).withValueFromStringFunction (deaf (0.0f))));
+        addParameter (new juce::AudioParameterFloat ({ "deafLevel", 1 }, "Deaf Level", juce::NormalisableRange<float> (-60.0f, 0.0f), 0.0f,
+                                                     juce::AudioParameterFloatAttributes().withLabel ("dB").withStringFromValueFunction ([] (float v, int) { return juce::String (v, 1); }).withValueFromStringFunction (deaf (-60.0f))));
     }
     const juce::String getName() const override { return "Four Hands Test Synth"; }
     void prepareToPlay (double rate, int) override { synth.setCurrentPlaybackSampleRate (rate); }

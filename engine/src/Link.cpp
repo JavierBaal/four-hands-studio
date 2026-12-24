@@ -887,6 +887,9 @@ juce::var Link::handle (const juce::var& m, Connection& from)
         bool ok = false;
         float after = 0;
         const auto text = engine.setParameter (m["id"].toString(), m.hasProperty ("slot") ? (int) m["slot"] : -1, (int) m["index"], (float) (double) m["value"], m["text"].toString(), ok, &after);
+        // Refused (it reads nothing like that): `range` says what it can be.
+        if (! ok)
+            return obj ({ { "type", "paramSet" }, { "ok", false }, { "range", text } });
         return obj ({ { "type", "paramSet" }, { "ok", ok }, { "text", text }, { "value", after } });
     }
 

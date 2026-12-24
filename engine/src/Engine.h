@@ -249,7 +249,7 @@ public:
     /** A plugin effect's parameters (or an instrument's: `slot` >= 0 and empty id). */
     struct ParamInfo { int index; juce::String name, text, label; float value; };
     std::vector<ParamInfo> parameters (const juce::String& id, int slot = -1);
-    /** Sets a parameter by normalised value, or by text ("-6 dB") when `text` is not empty. Returns its text after. */
+    /** Sets a parameter by normalised value, or by text ("-6 dB", ParamText.h) when `text` is not empty. Returns its text after; if it has nothing like `text`, `ok` stays false, nothing changes and it returns what it can be. */
     juce::String setParameter (const juce::String& id, int slot, int index, float value, const juce::String& text, bool& ok, float* valueAfter = nullptr);
     /** The normalised value a plugin parameter would take for `text`, without setting it (automation). -1 if unknown. */
     float parameterValueFor (const juce::String& id, int slot, int index, const juce::String& text);
