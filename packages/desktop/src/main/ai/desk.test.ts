@@ -614,6 +614,7 @@ describe("form, harmony, pedal, properties, tracks and annotations", () => {
     ok("add_track", { intervention_id: id, name: "FX 2", sound: "plugin / transiciones" });
     expect(trackByName("FX 2").plugin?.id).toBe("fourhands:transitions");
     expect(ok("get_song_overview")).toMatch(/FX.*Four Hands' own transitions: a kit.*41 Riser/);
+    expect(ok("get_song_overview")).toMatch(/ FX · Transitions · /);
     // A key that is not of the kit would not sound: it says so.
     expect(ok("add_notes", { intervention_id: id, track: "FX", notes: "C5 1.1 1/4 v90" })).toMatch(/outside the keys of the transitions/);
   });

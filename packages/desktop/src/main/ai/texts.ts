@@ -58,6 +58,8 @@ function rangeText(range: [number, number] | undefined): string {
 }
 
 export function trackInstrument(track: Track): string {
+  // The instrument it would go back to says nothing of how it sounds now.
+  if (isTransitions(track)) return "Transitions";
   const base = `${instrumentName(track.program, track.channel, "en")}${track.program !== null && track.channel !== 9 ? ` (program ${track.program})` : ""}`;
   return track.sound ? `${base}, sound "${track.sound.name}" from ${track.sound.bank}` : base;
 }
