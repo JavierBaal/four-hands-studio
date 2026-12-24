@@ -10,6 +10,8 @@ Four Hands Studio is MIT licensed ([LICENSE](LICENSE)), except the native audio 
 | [Rubber Band Library 4](https://breakfastquay.com/rubberband/) | GPL-2.0-or-later (or commercial) | Audio clips at the song's tempo. Fetched by CMake at build time (tag v4.0.0) and linked into the engine; not stored in this repository. Used under the GPL, with the engine's AGPLv3. © Particular Programs Ltd |
 | [TinySoundFont](https://github.com/schellingb/TinySoundFont) | MIT | `engine/third_party/tinysoundfont`, with its licence |
 | [stb_vorbis](https://github.com/nothings/stb) | MIT or public domain | `engine/third_party/stb` |
+| [GATE-12](https://github.com/tiagolr/gate12) and [TIME-12](https://github.com/tiagolr/time12), by tiagolr (Tilr) | GPL-3.0 | The «Curves» effect: how a curve is drawn and how the sound is read back in time (`engine/src/Curve.h`, `Curves.cpp`), modified. Licences and details in `engine/third_party/tiagolr` |
+| [FILT-R](https://github.com/tiagolr/filtr), by tiagolr (Tilr) | AGPL-3.0 | The filter of the «Curves» effect (`engine/src/Ms20Filter.h`), modified; based on the [Yutani](https://github.com/JoepVanlier/JSFX) filters, © 2022 Joep Vanlier, MIT |
 | [SpessaSynth](https://github.com/spessasus/spessasynth_core) | Apache-2.0 | The engine's built-in voices follow SpessaSynth's behaviour |
 
 ## App, bridge and core (`packages/`)

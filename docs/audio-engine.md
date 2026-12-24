@@ -281,3 +281,25 @@ The engine's half of audio tracks (`ESTUDIO_PISTAS_AUDIO.md`, decision 7: the en
 - **In steps of 256 samples.** Rubber Band looks at its map once per call to `process`, and what it runs past a point it does not recover: in steps of 4096 it was 20 ms late after eight beats of a ramp; in steps of 256, with a point every half beat, it stays within about 1 ms (median) over three minutes of ramps.
 - **A clip that arrives while the song plays.** Giving a slot other files (`clips`) ends its voices. `Sequencer::clipsChanged` notes the slot, and at the next `planUpdate` the clips that the plan has sounding there start again, each at its point of its file. The app sends a plan after each `clips`. It also covers a clip added next to one that is sounding.
 - **Self-test:** code 106 changes a sounding clip's file while playing (silent before, on its sample after, and it still ends); code 107 takes clicks from 90 BPM to 75 and up a ramp to 120, each within 10 ms of its place, with the exact length, and cancels one.
+
+## 19. Curves: movement drawn in the song (phase FX3, 24/12/2026)
+
+One of Four Hands' own effects, `curves`: three curves move the **time**, a **filter** and the **volume** of what goes through it, in that order. It is for rhythmic gates, pumping, filter sweeps, repeats, half-time and tape stops, and it exists because the AI cannot draw the curves of a closed plugin: here they are data in the song.
+
+**The curve** (`packages/core/src/curves.ts`, `engine/src/Curve.h`). Points with a place inside the curve (0 to 1), a height and the shape of the way to the next (line, curve and s with a bend, sine, hold, pulse, wave, stairs). How long it lasts is a parameter (`Volume every`), so the same drawing works at any length and its length can be automated. The song keeps the points in `Insert.curves`; the engine gets them as rows of `[x, y, shape, amount]` in the `inserts` message and makes an immutable copy off the audio thread, swapped in under the lock with the chain.
+
+**What the height means.** Volume: gain, 0 to 100 %. Filter: where it is between `Filter from` and `Filter to`, on a log scale. Time: how far back it listens, in lengths of the curve, up to 200 %: 0 to 50 % in a straight line is half speed, 0 to 200 % is backwards, a hold repeats. `Amount` is how much of each part is heard; at 0 % the sound goes through bit by bit, so automating it puts a tape stop in one bar.
+
+**Where it is in the song.** From the bar, never from when it was turned on: shorter than a bar, a curve starts again with each bar; longer, it counts from the start of the song. `runChain` gives every effect a `SongClock` with the place of the song at its first sample **less the latency of what is before it** (the instrument, the effects before it, the tracks a bus waits for): an edge falls on the sound, wherever the effect is. Plugins still get the same place at every point of the chain (JUCE's play head).
+
+**With notes.** `Listen to` uses the key of 10.6 (the notes are read 10 ms ahead): each note of another track, or only those of one pitch, starts the curves at its exact sample. They are drawn once, and then the volume and the filter stay where they ended and the time goes back to the song; or they repeat until the next note. Before the first note, nothing.
+
+**No clicks, and no late attacks.** Everything looks 3 ms ahead: the curve is known, so a gate is already open when the hit arrives, and a repeat fades in before its first sample. A tape of 16 s is made only when there is a time curve; under 60 BPM a time curve of two bars reaches no further back than that.
+
+**The filter** is an MS-20 style low-pass, high-pass or band-pass, run twice per sample. With a lot of resonance at high cutoffs the solver it comes from could lose its way and shout (peaks of 26 from noise of 0.5); here its steps are kept to what the circuit can move in one sample, and `--selftest` checks its limits.
+
+**Where the code comes from.** The shapes, the interpolated read with its crossfade, and the filter are modified versions of GATE-12, TIME-12 and FILT-R by tiagolr (GPL-3.0 and AGPL-3.0; `engine/third_party/tiagolr`).
+
+Checks: `--selftest` codes 120 to 128 (alone, `--curves-test`): the shapes; the gate, the same with any block size; automated amount and length; repeats, half speed, backwards and tape stop against the exact answer; steps of a low tone; the filter; the notes; and its place in the song after a late instrument, after a limiter, on a bus, on the Master and with a kick.
+
+**Still to come:** drawing the curves in the window (FX4), more modules (FX5).

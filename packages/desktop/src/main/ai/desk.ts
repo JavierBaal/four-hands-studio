@@ -17,14 +17,14 @@
  * changes what closing does: the intervention leaves the song and waits as a proposal.
  */
 import type { EngineLevels, EngineLoad } from "../../shared/mix.js";
-import { levelsText } from "./texts.js";
+import { curveLines, levelsText } from "./texts.js";
 import { type AnalysisContext, mixReport, referenceReport } from "./listen.js";
 import type { ChannelAnalysis } from "../../shared/analysis.js";
 import { type LoudnessTarget, TARGETS } from "../../shared/analysis.js";
 import { CLIP_BPM_MAX, CLIP_BPM_MIN, CLIP_GAIN_MAX, CLIP_GAIN_MIN, CLIP_SEMITONES, type ClipFit, type ClipShaping, SILENCE_DB, clipWarp, setClipFit, setClipShape, automationOwners, bpmAt, kindName, laneLabel, laneText, lanesOf, shiftAutomation, writeAutomation, setAutomation } from "@fourhands/core";
 import { staticValue } from "../../shared/automation.js";
 import { parsePan } from "../../shared/mix.js";
-import { type ChainTarget, type Insert, type InsertKind, type InsertSpec, DYNAMIC_BANDS, OWN_EFFECTS, OWN_KINDS, SIDECHAIN_KINDS, type Sidechain, addInsert, allInserts, chainOf, findInsert, insertName, moveInsert, paramDefs, paramText, removeInsert, updateInsert, parseParamValue, NOTE_VALUES } from "@fourhands/core";
+import { type ChainTarget, type CurveModule, type CurvePoint, parseCurve, type Insert, type InsertKind, type InsertSpec, DYNAMIC_BANDS, OWN_EFFECTS, OWN_KINDS, SIDECHAIN_KINDS, type Sidechain, addInsert, allInserts, chainOf, findInsert, insertName, moveInsert, paramDefs, paramText, removeInsert, updateInsert, parseParamValue, NOTE_VALUES } from "@fourhands/core";
 import { TRACK_PALETTE, trackColorByName, trackColorId } from "../../shared/track-colors.js";
 import {
   type Authorship,
@@ -46,6 +46,7 @@ import {
   addSection,
   addTrack,
   analysisText,
+  parsePitch,
   removeAnnotation,
   updateAnnotation,
   ai,
@@ -1686,8 +1687,8 @@ export class AiDesk {
       let id = "";
       this.write(iv, (tx) => {
         id = addInsert(tx, target, own ? { kind: spec.kind as Exclude<InsertKind, "plugin">, params: own.params } : spec, position === undefined ? undefined : position - 1);
-        if (own?.bypass !== undefined || givenName !== undefined || own?.sidechain !== undefined)
-          updateInsert(tx, id, { ...(own?.bypass === undefined ? {} : { bypass: own.bypass }), ...(givenName === undefined ? {} : { name: givenName }), ...(own?.sidechain === undefined ? {} : { sidechain: own.sidechain }) });
+        if (own?.bypass !== undefined || givenName !== undefined || own?.sidechain !== undefined || own?.curves !== undefined)
+          updateInsert(tx, id, { ...(own?.bypass === undefined ? {} : { bypass: own.bypass }), ...(givenName === undefined ? {} : { name: givenName }), ...(own?.sidechain === undefined ? {} : { sidechain: own.sidechain }), ...(own?.curves === undefined ? {} : { curves: own.curves }) });
       });
       if (target !== "master" && !isBusId(target)) iv.trackIds.add(target);
       iv.other.push(`effects of ${this.chainName(target)}`);
@@ -2054,6 +2055,7 @@ export class AiDesk {
         if (!/^(clear|borrar)$/i.test(spec)) {
           const parts = spec.split(">").map((v) => v.trim());
           if (parts.length > 2 || parts.some((v) => !v)) throw new MusicError(`Line ${n} ("${text}"): one value, or two joined by '>'`);
+          if (parts.length > 1 && param.steps) throw new MusicError(`Line ${n}: ${param.label} has no values in between: hold one per span, e.g. '17-18 1/8' and '19-20 1/16'`);
           for (const v of parts) {
             const value = await param.read(v);
             if (value === null) throw new MusicError(`Line ${n}: '${v}' is not a value for ${param.label} (${param.hint})`);
@@ -2255,7 +2257,7 @@ export class AiDesk {
             (d) =>
               `${d.name}: ${paramText(d, x.params?.[d.id] ?? d.default)}${d.unit === "on" ? " (on/off)" : d.unit === "choice" ? ` (${(d.choices ?? []).map((c) => c.en).join(" or ")})` : ` (${paramText(d, d.min)} to ${paramText(d, d.max)})`}`,
           );
-        return [head, ...rows].join("\n");
+        return [head, ...curveLines(x), ...rows].join("\n");
       }
       const params = await this.options.effectParams?.(x.id);
       if (!params) throw new MusicError("The audio engine is not running or has not loaded this plugin yet: ask the user to play the song once, then try again");
@@ -2272,7 +2274,7 @@ export class AiDesk {
       if (x.kind !== "plugin") {
         const own = this.ownSettings(x.kind, text);
         this.write(iv, (tx) =>
-          updateInsert(tx, x.id, { params: own.params, ...(own.bypass === undefined ? {} : { bypass: own.bypass }), ...(own.name === undefined ? {} : { name: own.name }), ...(own.sidechain === undefined ? {} : { sidechain: own.sidechain }) }),
+          updateInsert(tx, x.id, { params: own.params, ...(own.bypass === undefined ? {} : { bypass: own.bypass }), ...(own.name === undefined ? {} : { name: own.name }), ...(own.sidechain === undefined ? {} : { sidechain: own.sidechain }), ...(own.curves === undefined ? {} : { curves: own.curves }) }),
         );
         iv.other.push(`effects of ${this.chainName(found.target)}`);
         this.emit();
@@ -2340,7 +2342,7 @@ export class AiDesk {
    * What `automate` moves on a channel: 'vol', 'pan', 'send <bus>', '<effect>: <parameter>' (by
    * the effect's id or name) or 'instrument: <parameter>'; its key, and how to read a value for it.
    */
-  private async laneParam(owner: ChainTarget, text: string): Promise<{ key: string; label: string; hint: string; name?: string; read: (v: string) => Promise<number | null> }> {
+  private async laneParam(owner: ChainTarget, text: string): Promise<{ key: string; label: string; hint: string; name?: string; steps?: boolean; read: (v: string) => Promise<number | null> }> {
     const t = text.trim();
     const dbValue = async (v: string) => {
       const x = v.toLowerCase().replace(/db$/, "").trim().replace("−", "-").replace(",", ".");
@@ -2378,7 +2380,7 @@ export class AiDesk {
       const defs = paramDefs(x.kind);
       const def = defs.find((d) => fold(d.name) === fold(name) || fold(d.id) === fold(name)) ?? defs.find((d) => fold(d.name).startsWith(fold(name)));
       if (!def) throw new MusicError(`The ${OWN_EFFECTS[x.kind].name.en} has no '${name}'. Its parameters: ${defs.map((d) => d.name).join(", ")}`);
-      return { key: `fx:${x.id}:${def.id}`, label: `${insertName(x)}: ${def.name}`, hint: `e.g. '${paramText(def, def.default)}'`, read: async (v) => parseParamValue(def, v) };
+      return { key: `fx:${x.id}:${def.id}`, label: `${insertName(x)}: ${def.name}`, hint: `e.g. '${paramText(def, def.default)}'`, steps: x.kind === "curves" && def.unit === "choice", read: async (v) => parseParamValue(def, v) };
     }
     const params = await this.options.effectParams?.(x.id);
     if (!params) throw new MusicError("The audio engine is not running or has not loaded this plugin yet: ask the user to play the song once, then try again");
@@ -2436,6 +2438,8 @@ export class AiDesk {
       saturation: "saturation",
       saturacion: "saturation",
       saturator: "saturation",
+      curves: "curves",
+      curvas: "curves",
     };
     if (own[key]) return { kind: own[key] };
     const list = (this.options.plugins?.() ?? []).filter((p) => !p.instrument);
@@ -2445,12 +2449,13 @@ export class AiDesk {
   }
 
   /** Lines 'Threshold: -24 dB' for an own effect: its parameters (and bypass). */
-  private ownSettings(kind: Exclude<InsertKind, "plugin">, text: string): { params: Record<string, number>; bypass?: boolean; name?: string; sidechain?: Sidechain | null } {
+  private ownSettings(kind: Exclude<InsertKind, "plugin">, text: string): { params: Record<string, number>; bypass?: boolean; name?: string; sidechain?: Sidechain | null; curves?: Partial<Record<CurveModule, CurvePoint[] | null>> } {
     const defs = paramDefs(kind);
     const params: Record<string, number> = {};
     let bypass: boolean | undefined;
     let rename: string | undefined;
     let sidechain: Sidechain | null | undefined;
+    let curves: Partial<Record<CurveModule, CurvePoint[] | null>> | undefined;
     for (const { n, text: line } of lines(text)) {
       const [name, value] = splitSetting(line, n);
       const key = fold(name);
@@ -2460,9 +2465,19 @@ export class AiDesk {
       }
       // DI3 (ESTUDIO_DINAMICAS.md, 4.2): "Listen to: Violin" (its notes) or "Listen to: own".
       if (key === "listen to" || key === "sidechain" || key === "escucha") {
-        if (!SIDECHAIN_KINDS.includes(kind)) throw new MusicError(`Line ${n}: only a compressor or an EQ can listen to another track`);
-        const v = fold(value).replace(/^(the )?notes of /, "").replace(/^notas de /, "");
-        sidechain = ["own", "off", "none", "self", "propia"].includes(v) ? null : { from: this.track(value.replace(/^(the )?notes of |^notas de /i, "")), by: "notes" };
+        if (!SIDECHAIN_KINDS.includes(kind)) throw new MusicError(`Line ${n}: only a compressor or an EQ, or Curves, can listen to another track`);
+        // FX3: "Listen to: Drums, note C1": only that note of the track (the kick of a kit).
+        const one = kind === "curves" ? /^(.+?),?\s+(?:only )?(?:note|nota)\s+(\S+)$/i.exec(value) : null;
+        const whose = (one?.[1] ?? value).replace(/^(the )?notes of |^notas de /i, "");
+        const v = fold(whose);
+        sidechain = ["own", "off", "none", "self", "propia"].includes(v) ? null : { from: this.track(whose), by: "notes", ...(one ? { note: /^\d+$/.test(one[2]!) ? Number(one[2]) : parsePitch(one[2]!) } : {}) };
+        continue;
+      }
+      // FX3: "Volume curve: pump", "Time curve: 0 0%, 1 50%", "Filter curve: none".
+      const drawn = kind === "curves" ? /^(time|filter|volume)( curve)?$/.exec(key) : null;
+      if (drawn) {
+        const points = parseCurve(drawn[1] as CurveModule, value);
+        (curves ??= {})[drawn[1] as CurveModule] = points.length ? points : null;
         continue;
       }
       if (key === "name" || key === "nombre") {
@@ -2489,7 +2504,7 @@ export class AiDesk {
       if (v < def.min - 1e-9 || v > def.max + 1e-9) throw new MusicError(`Line ${n}: ${def.name} goes from ${paramText(def, def.min)} to ${paramText(def, def.max)}`);
       params[def.id] = v;
     }
-    return { params, ...(bypass === undefined ? {} : { bypass }), ...(rename === undefined ? {} : { name: rename }), ...(sidechain === undefined ? {} : { sidechain }) };
+    return { params, ...(bypass === undefined ? {} : { bypass }), ...(rename === undefined ? {} : { name: rename }), ...(sidechain === undefined ? {} : { sidechain }), ...(curves === undefined ? {} : { curves }) };
   }
 
   dispose(): void {

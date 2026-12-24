@@ -1104,6 +1104,45 @@ describe("insert effects for the AI (F2.2 part C)", () => {
     ok("end_intervention", { intervention_id: id });
   });
 
+  it("draws curves as text: a pump, a tape stop in one bar, a gate that speeds up, a filter with the kick (FX3)", async () => {
+    const aok = async (tool: string, args: Record<string, unknown>) => {
+      const r = await desk.callAsync("c1", tool, args);
+      if (!r.ok) throw new Error(`${tool} failed: ${r.error}`);
+      return r.text;
+    };
+    const afail = async (tool: string, args: Record<string, unknown>) => {
+      const r = await desk.callAsync("c1", tool, args);
+      if (r.ok) throw new Error(`${tool} should have failed`);
+      return r.error;
+    };
+    const id = begin("Movimiento");
+    const added = await aok("add_effect", { intervention_id: id, track: "t1", effect: "curvas", settings: "Volume curve: pump\nVolume every: 1/8\nTime curve: tape stop\nTime amount: 0" });
+    expect(added).toMatch(/Added x1 Curves \(time every 1 bar: tape stop, volume every 1\/8: pump, time amount 0 %\) to/);
+    const fx = () => session.song.tracks.t1!.inserts![0]!;
+    expect(Object.keys(fx().curves!)).toEqual(["time", "volume"]);
+    // The tape stop only in bar 2; the volume's length by steps, never sliding.
+    expect(await aok("automate", { intervention_id: id, channel: "t1", parameter: "x1: Time amount", lines: "2 100" })).toMatch(/0 % → 100 %/);
+    expect(await aok("automate", { intervention_id: id, channel: "t1", parameter: "x1: Volume every", lines: "1 1/8\n2 1/16\n3 1 bar" })).toMatch(/1\/8 → 1\/16/);
+    expect(await afail("automate", { intervention_id: id, channel: "t1", parameter: "x1: Volume every", lines: "1-4 1/8>1/32" })).toMatch(/no values in between/);
+    // Its own points, read back the same; one curve changes and the other stays.
+    expect(await aok("set_effect", { intervention_id: id, effect: "x1", settings: "Volume curve: 0 100% hold, 3/4 20% s 40, 1 100%\nFilter curve: open and close" })).toMatch(/volume every 1\/8: \[0 100% hold, 3\/4 20% s 40, 1 100%\]/);
+    expect(Object.keys(fx().curves!).sort()).toEqual(["filter", "time", "volume"]);
+    const read = await aok("list_effect_parameters", { effect: "x1" });
+    expect(read).toMatch(/Time curve: tape stop = 0 0% curve 14, 1 50% \(ready-made: 'tape stop'/);
+    expect(read).toMatch(/Volume every: 1\/8 \(1\/64 or 1\/32 or/);
+    await aok("set_effect", { intervention_id: id, effect: "x1", settings: "Filter curve: none" });
+    expect(Object.keys(fx().curves!)).toEqual(["time", "volume"]);
+    // With the kick of another track.
+    ok("add_track", { intervention_id: id, name: "Percusión" });
+    const drums = Object.values(session.song.tracks).find((t) => t.name === "Percusión")!;
+    expect(await aok("set_effect", { intervention_id: id, effect: "x1", settings: "Listen to: notes of Percusión, note 36" })).toMatch(new RegExp(`its curves start with the C\\d notes of ${drums.id}`));
+    expect(fx().sidechain).toEqual({ from: drums.id, by: "notes", note: 36 });
+    // What is wrong says how it goes.
+    expect(await afail("set_effect", { intervention_id: id, effect: "x1", settings: "Volume curve: tape stop" })).toMatch(/'pump' \(drops on the beat/);
+    expect(await afail("set_effect", { intervention_id: id, effect: "x1", settings: "Time every: 8 bars" })).toMatch(/Time every is one of: 1\/64/);
+    ok("end_intervention", { intervention_id: id });
+  });
+
   it("puts the mastering effects on the Master: multiband, width and saturation (ESTUDIO_EFECTOS_MASTER.md)", async () => {
     const id = begin("Máster");
     ok("add_effect", { intervention_id: id, track: "master", effect: "compresor multibanda", settings: "4 bands: on\nLow threshold: -24 dB\nLow ratio: 2" });

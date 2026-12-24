@@ -1,0 +1,205 @@
+/**
+ * Curves (FX3, 24/12/2026; docs/architecture.md, the model): the «Curves» effect moves the volume,
+ * a filter and the time of what goes through it with drawn curves that repeat with the bars. Here
+ * they are data and text; the engine makes the sound (engine/src/Curves.cpp).
+ *
+ * A curve is a list of points. Each has its place inside the curve (`x`, 0 to 1), its height (`y`)
+ * and the shape of the way to the next point. How long the curve lasts is a parameter of the effect
+ * ("Volume every: 1/4"), so the same drawing works at any length and its length can be automated.
+ *
+ * As text, the way the AI writes and reads them: "0 0% curve 5, 3/4 100%, 1 100%".
+ */
+import { CommandError } from "./document.js";
+
+/** What a curve moves, in the order the sound goes through them. */
+export const CURVE_MODULES = ["time", "filter", "volume"] as const;
+export type CurveModule = (typeof CURVE_MODULES)[number];
+
+/**
+ * The way from a point to the next. `curve` and `s` bend by `amount` (−100 to 100: positive starts
+ * slow and ends fast); `pulse`, `wave` and `stairs` repeat or step `amount` times on the way.
+ */
+export const CURVE_SHAPES = ["line", "curve", "s", "sine", "hold", "pulse", "wave", "stairs"] as const;
+export type CurveShape = (typeof CURVE_SHAPES)[number];
+
+export interface CurvePoint {
+  /** Its place in the curve, 0 to 1. */
+  x: number;
+  /** Its height: 0 to 1 (the time curve, 0 to 2: how far back it listens, in lengths of the curve). */
+  y: number;
+  /** Absent: a straight line. */
+  shape?: Exclude<CurveShape, "line">;
+  /** The bend, or how many times (see CURVE_SHAPES). */
+  amount?: number;
+}
+
+export type Curves = Partial<Record<CurveModule, CurvePoint[]>>;
+
+export const MAX_CURVE_POINTS = 64;
+export const MAX_CURVE_TIMES = 32;
+/** The highest value of each curve (1 is 100 %). */
+export const CURVE_TOP: Record<CurveModule, number> = { time: 2, filter: 1, volume: 1 };
+
+const BENT = (s: CurveShape) => s === "curve" || s === "s";
+const COUNTED = (s: CurveShape) => s === "pulse" || s === "wave" || s === "stairs";
+/** What a shape takes when the amount is not written. */
+const DEFAULT_AMOUNT: Partial<Record<CurveShape, number>> = { curve: 30, s: 30, pulse: 4, wave: 4, stairs: 4 };
+
+export class CurveError extends CommandError {}
+
+/**
+ * How long a curve lasts, shortest first. `beats` in quarter notes; `bars` in bars of the song. The
+ * engine keeps the same list in the same order (engine/src/Curves.cpp, kLengths).
+ */
+export const CURVE_LENGTHS: ReadonlyArray<{ id: string; beats?: number; bars?: number; es: string; en: string }> = [
+  { id: "1/64", beats: 0.0625, es: "Semifusa", en: "1/64" },
+  { id: "1/32", beats: 0.125, es: "Fusa", en: "1/32" },
+  { id: "1/16T", beats: 1 / 6, es: "Tresillo de semicorchea", en: "1/16 triplet" },
+  { id: "1/16", beats: 0.25, es: "Semicorchea", en: "1/16" },
+  { id: "1/8T", beats: 1 / 3, es: "Tresillo de corchea", en: "1/8 triplet" },
+  { id: "1/8", beats: 0.5, es: "Corchea", en: "1/8" },
+  { id: "1/8D", beats: 0.75, es: "Corchea con puntillo", en: "1/8 dotted" },
+  { id: "1/4T", beats: 2 / 3, es: "Tresillo de negra", en: "1/4 triplet" },
+  { id: "1/4", beats: 1, es: "Negra", en: "1/4" },
+  { id: "1/4D", beats: 1.5, es: "Negra con puntillo", en: "1/4 dotted" },
+  { id: "1/2", beats: 2, es: "Blanca", en: "1/2" },
+  { id: "1b", bars: 1, es: "1 compás", en: "1 bar" },
+  { id: "2b", bars: 2, es: "2 compases", en: "2 bars" },
+  { id: "4b", bars: 4, es: "4 compases", en: "4 bars" },
+  { id: "8b", bars: 8, es: "8 compases", en: "8 bars" },
+];
+/** The time curve listens back up to twice its length: two bars at most. */
+export const TIME_LENGTHS = CURVE_LENGTHS.slice(0, CURVE_LENGTHS.findIndex((l) => l.id === "2b") + 1);
+export const curveLength = (id: string) => CURVE_LENGTHS.findIndex((l) => l.id === id);
+
+// ---------------------------------------------------------------------------
+// Ready-made shapes, by name
+
+const steps = (n: number): CurvePoint[] => Array.from({ length: n }, (_, i) => ({ x: i / n, y: i / n, shape: "hold" as const }));
+
+/** Curves with a name, to start from: they are written as points, which can be changed afterwards. */
+export const CURVE_PRESETS: ReadonlyArray<{ module: CurveModule; name: string; es: string; what: string; points: CurvePoint[] }> = [
+  { module: "volume", name: "pump", es: "bombeo", what: "drops on the beat and comes back", points: [{ x: 0, y: 0, shape: "curve", amount: 5 }, { x: 0.75, y: 1 }, { x: 1, y: 1 }] },
+  { module: "volume", name: "gate", es: "puerta", what: "sounds the first half, silent the second", points: [{ x: 0, y: 1, shape: "hold" }, { x: 0.5, y: 0, shape: "hold" }] },
+  { module: "volume", name: "rise", es: "sube", what: "from silence up", points: [{ x: 0, y: 0 }, { x: 1, y: 1 }] },
+  { module: "volume", name: "fall", es: "baja", what: "down to silence", points: [{ x: 0, y: 1 }, { x: 1, y: 0 }] },
+  { module: "filter", name: "open", es: "se abre", what: "from closed to open", points: [{ x: 0, y: 0 }, { x: 1, y: 1 }] },
+  { module: "filter", name: "close", es: "se cierra", what: "from open to closed", points: [{ x: 0, y: 1 }, { x: 1, y: 0 }] },
+  { module: "filter", name: "open and close", es: "se abre y se cierra", what: "opens and closes again", points: [{ x: 0, y: 0, shape: "sine" }, { x: 0.5, y: 1, shape: "sine" }, { x: 1, y: 0 }] },
+  { module: "time", name: "tape stop", es: "frenada de cinta", what: "slows down to a stop", points: [{ x: 0, y: 0, shape: "curve", amount: 14 }, { x: 1, y: 0.5 }] },
+  { module: "time", name: "half-time", es: "media velocidad", what: "half the speed, an octave down", points: [{ x: 0, y: 0 }, { x: 1, y: 0.5 }] },
+  { module: "time", name: "reverse", es: "al revés", what: "what has just sounded, backwards", points: [{ x: 0, y: 0 }, { x: 1, y: 2 }] },
+];
+
+// ---------------------------------------------------------------------------
+// Checking
+
+/** The points as the song keeps them: inside their range, in order, without what says nothing. */
+export function cleanCurve(module: CurveModule, points: readonly CurvePoint[]): CurvePoint[] {
+  const fail = (why: string): never => {
+    throw new CurveError(`The ${module} curve ${why}`);
+  };
+  if (points.length > MAX_CURVE_POINTS) fail(`has ${points.length} points: ${MAX_CURVE_POINTS} at most`);
+  const out: CurvePoint[] = [];
+  for (const p of points) {
+    if (!(p.x >= 0 && p.x <= 1)) fail(`has a point at ${p.x}: they go from 0 (its start) to 1 (its end)`);
+    if (!(p.y >= 0 && p.y <= CURVE_TOP[module])) fail(`has a value of ${pct(p.y)}: it goes from 0% to ${pct(CURVE_TOP[module])}`);
+    const last = out[out.length - 1];
+    if (last && p.x < last.x) fail("has its points out of order");
+    if (out.length > 1 && out[out.length - 2]!.x === p.x) fail(`has three points at ${place(p.x)}: two make a jump`);
+    const next: CurvePoint = { x: p.x, y: p.y };
+    if (p.shape) {
+      if (!CURVE_SHAPES.includes(p.shape)) fail(`has an unknown shape: ${String(p.shape)}`);
+      next.shape = p.shape;
+      if (BENT(p.shape) || COUNTED(p.shape)) {
+        const amount = p.amount ?? DEFAULT_AMOUNT[p.shape]!;
+        if (BENT(p.shape) && !(Number.isFinite(amount) && Math.abs(amount) <= 100)) fail(`bends ${amount}: from -100 to 100`);
+        if (COUNTED(p.shape) && !(Number.isInteger(amount) && amount >= 1 && amount <= MAX_CURVE_TIMES)) fail(`has '${p.shape} ${amount}': a whole number from 1 to ${MAX_CURVE_TIMES}`);
+        next.amount = amount;
+      }
+    }
+    out.push(next);
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// Text
+
+const pct = (y: number) => `${Number((y * 100).toFixed(2))}%`;
+
+/** A place as people count it: "3/16" when it is a small fraction, else "0.3725". */
+function place(x: number): string {
+  if (x === 0 || x === 1) return String(x);
+  for (let d = 2; d <= 96; d++) {
+    const n = Math.round(x * d);
+    if (n > 0 && n < d && Math.abs(x - n / d) < 1e-9) return `${n}/${d}`;
+  }
+  return String(Number(x.toFixed(6)));
+}
+
+const samePoints = (a: readonly CurvePoint[], b: readonly CurvePoint[]) => JSON.stringify(a) === JSON.stringify(b);
+
+/** A curve as text: "0 0% curve 5, 3/4 100%, 1 100%". */
+export function curvePointsText(points: readonly CurvePoint[]): string {
+  return points.map((p) => [place(p.x), pct(p.y), ...(p.shape ? [p.shape] : []), ...(p.amount !== undefined ? [String(p.amount)] : [])].join(" ")).join(", ");
+}
+
+/** The name of a ready-made curve it still is, or null. */
+export function curvePreset(module: CurveModule, points: readonly CurvePoint[], lang: "es" | "en" = "en"): string | null {
+  const known = CURVE_PRESETS.find((p) => p.module === module && samePoints(p.points, points));
+  if (known) return lang === "es" ? known.es : known.name;
+  if (module === "time" && points.length >= 2 && samePoints(points, steps(points.length))) return `${lang === "es" ? "repetición" : "repeat"} ${points.length}`;
+  return null;
+}
+
+/** What the AI can write for a curve besides points. */
+export function presetNames(module: CurveModule): string {
+  return [...CURVE_PRESETS.filter((p) => p.module === module).map((p) => `'${p.name}' (${p.what})`), ...(module === "time" ? ["'repeat 4' (its first quarter, four times)"] : [])].join(", ");
+}
+
+const fraction = (text: string): number => {
+  const m = /^(\d+(?:\.\d+)?)(?:\/(\d+(?:\.\d+)?)|(%))?$/.exec(text);
+  return !m ? NaN : m[2] ? Number(m[1]) / Number(m[2]) : m[3] ? Number(m[1]) / 100 : Number(m[1]);
+};
+
+/**
+ * Reads a curve: a ready-made one by its name, or points separated by commas, "place value shape":
+ * the place inside the curve ("0", "3/16", "0.25", "25%"), the value in %, and the shape of the way
+ * to the next point ("line" if left out). "none" is no curve: an empty list.
+ */
+export function parseCurve(module: CurveModule, text: string): CurvePoint[] {
+  const t = text.trim().toLowerCase().replace(/\s+/g, " ").replace(/^["']|["']$/g, "");
+  if (["none", "off", "no", "clear"].includes(t)) return [];
+  const known = CURVE_PRESETS.find((p) => p.module === module && (p.name === t || p.es === t));
+  if (known) return structuredClone(known.points);
+  const repeat = /^(?:repeat|repetición) (\d+)$/.exec(t);
+  if (repeat && module === "time") {
+    const n = Number(repeat[1]);
+    if (n < 2 || n > MAX_CURVE_TIMES) throw new CurveError(`'repeat ${n}': from 2 to ${MAX_CURVE_TIMES} times`);
+    return steps(n);
+  }
+  const points = t.split(",").map((part): CurvePoint => {
+    const bad = (): never => {
+      throw new CurveError(`'${part.trim()}' is not a point of the ${module} curve. Points go 'place value shape' (e.g. '0 0% curve 5, 3/4 100%, 1 100%'), or use a ready-made one: ${presetNames(module)}`);
+    };
+    const m = /^(\S+) (\d+(?:\.\d+)?) ?%?(?: ([a-z]+)(?: ?(-?\d+(?:\.\d+)?))?)?$/.exec(part.trim());
+    if (!m) return bad();
+    const x = fraction(m[1]!);
+    if (!Number.isFinite(x)) return bad();
+    const point: CurvePoint = { x, y: Number(m[2]) / 100 };
+    const shape = m[3] as CurveShape | undefined;
+    if (shape !== undefined && !CURVE_SHAPES.includes(shape)) throw new CurveError(`'${shape}' is not a shape: ${CURVE_SHAPES.join(", ")}`);
+    if (shape && shape !== "line") {
+      point.shape = shape;
+      if (m[4] !== undefined && (BENT(shape) || COUNTED(shape))) point.amount = Number(m[4]);
+    }
+    return point;
+  });
+  return cleanCurve(module, points);
+}
+
+/** A curve for the engine: rows of [x, y, shape (its place in CURVE_SHAPES), amount]. */
+export function curveRows(points: readonly CurvePoint[]): number[][] {
+  return points.map((p) => [p.x, p.y, CURVE_SHAPES.indexOf(p.shape ?? "line"), p.amount ?? 0]);
+}

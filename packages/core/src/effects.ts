@@ -6,6 +6,7 @@
  * undoable. A plugin (VST3) keeps only which plugin it is here; what it has inside is a closed state
  * kept with the song by the app, like an instrument's (F2.1). The engine only makes the sound.
  */
+import { CURVE_LENGTHS, CURVE_MODULES, type Curves, type CurveModule, type CurvePoint, TIME_LENGTHS, cleanCurve, curveLength } from "./curves.js";
 import { CommandError, type Transaction } from "./document.js";
 import type { Insert, InsertKind, Sidechain, Song, TrackPlugin } from "./model.js";
 import { dropLanes, moveEffectLanes } from "./automation.js";
@@ -230,6 +231,40 @@ export const OWN_EFFECTS: Record<Exclude<InsertKind, "plugin">, { name: { es: st
       on("autoGain", "Auto gain", 1),
     ],
   },
+  // FX3 (24/12/2026): the time, a filter and the volume moved by curves that repeat with the bars
+  // (curves.ts). A part without a curve does nothing. «Amount» is how much of it is heard: at 0 % the
+  // sound goes through untouched, so automating it puts a tape stop in one bar. With «Listen to» the
+  // curves start at each note of another track and are drawn once, or keep repeating from it.
+  curves: {
+    name: { es: "Curvas", en: "Curves" },
+    params: [
+      { id: "timeEvery", name: "Time every", unit: "choice", min: 0, max: TIME_LENGTHS.length - 1, default: curveLength("1b"), choices: TIME_LENGTHS },
+      pct("timeAmount", "Time amount", 100),
+      { id: "filterEvery", name: "Filter every", unit: "choice", min: 0, max: CURVE_LENGTHS.length - 1, default: curveLength("1b"), choices: CURVE_LENGTHS },
+      pct("filterAmount", "Filter amount", 100),
+      {
+        id: "filterType",
+        name: "Filter type",
+        unit: "choice",
+        min: 0,
+        max: 2,
+        default: 0,
+        choices: [
+          { id: "low", es: "Deja pasar graves", en: "Low-pass" },
+          { id: "high", es: "Deja pasar agudos", en: "High-pass" },
+          { id: "band", es: "Deja pasar una banda", en: "Band-pass" },
+        ],
+      },
+      // Where the filter is with the curve at 0 % and at 100 %.
+      hz("filterFrom", "Filter from", 20, 20000, 80),
+      hz("filterTo", "Filter to", 20, 20000, 16000),
+      pct("filterResonance", "Filter resonance", 20),
+      db("filterDrive", "Filter drive", 0, 24, 0),
+      { id: "volumeEvery", name: "Volume every", unit: "choice", min: 0, max: CURVE_LENGTHS.length - 1, default: curveLength("1/4"), choices: CURVE_LENGTHS },
+      pct("volumeAmount", "Volume amount", 100),
+      on("repeat", "Repeat after a note", 0),
+    ],
+  },
 };
 
 export const OWN_KINDS = Object.keys(OWN_EFFECTS) as Array<Exclude<InsertKind, "plugin">>;
@@ -392,10 +427,12 @@ export interface InsertChanges {
   pluginParams?: Record<string, { value: number; base: number }>;
   /** ESTUDIO_DINAMICAS.md, 4.2: where the detector listens; null back to its own input. */
   sidechain?: Sidechain | null;
+  /** «Curves» only: the curves that change; null takes one away. */
+  curves?: Partial<Record<CurveModule, readonly CurvePoint[] | null>>;
 }
 
 /** The effects whose detector can listen to another track (ESTUDIO_DINAMICAS.md, 4.2). */
-export const SIDECHAIN_KINDS: ReadonlyArray<InsertKind> = ["compressor", "eq"];
+export const SIDECHAIN_KINDS: ReadonlyArray<InsertKind> = ["compressor", "eq", "curves"];
 
 export function updateInsert(tx: Transaction, id: string, changes: InsertChanges): void {
   const found = findInsert(tx.song, id);
@@ -432,13 +469,30 @@ export function updateInsert(tx: Transaction, id: string, changes: InsertChanges
     if (changes.sidechain === null) delete next.sidechain;
     else {
       const sc = changes.sidechain;
-      check(SIDECHAIN_KINDS.includes(next.kind), "Only a compressor or an EQ can listen to another track");
+      check(SIDECHAIN_KINDS.includes(next.kind), "Only a compressor or an EQ, or Curves, can listen to another track");
       // DI3: the notes first; listening to another track's sound (DI3b) comes later.
       check(sc.by === "notes", sc.by === "audio" ? "Listening to another track's sound is not built yet: listen to its notes" : `Invalid sidechain: ${sc.by}`);
       check(!!tx.song.tracks[sc.from], tx.song.buses?.[sc.from] ? "Only a track has notes to listen to" : `Unknown track: ${sc.from}`);
       check(found.target !== sc.from, "An effect cannot listen to its own track");
       next.sidechain = { from: sc.from, by: sc.by };
+      if (sc.note !== undefined) {
+        check(next.kind === "curves", "Only Curves can listen to one note of a track");
+        check(Number.isInteger(sc.note) && sc.note >= 0 && sc.note <= 127, `Invalid note: ${sc.note}`);
+        next.sidechain.note = sc.note;
+      }
     }
+  }
+  if (changes.curves !== undefined) {
+    check(next.kind === "curves", "Only the Curves effect has curves");
+    const curves: Curves = { ...(next.curves ?? {}) };
+    for (const module of CURVE_MODULES) {
+      const points = changes.curves[module];
+      if (points === undefined) continue;
+      if (points === null || points.length === 0) delete curves[module];
+      else curves[module] = cleanCurve(module, points);
+    }
+    if (Object.keys(curves).length) next.curves = curves;
+    else delete next.curves;
   }
   if (JSON.stringify(next) === JSON.stringify(found.insert)) return;
   const chain = [...chainOf(tx.song, found.target)];

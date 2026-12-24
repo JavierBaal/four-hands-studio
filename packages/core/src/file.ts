@@ -5,6 +5,7 @@
  * Pure: text in, text out. Autosave, temporary files and renaming are the app's job.
  */
 import { busList, processingOrder, withDefaultBuses } from "./buses.js";
+import { MAX_CURVE_POINTS } from "./curves.js";
 import { allInsertIds, allInserts } from "./effects.js";
 import { z } from "zod";
 import type { HistoryEntry } from "./document.js";
@@ -54,17 +55,25 @@ const note = z.object({
   shapedBy: authorship,
 });
 
+// FX3: a curve of the «Curves» effect (curves.ts).
+const curve = (top: number) =>
+  z
+    .array(z.object({ x: z.number().min(0).max(1), y: z.number().min(0).max(top), shape: z.enum(["curve", "s", "sine", "hold", "pulse", "wave", "stairs"]).optional(), amount: z.number().min(-100).max(100).optional() }))
+    .min(1)
+    .max(MAX_CURVE_POINTS);
+
 // F2.2 part C: insert effects. Own effects keep their parameters; a plugin, only which it is.
 const insert = z.object({
   id: z.string().regex(/^x\d+$/),
-  kind: z.enum(["eq", "compressor", "limiter", "reverb", "delay", "multiband", "width", "saturation", "plugin"]),
+  kind: z.enum(["eq", "compressor", "limiter", "reverb", "delay", "multiband", "width", "saturation", "curves", "plugin"]),
   name: z.string().min(1).max(60).optional(),
   bypass: z.literal(true).optional(),
   params: z.record(z.string().max(40), z.number()).optional(),
   plugin: z.object({ id: z.string().min(1).max(2000), name: z.string().min(1).max(200) }).optional(),
   pluginParams: z.record(z.string().regex(/^\d+$/), z.number().min(0).max(1)).optional(),
   pluginBase: z.record(z.string().regex(/^\d+$/), z.number().min(0).max(1)).optional(),
-  sidechain: z.object({ from: z.string().regex(/^[tb]\d+$/), by: z.enum(["notes", "audio"]) }).optional(),
+  sidechain: z.object({ from: z.string().regex(/^[tb]\d+$/), by: z.enum(["notes", "audio"]), note: int.min(0).max(127).optional() }).optional(),
+  curves: z.object({ time: curve(2).optional(), filter: curve(1).optional(), volume: curve(1).optional() }).optional(),
 });
 
 // F2.4: mix automation lanes (automation.ts), by parameter key.

@@ -15,7 +15,7 @@
 import { z } from "zod";
 
 /** Bumped whenever a tool, its parameters or its meaning changes. The app refuses other bridges. */
-export const TOOLS_VERSION = 37;
+export const TOOLS_VERSION = 38;
 
 /**
  * Track colours by name (H3.2). The app's palette (desktop/src/shared/track-colors.ts) has the same
@@ -776,13 +776,20 @@ export const TOOLS: readonly ToolDefinition[] = [
       "'width' (stereo width per band, 0 % mono to 200 %, and 'Mono below: on' with its frequency, for the lows in the centre), " +
       "A compressor or an EQ with dynamic bands can listen to another track's notes instead of its own sound: 'Listen to: Melody' (or 'Listen to: own'); it acts a little before each note, as the score is known, and follows the notes' velocity and expression (CC11), and CC1 where the library card says it makes the dynamics, so a crescendo written with CC11 moves it too. The way to make the accompaniment step aside when the melody plays: a compressor with 'Range: 3 dB'. " +
       "'saturation' ('Character: Tape' or 'Tube', drive, tone -100 dark to +100 bright, mix, output, 'Auto gain' on by default so With / Without is not louder). " +
+      "'curves' (movement for electronic music: the volume, a filter and the time drawn by curves that repeat with the bars: sidechain-style pumping, rhythmic gates, filter sweeps, repeats, half-time, tape stops). It does nothing until you draw one, as a ready-made shape or as points: " +
+      "'Volume curve: pump' (also gate, rise, fall), 'Filter curve: open' (close, open and close), 'Time curve: tape stop' (half-time, reverse, repeat 4), or 'Volume curve: 0 0% curve 5, 3/4 100%, 1 100%': each point is its place inside the curve (0 to 1, as a fraction), its height in % and the shape of the way to the next " +
+      "(line if left out, curve 30 slow then fast, curve -30 fast then slow, s 30, sine, hold, pulse 4, wave 4, stairs 4). 'none' takes a curve away. How long it lasts is 'Volume every: 1/4' (1/64 to 8 bars, with triplets and dotted), always on the grid. " +
+      "The time curve's height is how far back it listens, in lengths of the curve: 0% to 50% in a straight line is half speed, 0% to 200% is backwards, a hold repeats. The filter goes from 'Filter from' (at 0%) to 'Filter to' (at 100%), Low-pass, High-pass or Band-pass, with resonance and drive. " +
+      "'Listen to: Drums, note 36' starts the curves with each note of another track (or any note of it, without the pitch), drawn once, or 'Repeat after a note: on'. " +
+      "For a curve in only some bars, set its amount to 0 and automate it: 'Time amount: 0', then automate 'x5: Time amount' with '12 100'. Automate 'Volume every' to speed a gate up, one value per span ('9-12 1/8', '13-14 1/16'). " +
+      "Several at once (a tape stop in one bar and a repeat in another) are several 'curves' effects. " +
       "Or a plugin effect by its name, as list_instruments lists the user's plugins (e.g. 'Pro-Q 3', 'Valhalla VintageVerb'). " +
       "It starts neutral (an EQ flat, a compressor at -18 dB 3:1): shape it with set_effect. Prefer fixing the arrangement when that is the cause; " +
       "use effects for what only they can do. You cannot hear the result: measure with get_levels and let the user listen (B compares with and without).",
     inputSchema: {
       intervention_id: INTERVENTION,
       track: z.string().describe("Track or bus id or name, or 'master'"),
-      effect: z.string().describe("'eq', 'compressor', 'limiter', 'reverb', 'delay', 'multiband', 'width', 'saturation', or a plugin effect's name"),
+      effect: z.string().describe("'eq', 'compressor', 'limiter', 'reverb', 'delay', 'multiband', 'width', 'saturation', 'curves', or a plugin effect's name"),
       position: z.number().int().min(1).optional().describe("Place in the chain, 1 = first; the end if left out"),
       settings: z.string().optional().describe("Optional, as in set_effect: one per line, 'name: value'"),
       name: z.string().max(60).optional().describe("Optional: a name for it in the user's language, when there are several alike (e.g. 'EQ graves')"),
@@ -794,7 +801,7 @@ export const TOOLS: readonly ToolDefinition[] = [
     title: "Adjust an effect",
     description:
       "Change an effect's parameters, one per line, 'name: value', in one undo step. " +
-      "Own effects: names as list_effect_parameters gives them, values with or without units ('Threshold: -24 dB', 'Ratio: 4', 'Attack: 5 ms', 'Low cut: on', 'Low cut freq: 90 Hz', 'High-mid gain: -3 dB', 'High-mid Q: 2'). " +
+      "Own effects: names as list_effect_parameters gives them, values with or without units ('Threshold: -24 dB', 'Ratio: 4', 'Attack: 5 ms', 'Low cut: on', 'Low cut freq: 90 Hz', 'High-mid gain: -3 dB', 'High-mid Q: 2'; the curves of 'curves' as add_effect says, 'Volume curve: gate'). " +
       "Plugin effects: the plugin's own parameter names and its value texts ('Output Gain: -3 dB'); read them first with list_effect_parameters. " +
       "'Bypass: on' or 'off' for any effect, and 'Name: EQ graves' to name it (an empty name goes back to what it is). " +
       "The user names effects too (three EQs: 'EQ graves', 'EQ medios'…): use their names when you talk about them. Say what you changed and why; the user hears it and can undo it.",
