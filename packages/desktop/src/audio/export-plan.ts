@@ -11,7 +11,7 @@ import { type EngineAutomationLane, type EngineMidiEvent, type EngineTransportPo
 import { type AutomationResolvers, automationLanes, pointsBetween } from "../shared/automation.js";
 import type { ExportPlan, ExportRangeKind } from "../shared/export.js";
 import { engineBytes, soundsBytes } from "./router.js";
-import { type SoundResolver, type StripResolver, curveStateEvents, noteEvents, setupEvents } from "./schedule.js";
+import { type SoundResolver, type StripResolver, curveStateEvents, noteEvents, setupEvents, transitionsSoundingAt } from "./schedule.js";
 
 export type { ExportRangeKind } from "../shared/export.js";
 
@@ -74,7 +74,9 @@ export function exportMessages(song: Song, range: ExportRange, routing: ExportRo
   // A loop cuts its notes at its end, as playback does; the whole song lets them ring.
   const cutAt = range.from > 0 || range.to < songEnd(song) ? range.to : Infinity;
   const notes = noteEvents(song, range.from, range.to, cutAt, routing.stripOf).sort((a, b) => a.tick - b.tick);
-  for (const e of notes) add(at(e.tick), e.ev);
+  // FX2: the transitions already sounding where it starts, from their middle.
+  const lifted = transitionsSoundingAt(song, range.from, cutAt, routing.stripOf);
+  for (const e of [...lifted.starts, ...lifted.ends, ...notes]) add(at(e.tick), e.ev);
   // A1: audio clips, the ones already sounding at the start too, cut at the end as notes are.
   const clipStrip = (id: string) => {
     const t = song.tracks[id];

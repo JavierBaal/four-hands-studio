@@ -20,6 +20,7 @@ import { CommandError, type Transaction } from "./document.js";
 import { OWN_EFFECTS, findInsert, insertName, paramText } from "./effects.js";
 import { formatPosition } from "./compact.js";
 import { PPQ } from "./time.js";
+import { TRANSITIONS_TUNE, isTransitions } from "./transitions.js";
 import { type AutomationLane, type AutoPoint, type Insert, type Song, barAt } from "./model.js";
 
 export type { AutomationLane, AutoPoint } from "./model.js";
@@ -305,7 +306,7 @@ export function laneLabel(song: Song, owner: AutomationOwner, key: string, lang:
 }
 
 /** A lane's value as people read it: "−12 dB", "−∞", "L30", "2,5 kHz", "0.42". */
-export function laneValueText(song: Song, key: string, value: number, lang: "es" | "en" = "en"): string {
+export function laneValueText(song: Song, key: string, value: number, lang: "es" | "en" = "en", owner?: AutomationOwner): string {
   const k = parseLaneKey(key);
   const dec = (v: number, d: number) => (lang === "es" ? v.toFixed(d).replace(".", ",") : v.toFixed(d));
   if (!k) return String(value);
@@ -322,6 +323,13 @@ export function laneValueText(song: Song, key: string, value: number, lang: "es"
       const def = found && found.insert.kind !== "plugin" ? OWN_EFFECTS[found.insert.kind].params.find((p) => p.id === k.param) : undefined;
       return def ? paramText(def, value, lang) : String(value);
     }
+    case "instrument":
+      // Four Hands' own instrument says its values as it reads them: "50 %", "+3.0 st".
+      if (owner !== undefined && isTransitions(song.tracks[owner])) {
+        const st = value * 24 - 12;
+        return k.index === TRANSITIONS_TUNE ? `${st > 0.05 ? "+" : st < -0.05 ? "−" : ""}${dec(Math.abs(st), 1)} st` : `${Math.round(value * 100)} %`;
+      }
+      return dec(value, 2);
     default:
       return dec(value, 2);
   }
@@ -333,7 +341,7 @@ export function laneValueText(song: Song, key: string, value: number, lang: "es"
  */
 export function laneText(song: Song, owner: AutomationOwner, key: string, from = 0, to = Infinity, lang: "es" | "en" = "en"): string {
   const points = lanesOf(song, owner)[key]?.points ?? [];
-  const val = (v: number) => laneValueText(song, key, v, lang);
+  const val = (v: number) => laneValueText(song, key, v, lang, owner);
   // The last tick of a span (where writeAutomation ends a line) reads "before 25.1", not "24.4+959/960".
   const where = (tick: number) => ((tick + 1) % (PPQ / 8) === 0 && tick % (PPQ / 8) !== 0 ? `before ${formatPosition(song.meter, tick + 1)}` : formatPosition(song.meter, tick));
   const out: string[] = [];

@@ -15,7 +15,7 @@
 import { z } from "zod";
 
 /** Bumped whenever a tool, its parameters or its meaning changes. The app refuses other bridges. */
-export const TOOLS_VERSION = 38;
+export const TOOLS_VERSION = 39;
 
 /**
  * Track colours by name (H3.2). The app's palette (desktop/src/shared/track-colors.ts) has the same
@@ -155,6 +155,7 @@ export const TOOLS: readonly ToolDefinition[] = [
     description:
       "List the sounds you can give a track: the built-in palette with each instrument's real range and how each sound behaves " +
       "(fast or slow attack, whether it holds a long note or dies out, how long it rings after the note ends), and the sound banks the user installed. " +
+      "Four Hands' own Transitions instrument (risers, impacts, sweeps, sub drops…: each key an effect, as long as its note), with what each key does. " +
       "Also the instrument plugins Four Hands hosts on this computer (Kontakt, Omnisphere…), with their vendor and category. " +
       "With bank, that bank's sounds with the same profile and the keys each has samples for (silent outside them). The profile comes from the sound's own data: " +
       "trust it over the name (a slow-attack choir cannot do short hits; an unlooped sample dies out on a long note). " +
@@ -651,13 +652,13 @@ export const TOOLS: readonly ToolDefinition[] = [
     title: "Add a track",
     description:
       "Create a track. instrument: a name from list_instruments (e.g. 'Cellos', 'Chelos') or a General MIDI program number; " +
-      "sound: optional, a sound from an installed bank as 'bank file / sound name' (from list_instruments with bank), or a plugin as 'plugin / <name>' (e.g. 'plugin / Kontakt 8'). " +
+      "sound: optional, a sound from an installed bank as 'bank file / sound name' (from list_instruments with bank), or a plugin as 'plugin / <name>' (e.g. 'plugin / Kontakt 8'), or 'Transitions', Four Hands' own instrument of transition effects. " +
       "color: optional; by default the first colour no other track uses. Returns the track id.",
     inputSchema: {
       intervention_id: INTERVENTION,
       name: z.string().describe("Track name as the user will read it, in their language"),
       instrument: z.string().optional().describe("From list_instruments; piano if omitted"),
-      sound: z.string().optional().describe("'bank file / sound name', or 'plugin / <name>'"),
+      sound: z.string().optional().describe("'bank file / sound name', 'plugin / <name>' or 'Transitions'"),
       color: z.string().optional().describe(COLOR_HELP),
     },
     annotations: write,
@@ -667,7 +668,7 @@ export const TOOLS: readonly ToolDefinition[] = [
     title: "Change a track",
     description:
       "Change a track's name, instrument, installed sound, volume (0-100), pan (-100 left to 100 right), mute or colour. Reverb is not a track setting: a bus with a reverb and a send to it (set_mix), or a 'reverb' effect on the track (add_effect). " +
-      "sound: 'bank file / sound name', 'plugin / <name>' (a plugin from list_instruments), or 'default' to go back to the built-in sound. A track has one sound: a built-in one or a bank's replaces its plugin. " +
+      "sound: 'bank file / sound name', 'plugin / <name>' (a plugin from list_instruments), 'Transitions' (Four Hands' own transition effects), or 'default' to go back to the built-in sound. A track has one sound: a built-in one or a bank's replaces its plugin. " +
       "To balance several tracks at once, use set_mix. The current mix is in get_song_overview.",
     inputSchema: {
       intervention_id: INTERVENTION,

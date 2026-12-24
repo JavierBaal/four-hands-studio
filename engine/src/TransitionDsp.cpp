@@ -23,6 +23,13 @@ float ceiling (float x)
     const float a = std::abs (x);
     return a <= 0.6f ? x : std::copysign (0.6f + 0.38f * fastTanh ((a - 0.6f) / 0.38f), x);
 }
+/** The song's note where a sub is felt and still heard: from C#1 (35 Hz) to C2 (65 Hz). */
+double lowest (double hz)
+{
+    while (hz > 69)
+        hz /= 2;
+    return hz;
+}
 /** 0 to 1 and back over the first and last moments, so nothing starts or ends with a click. */
 double edges (double t, double seconds, double in, double out)
 {
@@ -229,11 +236,41 @@ Voice::Pair Voice::Flange::process (Pair x, double delay, float amount)
     return { x.l + late.l * amount, x.r + late.r * amount };
 }
 
+void Voice::prepare (double sampleRate)
+{
+    modes.reserve (300);
+    Note silent;
+    silent.velocity = 0;
+    start (silent, sampleRate);
+    done = true;
+}
+
+void Voice::release (bool tailToo)
+{
+    dryFall = std::min (dryFall, (float) std::exp (-1 / (0.012 * rate)));
+    if (tailToo)
+        allFall = dryFall;
+    if (letGo < 0)
+        letGo = (double) at / rate;
+}
+
+void Voice::shape (const Settings& settings, double root)
+{
+    const double tail = note.settings.tail;
+    note.settings = settings;
+    note.settings.tail = tail;
+    note.root = root;
+}
+
 void Voice::start (const Note& n, double sampleRate)
 {
     note = n;
     rate = sampleRate;
-    at = 0;
+    at = (long long) (std::max (0.0, n.from) * rate);
+    dry = dryFall = all = allFall = 1;
+    opening = at > 0 ? 0.0f : 1.0f;
+    letGo = -1;
+    done = false;
     left.seed (n.seed * 2654435761u + 1);
     right.seed (n.seed * 2246822519u + 2);
     spare.seed (n.seed * 3266489917u + 3);
@@ -265,7 +302,11 @@ void Voice::start (const Note& n, double sampleRate)
             m.cosine = std::cos (w);
             m.sine = std::sin (w);
             m.level = (float) ((0.6 + 0.4 * std::abs (spare.white())) * tilt * 0.05);
-            m.fall = (float) std::pow (10.0, -3.0 / (seconds * rate));
+            const double fall = std::pow (10.0, -3.0 / (seconds * rate));
+            // Backwards, it grows from what would be left of it by then.
+            const double before = n.reversed ? note.seconds * rate - (double) at : (double) at;
+            m.level *= (float) std::pow (fall, std::max (0.0, before));
+            m.fall = (float) (n.reversed ? 1 / fall : fall);
             m.pan = spare.white();
             modes.push_back (m);
         }
@@ -275,6 +316,8 @@ void Voice::start (const Note& n, double sampleRate)
 double Voice::length() const
 {
     const double ring = note.settings.space > 0 ? note.settings.tail : 0.02;
+    if (note.reversed)
+        return note.seconds + 0.02;
     if (note.kind == Kind::impact)
         return std::max (note.seconds, 1.6) + ring;
     if (note.kind == Kind::splash)
@@ -288,10 +331,10 @@ double Voice::cutUp (double t) const
     if (note.settings.pulse == Pulse::none)
         return 1;
     // Counted back from the end, so the last step always lands on the hit that comes after.
-    const double leftBeats = (note.seconds - t) / note.beat, all = note.seconds / note.beat;
+    const double leftBeats = (note.seconds - t) / note.beat, beats = note.seconds / note.beat;
     double step = note.settings.pulse == Pulse::eighth ? 0.5 : 0.25;
     if (note.settings.pulse == Pulse::accelerating)
-        step = leftBeats > all / 2 ? 0.5 : leftBeats > all / 4 ? 0.25 : 0.125;
+        step = leftBeats > beats / 2 ? 0.5 : leftBeats > beats / 4 ? 0.25 : 0.125;
     const double into = std::ceil (leftBeats / step - 1e-9) - leftBeats / step; // 0 to 1 inside the step
     return std::exp (-3.2 * into);
 }
@@ -362,7 +405,7 @@ Voice::Pair Voice::lift (double t)
 
     // From side to side: a whoosh crosses once; the others sway, faster as they climb.
     const double sway = note.kind == Kind::whoosh ? -std::cos (kPi * std::pow (p, 0.9)) : std::sin (2 * kPi * (0.5 * p + 1.5 * p * p) * std::max (1.0, note.seconds / note.beat / 8));
-    const double pan = std::clamp (sway * s.movement * (note.kind == Kind::whoosh ? 0.85 : 0.6), -1.0, 1.0);
+    const double pan = std::clamp ((s.leftwards ? -sway : sway) * s.movement * (note.kind == Kind::whoosh ? 0.85 : 0.6), -1.0, 1.0);
     // Loud where it has to be: pushed into a soft ceiling, it stays in front of a full mix.
     const double gain = level * 5.2 * (1 + 0.6 * s.dirt) * (s.pulse == Pulse::none ? 1.0 : 2.1);
     out.l = fastTanh ((float) (out.l * gain * std::cos (kPi / 4 * (1 + pan)) * 1.4142)) * 0.8f;
@@ -374,9 +417,7 @@ Voice::Pair Voice::hit (double t)
 {
     const auto& s = note.settings;
     // The blow: falls from the low mids to the song's lowest note in a tenth of a second, and stays.
-    double low = note.root;
-    while (low > 58)
-        low /= 2;
+    const double low = lowest (note.root);
     const double hz = low + (170 - low) * std::exp (-t / 0.028) + 55 * std::exp (-t / 0.16);
     phase += hz / rate;
     phase -= std::floor (phase);
@@ -395,16 +436,14 @@ Voice::Pair Voice::hit (double t)
     const float g = bigG (2200, rate);
     n.l += poles[0].highpass (spare.white(), g) * click * (float) (0.25 + 0.5 * s.brightness);
     n.r += poles[1].highpass (spare.white(), g) * click * (float) (0.25 + 0.5 * s.brightness);
-        // Together, under one ceiling: the blow makes room for the crash instead of adding to it.
+    // Together, under one ceiling: the blow makes room for the crash instead of adding to it.
     return { fastTanh ((blow * 0.95f + n.l * 0.78f) * 1.15f) * 0.82f, fastTanh ((blow * 0.95f + n.r * 0.78f) * 1.15f) * 0.82f };
 }
 
 Voice::Pair Voice::drop (double t)
 {
     const auto& s = note.settings;
-    double low = note.root;
-    while (low > 58)
-        low /= 2;
+    const double low = lowest (note.root);
     // It falls onto the song's note, fast at first; then it lets go.
     const double high = low * std::pow (2.0, -s.semitones / 12);
     const double fall = std::exp (-t / (note.seconds * 0.17));
@@ -443,29 +482,63 @@ Voice::Pair Voice::metal (double t)
     return { fastTanh (out.l * push) * 0.8f, fastTanh (out.r * push) * 0.8f };
 }
 
+/** The room of a hit, backwards: what it would have left, coming in out of nowhere. */
+Voice::Pair Voice::before (double t)
+{
+    const auto& s = note.settings;
+    const bool plate = note.kind == Kind::splash;
+    const double level = std::pow (10.0, -3 * t / std::max (0.1, s.tail)) * s.space * (plate ? 0.40 : 9.0) * (1 - std::exp (-t / 0.08));
+    toneFilter.set (between ((plate ? 9000 : 3000) + 6000 * s.brightness, plate ? 3000 : 600, 1 - std::exp (-t / ((plate ? 0.35 : 0.12) * s.tail))), plate ? 1500 : 110, rate);
+    return { toneFilter.process (0, left.pink() * 0.8f + left.white() * 0.25f, 0.2f, 1.0f) * (float) level, toneFilter.process (1, right.pink() * 0.8f + right.white() * 0.25f, 0.2f, 1.0f) * (float) level };
+}
+
 void Voice::process (float* outL, float* outR, int n)
 {
     const auto& s = note.settings;
-    const float loud = (float) fromDb (-1.5 - 24 * (1 - std::clamp (note.velocity, 0.0, 1.0)));
+    const float loud = (float) fromDb (-1.5 - 18 * (1 - std::clamp (note.velocity, 0.0, 1.0)));
     const float wet = (float) (s.space * (note.kind == Kind::impact ? 1.25 : note.kind == Kind::splash ? 0.7 : 0.9));
     const float sideG = bigG (150, rate);
+    const double ends = letGo < 0 ? length() : std::min (length(), letGo + 0.1 + (note.reversed || s.space <= 0 ? 0 : s.tail));
+    const float opens = (float) (1 / (0.005 * rate));
     for (int i = 0; i < n; ++i, ++at)
     {
         const double t = (double) at / rate;
+        if (done)
+        {
+            outL[i] = outR[i] = 0;
+            continue;
+        }
         Pair x;
-        if (note.kind == Kind::splash)
+        if (note.reversed)
+        {
+            // The same moments, the other way round, up to the instant of the hit.
+            const double back = note.seconds - t;
+            if (back > 0)
+            {
+                const auto hitting = note.kind == Kind::splash ? metal (back) : back < 4 ? hit (back) : Pair {};
+                const auto room1 = before (back);
+                const float in = (float) edges (t, note.seconds, 0.02, 0.003);
+                x = { (hitting.l + room1.l) * in, (hitting.r + room1.r) * in };
+            }
+        }
+        else if (note.kind == Kind::splash)
             x = metal (t);
         else if (note.kind == Kind::impact)
             x = t < 4 ? hit (t) : Pair {};
         else if (t < note.seconds)
             x = note.kind == Kind::subDrop ? drop (t) : lift (t);
+        dry *= dryFall;
+        all *= allFall;
+        // Started in the middle, it comes in over 5 ms: no click.
+        opening = std::min (1.0f, opening + opens);
+        x = { x.l * dry, x.r * dry };
         Pair y = x;
-        if (wet > 0)
+        if (wet > 0 && ! note.reversed)
         {
             Pair r;
             room.process (x.l, x.r, r.l, r.r);
             // A riser leaves the room to the drop: its tail falls away as soon as it ends.
-            const double after = t - note.seconds;
+            const double after = t - (letGo < 0 ? note.seconds : letGo);
             const float stay = note.kind == Kind::riser && after > 0 ? (float) std::exp (-after / 0.35) : 1.0f;
             y.l += r.l * wet * stay;
             y.r += r.r * wet * stay;
@@ -474,8 +547,10 @@ void Voice::process (float* outL, float* outR, int n)
         const float mid = (y.l + y.r) * 0.5f, side = poles[2].highpass (poles[3].highpass ((y.l - y.r) * 0.5f, sideG), sideG);
         y = { mid + side, mid - side };
         // The last ceiling: the dry sound and its room never clip together.
-        outL[i] = ceiling (y.l) * loud;
-        outR[i] = ceiling (y.r) * loud;
+        outL[i] = ceiling (y.l) * loud * all * opening;
+        outR[i] = ceiling (y.r) * loud * all * opening;
+        if (t >= ends || all < 1e-4f)
+            done = true;
     }
 }
 

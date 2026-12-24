@@ -4,7 +4,7 @@
  * closes with Esc or its arrow.
  */
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { CLIP_BPM_MAX, CLIP_BPM_MIN, CLIP_GAIN_MAX, CLIP_GAIN_MIN, CLIP_SEMITONES, type KeySignature, type Part, type Track, bpmAt, clipShape, clipWarp, isAudioTrack, keyAt, keyShift, trackParts } from "@fourhands/core";
+import { CLIP_BPM_MAX, CLIP_BPM_MIN, CLIP_GAIN_MAX, CLIP_GAIN_MIN, CLIP_SEMITONES, type KeySignature, type Part, type Track, bpmAt, clipShape, clipWarp, isAudioTrack, isTransitions, keyAt, keyShift, trackParts } from "@fourhands/core";
 import { formatBpm, formatGain, formatSeconds, signed, tempoForSong, typedNumber } from "../../shared/clip-fit.js";
 import { keyName } from "../music.js";
 import type { AudioLayer } from "../audio-layer.js";
@@ -112,14 +112,14 @@ function TrackCard({ audio }: { audio: AudioLayer }) {
           <button className="btn" onClick={() => actions.openSounds(track.id)}>
             <LibraryIcon /> {t("cardChange")}
           </button>
-          {track.output === "plugin" && track.plugin && (
+          {track.output === "plugin" && track.plugin && !isTransitions(track) && (
             <button className="btn" disabled={!pluginReady} onClick={() => void audio.showPlugin(track.id)}>
               <WindowIcon /> {t("cardOpenWindow")}
             </button>
           )}
         </div>
       </section>
-      {track.output === "plugin" && track.plugin && <LibrarySection track={track} audio={audio} />}
+      {track.output === "plugin" && track.plugin && !isTransitions(track) && <LibrarySection track={track} audio={audio} />}
       <section>
         <p className="ah">{t("trackMenuOutput")}</p>
         <div className="seg tcout" role="radiogroup" aria-label={t("trackMenuOutput")}>
@@ -161,7 +161,8 @@ function TrackCard({ audio }: { audio: AudioLayer }) {
 
 function soundSub(track: Track, origin: string, t: ReturnType<typeof useApp>["t"], pluginReady: boolean, audio: AudioLayer): string {
   if (origin === "daw") return t("cardSubDaw", { ch: track.channel + 1 });
-  if (origin === "plugin") {
+  if (isTransitions(track) && pluginReady) return t("cardSubTransitions");
+  if (origin === "plugin" || isTransitions(track)) {
     if (audio.pluginProblem?.name === track.plugin?.name && !pluginReady) return t("pluginLoadFailed", { plugin: track.plugin!.name });
     return pluginReady ? t("cardSubPlugin") : t("cardSubPluginLoading");
   }

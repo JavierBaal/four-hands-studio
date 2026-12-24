@@ -21,7 +21,7 @@ import { curveLines, levelsText } from "./texts.js";
 import { type AnalysisContext, mixReport, referenceReport } from "./listen.js";
 import type { ChannelAnalysis } from "../../shared/analysis.js";
 import { type LoudnessTarget, TARGETS } from "../../shared/analysis.js";
-import { CLIP_BPM_MAX, CLIP_BPM_MIN, CLIP_GAIN_MAX, CLIP_GAIN_MIN, CLIP_SEMITONES, type ClipFit, type ClipShaping, SILENCE_DB, clipWarp, setClipFit, setClipShape, automationOwners, bpmAt, kindName, laneLabel, laneText, lanesOf, shiftAutomation, writeAutomation, setAutomation } from "@fourhands/core";
+import { TRANSITIONS_PLUGIN, isTransitions, CLIP_BPM_MAX, CLIP_BPM_MIN, CLIP_GAIN_MAX, CLIP_GAIN_MIN, CLIP_SEMITONES, type ClipFit, type ClipShaping, SILENCE_DB, clipWarp, setClipFit, setClipShape, automationOwners, bpmAt, kindName, laneLabel, laneText, lanesOf, shiftAutomation, writeAutomation, setAutomation } from "@fourhands/core";
 import { staticValue } from "../../shared/automation.js";
 import { parsePan } from "../../shared/mix.js";
 import { type ChainTarget, type CurveModule, type CurvePoint, parseCurve, type Insert, type InsertKind, type InsertSpec, DYNAMIC_BANDS, OWN_EFFECTS, OWN_KINDS, SIDECHAIN_KINDS, type Sidechain, addInsert, allInserts, chainOf, findInsert, insertName, moveInsert, paramDefs, paramText, removeInsert, updateInsert, parseParamValue, NOTE_VALUES } from "@fourhands/core";
@@ -109,6 +109,7 @@ import {
   isBusId,
   orderedSections,
 } from "@fourhands/core";
+import { TRANSITION_KEYS, transitionsText } from "../../shared/transitions.js";
 import { NAMED_PROGRAMS, PALETTE } from "../../shared/instruments.js";
 import type { AiApply, AiClientInfo, AiMark, AiRecent, AiState, AiTone, AiWriting, PatchMessage, SoundBankInfo } from "../../shared/protocol.js";
 import type { SongSession } from "../session.js";
@@ -754,6 +755,7 @@ export class AiDesk {
   private rangeOfTrack(trackId: string): { range: readonly [number, number]; what: string; skip?: ReadonlySet<number> } | undefined {
     const track = this.song.tracks[trackId];
     if (!track) return undefined;
+    if (isTransitions(track)) return { range: [TRANSITION_KEYS[0]!.pitch, TRANSITION_KEYS.at(-1)!.pitch], what: "the keys of the transitions (they will not sound)" };
     const card = this.cardOf(trackId);
     if (card?.range)
       return { range: [card.range.low, card.range.high], what: `the range of its library card '${card.name}' (they will not sound)`, skip: new Set(card.keyswitches.map((k) => k.pitch)) };
@@ -1841,6 +1843,7 @@ export class AiDesk {
 
   /** "plugin / Kontakt 8" → the plugin the engine found (by name, then by the start of it). */
   private plugin(text: string): { id: string; name: string } {
+    if (isTransitionsSound(text)) return { ...TRANSITIONS_PLUGIN };
     const key = fold(text.slice(text.indexOf("/") + 1));
     const list = this.pluginList();
     const found = list.find((p) => fold(p.name) === key) ?? list.find((p) => fold(p.name).startsWith(key));
@@ -2516,7 +2519,12 @@ export class AiDesk {
 
 /** "plugin / Kontakt 8" chooses a plugin; anything else with a slash is a bank's sound. */
 function isPluginSound(text: string): boolean {
-  return /^\s*plugins?\s*\//i.test(text);
+  return /^\s*plugins?\s*\//i.test(text) || isTransitionsSound(text);
+}
+
+/** FX2: "Transitions", with or without who makes it before a slash. */
+function isTransitionsSound(text: string): boolean {
+  return /^(?:[^/]*\/)?\s*(?:transitions|transiciones)\s*$/i.test(text);
 }
 
 const READ_TOOLS = new Set(["list_effect_parameters", "get_song_overview", "get_user_context", "read_notes", "analyze", "get_changes_since", "get_history", "summarize", "list_instruments", "get_levels", "list_skills", "load_skill", "point_to"]);
@@ -2564,7 +2572,8 @@ function colorIndex(text: string): number {
 function describeTrack(song: Song, id: string): string {
   const t = song.tracks[id]!;
   const parts = [t.name];
-  if (t.sound) parts.push(`sound "${t.sound.name}" from ${t.sound.bank}`);
+  if (isTransitions(t)) parts.push(transitionsText());
+  else if (t.sound) parts.push(`sound "${t.sound.name}" from ${t.sound.bank}`);
   else if (t.program === null || t.channel === 9) parts.push("drums");
   else parts.push(`program ${t.program}`);
   parts.push(`volume ${Math.round(t.volume * 100)}`, `pan ${Math.round(t.pan * 100)}`, `color ${trackColorId(t.color)}`);

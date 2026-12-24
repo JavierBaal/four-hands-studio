@@ -29,6 +29,8 @@ struct Settings
     Pulse pulse = Pulse::none;
     /** Side to side, 0 to 1. */
     double movement = 0.3;
+    /** A whoosh crosses from left to right; with this, from right to left. */
+    bool leftwards = false;
     double dirt = 0.2;
     /** How much room, 0 to 1, and how long it rings (seconds to -60 dB). */
     double space = 0.3, tail = 2.0;
@@ -47,6 +49,10 @@ struct Note
     double seconds = 4, beat = 0.5;
     /** The note of the song it is tuned to, in Hz, in the octave of middle C or under it. */
     double root = 164.81;
+    /** Impact and splash the other way round: they grow, and end where the hit would be. */
+    bool reversed = false;
+    /** Where in the note it starts, in seconds: a playback that begins in the middle of a riser. */
+    double from = 0;
     /** 0 to 1. */
     double velocity = 1;
     uint32_t seed = 1;
@@ -79,7 +85,17 @@ private:
 class Voice
 {
 public:
+    /** Takes all the memory it will need (not on the audio thread). */
+    void prepare (double sampleRate);
+    /** Starts a note. Takes no memory after `prepare` at the same rate. */
     void start (const Note& note, double sampleRate);
+    /** The key is up before the note's end, or everything stops: it falls silent at once. */
+    void release (bool tailToo);
+    /** Its settings and its note move while it sounds (its tail and a plate's ways of ringing stay). */
+    void shape (const Settings& settings, double root);
+    bool finished() const { return done; }
+    /** Its key matters to it: a lift ends when it is let go (and so does a hit backwards); a hit rings on. */
+    bool held() const { return note.reversed || (note.kind != Kind::impact && note.kind != Kind::splash); }
     /** Writes the next `n` samples of both sides. */
     void process (float* left, float* right, int n);
     /** Seconds until it is silent, tail included. */
@@ -125,6 +141,7 @@ private:
     Pair hit (double t);
     Pair drop (double t);
     Pair metal (double t);
+    Pair before (double t);
     double cutUp (double t) const;
 
     Note note;
@@ -137,6 +154,10 @@ private:
     std::vector<Mode> modes;
     Room room;
     double phase = 0, gate = 1;
+    float dry = 1, dryFall = 1, all = 1, allFall = 1, opening = 1;
+    /** When it was let go before its end, in seconds of the note; -1: it was not. */
+    double letGo = -1;
+    bool done = true;
     std::array<snarl::OnePole, 4> poles;
 };
 

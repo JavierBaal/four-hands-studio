@@ -56,7 +56,7 @@ function ownDef(song: Song, insert: string, param: string) {
 }
 
 /** Lines of the scale of a tall lane: the value and its label (Fran, 09/12/2026). */
-export function scaleMarks(song: Song, key: string, lang: "es" | "en"): Array<{ value: number; label: string }> {
+export function scaleMarks(song: Song, key: string, lang: "es" | "en", owner?: string): Array<{ value: number; label: string }> {
   const k = parseLaneKey(key);
   if (!k) return [];
   switch (k.kind) {
@@ -76,7 +76,7 @@ export function scaleMarks(song: Song, key: string, lang: "es" | "en"): Array<{ 
       return [def.max, mid, def.min].map((v) => ({ value: v, label: paramText(def, v, lang) }));
     }
     default:
-      return [1, 0.5, 0].map((v) => ({ value: v, label: laneValueText(song, key, v, lang) }));
+      return [1, 0.5, 0].map((v) => ({ value: v, label: laneValueText(song, key, v, lang, owner) }));
   }
 }
 

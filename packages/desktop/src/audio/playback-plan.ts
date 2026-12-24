@@ -11,7 +11,7 @@ import { type EnginePlan, type EnginePlanEvent, type EnginePlanLane, type Engine
 import { type AutomationResolvers, automationLanes, pointsBetween } from "../shared/automation.js";
 import { type EngineSide, engineBytes, soundsBytes } from "./router.js";
 import { clipEvents, clipsSoundingAt } from "../shared/clip-events.js";
-import { type LoopRange, METRONOME_CHANNEL, type StripResolver, type TickEvent, clickEvents, curveStateEvents, noteEvents } from "./schedule.js";
+import { type LoopRange, METRONOME_CHANNEL, type StripResolver, type TickEvent, clickEvents, curveStateEvents, noteEvents, transitionsSoundingAt } from "./schedule.js";
 
 /** Where a strip sounds in the engine: through its plugin, in the built-in sounds, or not there. */
 export type PlanSide = EngineSide;
@@ -90,6 +90,8 @@ export function playbackPlan(song: Song, routing: PlanRouting, options: PlanOpti
 
   const wrap: EnginePlanEvent[] = [];
   if (loop) for (const ev of curveStateEvents(song, loop.start, routing.stripOf)) wrap.push(...planEvents(sec(song, loop.start), ev, routing));
+  // FX2: and the transitions, each from its middle.
+  if (loop) for (const e of transitionsSoundingAt(song, loop.start, loop.end, routing.stripOf).starts) wrap.push(...planEvents(sec(song, loop.start), e.ev, routing));
   // A1: the clips that sound where the loop starts again start there, at the right point of their file.
   if (loop) for (const c of clipsSoundingAt(song, clipStrip, loop.start).starts) wrap.push({ t: sec(song, loop.start), slot: c.strip, data: c.data });
 
@@ -140,6 +142,8 @@ export function playbackStart(song: Song, routing: PlanRouting, from: number, co
     }
   }
   for (const ev of curveStateEvents(song, from, routing.stripOf)) out.push(...planEvents(start, ev, routing));
+  // FX2: the transitions already sounding there, each from its middle.
+  for (const e of transitionsSoundingAt(song, from, Infinity, routing.stripOf).starts) out.push(...planEvents(start, e.ev, routing));
   // A1: the clips already sounding where it starts start there, at the right point of their file.
   for (const c of clipsSoundingAt(song, clipStripOf(song, routing), from).starts) out.push({ t: start, slot: c.strip, data: c.data });
   return out;

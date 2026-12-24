@@ -4,7 +4,8 @@
  * as one command at the end, so the whole take undoes in one step, and it is never quantized.
  */
 import { currentProposal, songWithProposal } from "./proposals.js";
-import { type Note, OWN_EFFECTS, type PedalSpan, type Song, type Track, PPQ, allInserts, audible, barAt, barStart, busList, orderedSections, reverbLevel, secondsBetween, isAudioTrack, trackParts, type Part } from "@fourhands/core";
+import { type Note, OWN_EFFECTS, type PedalSpan, type Song, type Track, PPQ, allInserts, audible, isTransitions, barAt, barStart, busList, orderedSections, reverbLevel, secondsBetween, isAudioTrack, trackParts, type Part } from "@fourhands/core";
+import { PREVIEW_MS, previewControllers } from "../shared/transitions.js";
 import { clipFiles } from "../shared/clip-events.js";
 import { type FileFacts, type FitState, type FitWanted, clipPlays, fitsWanted, isFittedFile } from "../shared/clip-fit.js";
 import type { Lang, Strings, Translate } from "../shared/i18n.js";
@@ -333,7 +334,7 @@ export class AudioLayer {
 
   /** Every sound a track can have, as the Sonidos browser lists it (also to resolve a dragged key). */
   soundCatalog(lang: Lang, builtInLabel: string): SoundItem[] {
-    return buildCatalog({ lang, banks: this.banks, plugins: this.pluginList?.plugins ?? [], prefs: this.soundPrefs, builtInLabel });
+    return buildCatalog({ lang, banks: this.banks, plugins: this.pluginList?.plugins ?? [], prefs: this.soundPrefs, builtInLabel, engine: this.engineStatus.state !== "missing" });
   }
 
   /** Every insert effect: Four Hands' own and the plugin effects (F2.2 part C, the Sonidos tab). */
@@ -1497,6 +1498,9 @@ export class AudioLayer {
   }
 
   audition(pitch: number, velocity: number): void {
-    this.player.audition(pitch, velocity, this.channel());
+    const song = this.replica.song;
+    const track = song.tracks[song.context.activeTrackId ?? ""];
+    if (isTransitions(track)) this.player.audition(pitch, velocity, this.channel(), PREVIEW_MS, previewControllers(song));
+    else this.player.audition(pitch, velocity, this.channel());
   }
 }

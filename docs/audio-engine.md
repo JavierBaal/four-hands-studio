@@ -304,9 +304,11 @@ Checks: `--selftest` codes 120 to 128 (alone, `--curves-test`): the shapes; the 
 
 **Still to come:** drawing the curves in the window (FX4), more modules (FX5).
 
-## 20. Transitions: the sound (phase FX1, 24/12/2026)
+## 20. Transitions: Four Hands' own instrument (phases FX1 and FX2, 24/12/2026)
 
-The sound of an instrument of transitions, for the change from one section to the next: **riser, downlifter, sweep, whoosh, impact, sub drop and splash**. Each is one note: it starts where the note starts and arrives when it ends. For now only the sound exists (`engine/src/TransitionDsp.h`), waiting for Fran's ears; choosing it in a track, its kit and its settings come with FX2.
+### 20.1 The sound
+
+The sound of an instrument of transitions, for the change from one section to the next: **riser, downlifter, sweep, whoosh, impact, sub drop and splash**. Each is one note: it starts where the note starts and arrives when it ends. The sound is in `engine/src/TransitionDsp.h`, approved by Fran on 24/12/2026 as a base to build on.
 
 **Built on Snarl's parts** (`SnarlDsp.h`, brought from the `snarl` branch as it is): its oscillators, noise and MS-20 style filter. It has its own room, a feedback delay network with damping.
 
@@ -316,5 +318,29 @@ The sound of an instrument of transitions, for the change from one section to th
 - **Impact:** a blow that falls to the song's note in the lowest octave, driven noise and a long tail. **Sub drop:** a sine that lands on that note, in mono.
 - **Splash:** three hundred ways of ringing, none in tune with another, and air.
 - The lows are always in the centre, and nothing goes over -1.5 dBFS.
+- **Impact and splash backwards** are not a recording turned round, which would need to be rendered before it is played: the same formulas are read from the end to the beginning. The room they would have left is a noise shaped as that tail; against the literal reversal, the splash stays within 3 dB above 500 Hz all the way; the impact stays within 4 dB in the bands that carry it over its last second, and its quiet highs before that come out up to 8 dB lower.
 
 Checks: `--selftest` codes 130 to 135 (alone, `--transitions-test`): level, end and repeatability of each; where they go; tuning; rhythm; mono; limits.
+
+### 20.2 The instrument (FX2)
+
+`engine/src/Transitions.h`: a **kit**, as a drum kit is. Each key is a transition and a note lasts what the transition lasts, so what is drawn in the piano roll is what is heard. It is an `AudioPluginInstance` the engine makes itself when a slot asks for `fourhands:transitions` (`load`; `hello` says `transitions: true`), so the strip, its effects and sends, automation, export, stems and `analyze_mix` treat it as any instrument. In the song it is a track with `output: "plugin"` and that id: no change in the file format, and an older Four Hands says that the plugin is missing.
+
+| Key | | Key | |
+|---|---|---|---|
+| 36 | Impact | 43 | Riser, tonal |
+| 37 | Impact, reversed | 44 | Downlifter |
+| 38 | Sub drop | 45 | Downlifter, tonal |
+| 39 | Splash, reversed | 46 | Sweep |
+| 40 | Splash | 47 | Whoosh, left to right |
+| 41 | Riser | 48 | Whoosh, right to left |
+| 42 | Riser, pulsing | | |
+
+- **It knows the length before it starts.** A riser has to top where its note ends, and MIDI does not say when that is. Four Hands says it just before the note-on, with the controllers of the clip player (16): CC 102 to 106 a number, CC 109 what it is (0 the length in microseconds, 1 how far into the note it starts, 2 the song's tonic, 3 a quarter note). They are made in `shared/transitions.ts` from the tempo map and the key changes.
+- **Playback, the loop or an export that begins in the middle of a riser** starts it from there (`transitionsSoundingAt`), at the point of its climb where it would be. A hit already past is not repeated. Other instruments still wait for their next note.
+- **The song's key.** Sub drop, impact and the ones with notes are tuned to the tonic at the note. By hand they take the song's first key, and last 2 to 16 beats or until the key is let go.
+- **Velocity** is loudness, 18 dB. **Its controls** (Brightness, Dirt, Space, Movement, 50 % as designed; Tune in semitones) are its parameters: they move with automation (`inst:#0` to `#4`) and while a note sounds, except the length of its room.
+- **Twelve voices,** all their memory taken in `prepareToPlay`; under 5 % of a core each while they sound (measured offline on the Linux container; starting one costs less than 0.1 ms). The same note sounds the same in every playback and export.
+- **It is not music to the analysis** (`isKit` in the core): harmony, register and range skip it, as they skip drums.
+
+Checks: codes 136 to 139: the note's length, starting in the middle, backwards, tuning, letting go, the stop, the limit of voices and its controls. In the app, `shared/transitions.test.ts`.

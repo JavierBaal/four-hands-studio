@@ -606,6 +606,18 @@ describe("form, harmony, pedal, properties, tracks and annotations", () => {
     expect(trackByName("Chelos Sonatina").sound).toBeUndefined();
   });
 
+  it("puts Four Hands' own transitions on a track, by name, and says what each key is", () => {
+    expect(ok("list_instruments")).toMatch(/36 \(C2\) Impact \/ Impacto/);
+    const id = begin("Transiciones");
+    ok("add_track", { intervention_id: id, name: "FX", sound: "Transitions" });
+    expect(trackByName("FX")).toMatchObject({ output: "plugin", plugin: { id: "fourhands:transitions", name: "Transitions" } });
+    ok("add_track", { intervention_id: id, name: "FX 2", sound: "plugin / transiciones" });
+    expect(trackByName("FX 2").plugin?.id).toBe("fourhands:transitions");
+    expect(ok("get_song_overview")).toMatch(/FX.*Four Hands' own transitions: a kit.*41 Riser/);
+    // A key that is not of the kit would not sound: it says so.
+    expect(ok("add_notes", { intervention_id: id, track: "FX", notes: "C5 1.1 1/4 v90" })).toMatch(/outside the keys of the transitions/);
+  });
+
   it("puts plugins on tracks (phase 2): one sound per track", () => {
     expect(ok("list_instruments")).toMatch(/Kontakt 8 · Native Instruments · Instrument\|Sampler/);
     // An effect plugin is not an instrument: it is listed apart, for add_effect (F2.2 part C).

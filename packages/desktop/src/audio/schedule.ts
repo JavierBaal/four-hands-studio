@@ -3,8 +3,9 @@
  * the next ~200 ms to the synth worklet. Reading the replica at every window means notes the AI
  * writes ahead of the playhead simply play when it gets there.
  */
-import { type Song, CURVE_CC, CURVE_DEFAULT, CURVE_KINDS, PPQ, beatTicks, barTicks, bpmAt, curveValueAt, reverbLevel, type Track } from "@fourhands/core";
+import { type Song, CURVE_CC, CURVE_DEFAULT, CURVE_KINDS, PPQ, beatTicks, barTicks, bpmAt, curveValueAt, isTransitions, reverbLevel, type Note, type Track } from "@fourhands/core";
 import type { SynthEvent } from "../shared/messages.js";
+import { tonicControllers, transitionControllers } from "../shared/transitions.js";
 
 /** The metronome uses its own channel and a woodblock, so it never clashes with a track. */
 export const METRONOME_CHANNEL = 15;
@@ -54,6 +55,8 @@ export function noteEvents(song: Song, from: number, to: number, cutAt = Infinit
       const gap = Math.round((REPEAT_GAP_SECONDS * bpmAt(song, next) * PPQ) / 60);
       if (end > next - gap) end = Math.max(n.start + Math.ceil((next - n.start) / 2), next - gap);
     }
+    // FX2: a transition knows how long it is before it starts.
+    if (isTransitions(track)) out.push(...transitionEvents(song, n, n.start, track, strip));
     out.push({ tick: n.start, ev: { kind: "on", ch: track.channel, note: n.pitch, vel: n.velocity, strip } });
     out.push({ tick: Math.max(n.start + 1, end), ev: { kind: "off", ch: track.channel, note: n.pitch, strip } });
   }
@@ -74,6 +77,33 @@ export function noteEvents(song: Song, from: number, to: number, cutAt = Infinit
   return out.sort((a, b) => a.tick - b.tick || (a.ev.kind === "off" ? -1 : 0) - (b.ev.kind === "off" ? -1 : 0));
 }
 
+/** What goes before a transition's note-on at `tick` (shared/transitions.ts). */
+function transitionEvents(song: Song, note: Note, tick: number, track: Track, strip: number): TickEvent[] {
+  return transitionControllers(song, note, tick).map(([cc, value]) => ({ tick, ev: { kind: "cc", ch: track.channel, cc, value, strip } }));
+}
+
+/**
+ * FX2: the transitions already sounding at `tick` (a playback that starts there, the loop starting
+ * again, an export that begins there): each starts there from its middle, so a riser of eight bars
+ * is heard from any of them. Other instruments wait for their next note, as always. The ends come
+ * with `noteEvents` when it covers the note's start; an export needs these.
+ */
+export function transitionsSoundingAt(song: Song, tick: number, cutAt = Infinity, stripOf: StripResolver = byChannel): { starts: TickEvent[]; ends: TickEvent[] } {
+  const starts: TickEvent[] = [];
+  const ends: TickEvent[] = [];
+  const kits = song.trackOrder.filter((id) => isTransitions(song.tracks[id]));
+  if (!kits.length) return { starts, ends };
+  const audible = audibleTracks(song);
+  for (const n of Object.values(song.notes)) {
+    if (!(n.start < tick && tick < n.start + n.duration) || !kits.includes(n.trackId) || !audible.has(n.trackId)) continue;
+    const track = song.tracks[n.trackId]!;
+    const strip = stripOf(track);
+    starts.push(...transitionEvents(song, n, tick, track, strip), { tick, ev: { kind: "on", ch: track.channel, note: n.pitch, vel: n.velocity, strip } });
+    ends.push({ tick: Math.min(n.start + n.duration, cutAt), ev: { kind: "off", ch: track.channel, note: n.pitch, strip } });
+  }
+  return { starts, ends };
+}
+
 /** The gap a plugin gets between a note and the same note right after it (05/11/2026). */
 export const REPEAT_GAP_SECONDS = 0.025;
 
@@ -81,7 +111,8 @@ export const REPEAT_GAP_SECONDS = 0.025;
 function repeatedStarts(song: Song, audible: ReadonlySet<string>): Map<string, Map<number, number[]>> {
   const out = new Map<string, Map<number, number[]>>();
   for (const n of Object.values(song.notes)) {
-    if (song.tracks[n.trackId]?.output !== "plugin" || !audible.has(n.trackId)) continue;
+    // The transitions' voices are apart from each other: one lasts its whole note.
+    if (song.tracks[n.trackId]?.output !== "plugin" || isTransitions(song.tracks[n.trackId]) || !audible.has(n.trackId)) continue;
     let byPitch = out.get(n.trackId);
     if (!byPitch) out.set(n.trackId, (byPitch = new Map()));
     const list = byPitch.get(n.pitch);
@@ -144,6 +175,7 @@ export function setupEvents(song: Song, soundFor: SoundResolver = () => null, st
     const t = song.tracks[id];
     if (!t) continue;
     const strip = stripOf(t);
+    if (isTransitions(t)) for (const [cc, value] of tonicControllers(song)) out.push({ kind: "cc", ch: t.channel, cc, value, strip });
     const custom = t.channel !== 9 ? soundFor(t) : null;
     if (custom) out.push({ kind: "prog", ch: t.channel, prog: custom.prog, bank: custom.bank, strip });
     else if (t.program !== null && t.channel !== 9) out.push({ kind: "prog", ch: t.channel, prog: t.program, bank: 0, strip });
