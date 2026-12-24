@@ -825,7 +825,7 @@ async function startAi(): Promise<void> {
       if (!engine || engine.current.state !== "ready") return null;
       try {
         const reply = await engine.request({ type: "setParam", id, index, text });
-        return { ok: !!reply.ok, text: String(reply.text ?? ""), value: Number(reply.value ?? 0) };
+        return { ok: !!reply.ok, text: String(reply.text ?? ""), value: Number(reply.value ?? 0), ...(reply.range ? { range: String(reply.range) } : {}) };
       } catch {
         return null;
       }

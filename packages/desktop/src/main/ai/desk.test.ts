@@ -1183,6 +1183,29 @@ describe("insert effects for the AI (F2.2 part C)", () => {
     expect(ok("list_instruments")).toMatch(/Effect plugins on this computer[^\n]*\n  Ozone 11 · iZotope/);
   });
 
+  it("a value the plugin has nothing like is refused with what it can be; what it took stays in the song", async () => {
+    const params = [
+      { index: 2, name: "Bypass Mode", text: "Soft", label: "", value: 0 },
+      { index: 3, name: "Master Mix", text: "1.00", label: "", value: 1 },
+      { index: 16, name: "VolumeShaper On", text: "0.00", label: "", value: 0 },
+    ];
+    await open();
+    const options = (desk as unknown as { options: Record<string, unknown> }).options;
+    options.effectParams = async () => params;
+    options.setEffectParam = async (_id: string, index: number, text: string) =>
+      index === 16 ? { ok: true, text: "1.00", value: 1 } : index === 3 ? { ok: false, text: "", value: 0, range: "0.00 to 1.00" } : { ok: false, text: "", value: 0, got: text };
+    const id = begin("ShaperBox en el máster");
+    ok("add_effect", { intervention_id: id, track: "master", effect: "ozone" });
+    const some = await desk.callAsync("c1", "set_effect", { intervention_id: id, effect: "x1", settings: "Master Mix: 7\nVolumeShaper On: 1" });
+    expect(some.ok && some.text).toMatch(/VolumeShaper On: 1\.00\nIt did not take 'Master Mix: 7' \(it goes from 0\.00 to 1\.00\)/);
+    expect(session.song.masterInserts![0]!.pluginParams).toEqual({ "16": 1 });
+    expect(session.song.masterInserts![0]!.pluginBase).toEqual({ "16": 0 });
+    const none = await desk.callAsync("c1", "set_effect", { intervention_id: id, effect: "x1", settings: "Bypass Mode: Hard" });
+    expect(!none.ok && none.error).toMatch(/did not take 'Bypass Mode: Hard' \(it reads 'Soft' now/);
+    expect(session.song.masterInserts![0]!.pluginParams).toEqual({ "16": 1 });
+    ok("end_intervention", { intervention_id: id });
+  });
+
   it("says when the engine cannot give a plugin's parameters", async () => {
     const id = begin("Ozone");
     ok("add_effect", { intervention_id: id, track: "t1", effect: "Ozone 11" });

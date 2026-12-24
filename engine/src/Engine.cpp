@@ -1,5 +1,6 @@
 #include "Engine.h"
 #include "ClipPlayer.h"
+#include "ParamText.h"
 #include "ProAudioThread.h"
 #include "SoundFontSynth.h"
 
@@ -2790,7 +2791,15 @@ juce::String Engine::setParameter (const juce::String& id, int slot, int index, 
     if (! juce::isPositiveAndBelow (index, params.size()))
         return {};
     auto* q = params[index];
-    const float v = text.isNotEmpty() ? q->getValueForText (text) : juce::jlimit (0.0f, 1.0f, value);
+    float v = juce::jlimit (0.0f, 1.0f, value);
+    if (text.isNotEmpty())
+    {
+        // Refused rather than put somewhere it was not asked to be; what it can be goes back instead.
+        const auto read = valueForText (*q, text);
+        if (! read.has_value())
+            return rangeText (*q);
+        v = *read;
+    }
     q->beginChangeGesture();
     q->setValueNotifyingHost (v);
     q->endChangeGesture();
@@ -2815,7 +2824,7 @@ float Engine::parameterValueFor (const juce::String& id, int slot, int index, co
     const auto& params = p->getParameters();
     if (! juce::isPositiveAndBelow (index, params.size()))
         return -1.0f;
-    return juce::jlimit (0.0f, 1.0f, params[index]->getValueForText (text));
+    return valueForText (*params[index], text).value_or (-1.0f);
 }
 
 } // namespace fh
