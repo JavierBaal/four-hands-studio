@@ -224,6 +224,9 @@ public:
         int keyStrip = -1;
         /** What of them makes the key (kKeyVelocity | kKeyExpression by default). */
         int keyFlags = 3;
+        /** FX3: only the notes of this pitch (-1: any), and the curves it draws (time, filter, volume). */
+        int keyNote = -1;
+        std::array<std::vector<CurvePoint>, 3> curves {};
     };
     /** Strip -1 (or kStrips) is the master; kBusChain + n, bus n (F2.2 part D). */
     static constexpr int kMasterChain = kStrips;
@@ -485,6 +488,8 @@ private:
         int flags = 3;
         float level = 0;
         std::vector<float> buffer;
+        /** FX3: when its last notes start, for the curves that start with them. */
+        Onsets onsets;
         void update();
     };
     static constexpr double kKeyAheadSeconds = 0.010;
@@ -751,7 +756,8 @@ private:
     int instrumentLatency (int strip) const;
 
     std::shared_ptr<Insert> findInsert (const juce::String& id) const;
-    void runChain (Chain& chain, float* L, float* R, int n, int worker = 0);
+    /** `before`: how late the sound reaches it, in samples (the instrument, the tracks, the buses). */
+    void runChain (Chain& chain, float* L, float* R, int n, int before, int worker = 0);
     /** Delay lines long enough for the compensation, for every strip in use (message thread). */
     void ensureDelays();
     void timerTick();

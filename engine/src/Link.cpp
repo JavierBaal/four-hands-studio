@@ -807,6 +807,13 @@ juce::var Link::handle (const juce::var& m, Connection& from)
                 spec.keyStrip = c.hasProperty ("keyStrip") ? (int) c["keyStrip"] : -1;
                 // What of its notes makes the key: 1 velocity, 2 expression (CC11), 4 modulation (CC1).
                 spec.keyFlags = c.hasProperty ("keyFlags") ? (int) c["keyFlags"] : 3;
+                // FX3: { keyNote: 36 }, and the curves as rows of [x, y, shape, amount].
+                spec.keyNote = c.hasProperty ("keyNote") ? (int) c["keyNote"] : -1;
+                static const char* modules[] = { "time", "filter", "volume" };
+                for (size_t i = 0; i < spec.curves.size(); ++i)
+                    if (auto* rows = c["curves"][modules[i]].getArray())
+                        for (const auto& row : *rows)
+                            spec.curves[i].push_back ({ (double) row[0], (double) row[1], (CurveShape) juce::jlimit (0, 7, (int) row[2]), (double) row[3] });
                 if (auto* params = c["params"].getDynamicObject())
                     for (const auto& p : params->getProperties())
                         spec.params.push_back ({ p.name.toString(), (double) p.value });

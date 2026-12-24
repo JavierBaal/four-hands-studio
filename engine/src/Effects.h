@@ -8,6 +8,8 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_dsp/juce_dsp.h>
 
+#include "Curve.h"
+
 #include <array>
 #include <atomic>
 #include <memory>
@@ -15,6 +17,69 @@
 
 namespace fh
 {
+/** Parameters by name, set from any thread; `dirty` says the audio thread must read them again. */
+template <size_t N>
+struct Params
+{
+    std::array<const char*, N> names;
+    std::array<std::atomic<double>, N> values;
+    std::atomic<bool> dirty { true };
+
+    Params (std::array<const char*, N> n, std::array<double, N> defaults) : names (n)
+    {
+        for (size_t i = 0; i < N; ++i)
+            values[i].store (defaults[i]);
+    }
+    bool set (const juce::String& id, double v)
+    {
+        for (size_t i = 0; i < N; ++i)
+            if (id == names[i])
+            {
+                values[i].store (v);
+                dirty.store (true);
+                return true;
+            }
+        return false;
+    }
+    double operator[] (size_t i) const { return values[i].load(); }
+};
+
+/** A note that starts, where the engine's clock says it does. */
+struct Onset { juce::int64 at = 0; int pitch = 0; };
+/** The last notes of a strip, oldest first; the ones just ahead too (Engine::fillKeys). */
+struct Onsets
+{
+    static constexpr int kSize = 256;
+    std::array<Onset, kSize> ring {};
+    juce::int64 count = 0;
+    void add (Onset o) { ring[(size_t) (count++ % kSize)] = o; }
+};
+
+/**
+ * FX3: where the song is for what an effect is about to process: its first sample, already less the
+ * latency of everything before it in the chain, so a curve falls on the sound and not on the clock.
+ */
+struct SongClock
+{
+    bool playing = false;
+    /** Quarter notes from the start of the song, how many per sample, and per bar. */
+    double ppq = 0, step = 0, bar = 4;
+    /** The same place in the engine's clock, for the notes. */
+    juce::int64 sample = 0;
+    /** The notes of the track it listens to; null: it follows the song. */
+    const Onsets* onsets = nullptr;
+    /** Only this pitch (-1: any). */
+    int pitch = -1;
+};
+
+/** The curves of the «Curves» effect: time, filter and volume, in that order (CURVE_MODULES). */
+struct CurveSet
+{
+    std::array<Curve, 3> curves;
+    /** Room for the time curve to listen back, made off the audio thread; empty if it has none. */
+    std::array<std::vector<float>, 2> tape;
+};
+
 /** One of Four Hands' own effects. Parameters are set from the message thread (atomics). */
 class OwnEffect
 {
@@ -47,9 +112,15 @@ public:
     virtual std::vector<std::pair<float, float>> takeBandStats() { return {}; }
     /** The song's tempo now (the delay's note values follow it). Audio thread, before process. */
     virtual void setTempo (double /*bpm*/) {}
+    /** FX3: where the song is at the first sample of the next `process`. Audio thread. */
+    virtual void setClock (const SongClock& /*clock*/) {}
+    /** FX3: the curves as the song has them, ready to swap (message thread); null if it has none. */
+    virtual std::unique_ptr<CurveSet> makeCurveSet (const std::array<std::vector<CurvePoint>, 3>& /*points*/) const { return nullptr; }
+    /** FX3: puts them in under the engine's lock; `set` leaves with the old ones. */
+    virtual void swapCurveSet (CurveSet& /*set*/) {}
 };
 
-/** "eq", "compressor", "limiter", "reverb", "delay", "multiband", "width" or "saturation"; null for anything else. */
+/** "eq", "compressor", "limiter", "reverb", "delay", "multiband", "width", "saturation" or "curves"; null for anything else. */
 std::unique_ptr<OwnEffect> makeOwnEffect (const juce::String& kind);
 
 /** What makes the key of a strip whose notes an effect listens to (the consejo, 10/12/2026). */
@@ -68,6 +139,8 @@ struct Insert
     std::atomic<int> keyStrip { -1 };
     /** What of those notes makes the key: kKeyVelocity, kKeyExpression (CC11), kKeyModulation (CC1). */
     std::atomic<int> keyFlags { 3 };
+    /** FX3: only the notes of this pitch start its curves (-1: any). */
+    std::atomic<int> keyNote { -1 };
     std::unique_ptr<juce::DocumentWindow> window;
 
     int latency() const;

@@ -6,6 +6,7 @@
  * All times are integer ticks at PPQ (960 per quarter note); ticks never leave the core.
  */
 import { PPQ } from "./time.js";
+import type { Curves } from "./curves.js";
 
 /** Who decided something. An AI is always identified by its MCP client (e.g. "claude-ai"). */
 export type Authorship = { readonly by: "user" } | { readonly by: "ai"; readonly client: string };
@@ -219,7 +220,7 @@ export interface Bus {
 }
 
 /** An insert effect (F2.2 part C): one of Four Hands' own, or a plugin (VST3). */
-export type InsertKind = "eq" | "compressor" | "limiter" | "reverb" | "delay" | "multiband" | "width" | "saturation" | "plugin";
+export type InsertKind = "eq" | "compressor" | "limiter" | "reverb" | "delay" | "multiband" | "width" | "saturation" | "curves" | "plugin";
 
 export interface Insert {
   /** "x12": never reused in the song. */
@@ -245,12 +246,16 @@ export interface Insert {
    * 4.2): its notes ("notes", a track only) or its sound ("audio"). Compressor, multiband and EQ.
    */
   sidechain?: Sidechain;
+  /** The «Curves» effect: what each of its curves draws (curves.ts). Absent: that part does nothing. */
+  curves?: Curves;
 }
 
 export interface Sidechain {
   /** A track id ("t3") or a bus id ("b2"). */
   from: string;
   by: "notes" | "audio";
+  /** Curves only: just the notes of this pitch (the kick of a drum kit). Absent: any note. */
+  note?: number;
 }
 
 /** A plugin hosted by the engine (VST3). */

@@ -860,6 +860,8 @@ input.inline.fxval.bad { border-color: var(--clip); }
 .fxdyn.delay .fxrow { grid-template-columns: 96px 1fr 156px; }
 .fxrows { display: flex; flex-direction: column; gap: 8px; justify-content: center; min-width: 300px; flex: 1; }
 .fxrow { display: grid; grid-template-columns: 96px 1fr 76px; align-items: center; gap: 10px; }
+.fxrow.curve { grid-template-columns: 96px 1fr; margin-bottom: 4px; }
+.fxdrawn { font-size: 13px; color: var(--text); }
 .fxlabel { font-size: 12px; color: var(--text-2); }
 .fader.fxfader { width: 100%; }
 .fxrow .fxval { justify-self: end; }

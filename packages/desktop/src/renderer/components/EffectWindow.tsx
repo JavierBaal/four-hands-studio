@@ -10,7 +10,7 @@
  * - Limiter: its three parameters and how much it is reducing now.
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { DYNAMIC_BANDS, type Insert, type ParamDef, SIDECHAIN_KINDS, busList, findInsert, insertName, kindName, paramDefs, paramText, paramToUnit, parseParamValue, unitToParam } from "@fourhands/core";
+import { CURVE_MODULES, DYNAMIC_BANDS, curvePreset, pitchName, type Insert, type ParamDef, SIDECHAIN_KINDS, busList, findInsert, insertName, kindName, paramDefs, paramText, paramToUnit, parseParamValue, unitToParam } from "@fourhands/core";
 import { compressorOut, eqResponse, logFreqs } from "../../shared/effect-curves.js";
 import type { AudioLayer } from "../audio-layer.js";
 import { useActions, useApp, useSong } from "../context.js";
@@ -116,6 +116,7 @@ function Window({ audio, insert, target }: { audio: AudioLayer; insert: Insert; 
         {insert.kind === "delay" && <DelayView params={params} onPreview={preview} onCommit={commit} />}
         {insert.kind === "multiband" && <MultibandView audio={audio} id={insert.id} params={params} onPreview={preview} onCommit={commit} />}
         {insert.kind === "width" && <WidthView params={params} onPreview={preview} onCommit={commit} />}
+        {insert.kind === "curves" && <CurvesView insert={insert} params={params} onPreview={preview} onCommit={commit} />}
         {insert.kind === "saturation" && <SaturationView params={params} onPreview={preview} onCommit={commit} />}
       </div>
     </div>
@@ -433,7 +434,7 @@ function EqView({ audio, id, params, onPreview, onCommit }: ViewProps & { audio:
 
   return (
     <div className="fxeq">
-      <div className="fxcurve" title={t("fxEqHint")}>
+      <div className="fxdrawn" title={t("fxEqHint")}>
         <canvas
           ref={canvas}
           style={{ width: EQ_W, height: EQ_H }}
@@ -617,8 +618,8 @@ function DetectorBar({ insert }: { insert: Insert }) {
   const tracks = song.trackOrder.map((id) => song.tracks[id]!).filter((x) => x.id !== own);
   const value = insert.sidechain ? `${insert.sidechain.by}:${insert.sidechain.from}` : "";
   return (
-    <div className="fxdetector" title={t("fxDetectorHint")}>
-      <span className="fxlabel">{t("fxDetector")}</span>
+    <div className="fxdetector" title={t(insert.kind === "curves" ? "fxCurvesStartHint" : "fxDetectorHint")}>
+      <span className="fxlabel">{t(insert.kind === "curves" ? "fxCurvesStart" : "fxDetector")}</span>
       <select
         value={value}
         onChange={(e) => {
@@ -626,7 +627,7 @@ function DetectorBar({ insert }: { insert: Insert }) {
           actions.setEffectSidechain(insert.id, by && from ? { by: by as "notes" | "audio", from } : null);
         }}
       >
-        <option value="">{t("fxDetectorOwn")}</option>
+        <option value="">{t(insert.kind === "curves" ? "fxCurvesSong" : "fxDetectorOwn")}</option>
         <optgroup label={t("fxDetectorNotes")}>
           {tracks.map((x) => (
             <option key={`n${x.id}`} value={`notes:${x.id}`}>
@@ -636,7 +637,7 @@ function DetectorBar({ insert }: { insert: Insert }) {
         </optgroup>
         {/* DI3b (listening to another track's sound) comes later: only notes for now. */}
       </select>
-      {insert.sidechain?.by === "notes" && <span className="fxdetnote">{t("fxDetectorAhead")}</span>}
+      {insert.sidechain?.by === "notes" && <span className="fxdetnote">{insert.sidechain.note === undefined ? t("fxDetectorAhead") : pitchName(insert.sidechain.note)}</span>}
     </div>
   );
 }
@@ -1050,6 +1051,38 @@ function ChoiceRow({ def, value, onCommit }: { def: ParamDef; value: number; onC
 }
 
 /** MA4: saturation, tape or tube, with its curve; drive, tone, mix, output and auto gain. */
+/**
+ * The curves as they are (FX3): what each one draws, how often, and how much of it is heard. The AI
+ * writes them; drawing them here comes with FX4, with its sketch approved first.
+ */
+function CurvesView({ insert, params, onPreview, onCommit }: ViewProps & { insert: Insert }) {
+  const { t, lang } = useApp();
+  const names = { time: t("fxCurvesTime"), filter: t("fxCurvesFilter"), volume: t("fxCurvesVolume") };
+  const drawn = CURVE_MODULES.filter((m) => insert.curves?.[m]);
+  if (drawn.length === 0) return <div className="fxdetnote">{t("fxCurvesNone")}</div>;
+  return (
+    <div className="fxrows">
+      {drawn.map((m) => {
+        const points = insert.curves![m]!;
+        const every = defOf("curves", `${m}Every`);
+        const amount = defOf("curves", `${m}Amount`);
+        return (
+          <div key={m}>
+            <div className="fxrow curve">
+              <span className="fxlabel">{names[m]}</span>
+              <span className="fxdrawn">
+                {curvePreset(m, points, lang) ?? t("fxCurvesOwn").replace("{n}", String(points.length))}
+                <span className="fxlabel"> · {t("fxCurvesEvery")} {paramText(every, params[every.id] ?? every.default, "en").replace(/ (bars?|triplet|dotted)$/, (s) => (lang === "es" ? ({ " bar": " compás", " bars": " compases", " triplet": " tresillo", " dotted": " con puntillo" } as Record<string, string>)[s]! : s))}</span>
+              </span>
+            </div>
+            <ParamRow def={{ ...amount, name: t("fxCurvesAmount") }} value={params[amount.id] ?? amount.default} onPreview={(v) => onPreview({ [amount.id]: v })} onCommit={(v) => onCommit({ [amount.id]: v })} />
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 function SaturationView({ params, onPreview, onCommit }: ViewProps) {
   const { t, lang } = useApp();
   const canvas = useRef<HTMLCanvasElement>(null);

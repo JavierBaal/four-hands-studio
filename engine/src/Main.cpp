@@ -20,6 +20,7 @@
 #include "Effects.h"
 #include "SequencerTest.h"
 #include "ClipTest.h"
+#include "Curves.h"
 #include "ParamText.h"
 #include "ParallelTest.h"
 #include "TruePeak.h"
@@ -1464,6 +1465,8 @@ int selfTest (const juce::String& folder)
         return clips;
     if (const auto text = fh::paramTextSelfTest(); text != 0)
         return text;
+    if (const auto curves = fh::curvesSelfTest(); curves != 0)
+        return curves;
 
     std::cout << "OK" << std::endl;
     return 0;
@@ -1820,6 +1823,14 @@ public:
             const int tracks = i + 1 < args.size() ? args[i + 1].unquoted().getIntValue() : 16;
             const double burn = i + 2 < args.size() ? args[i + 2].unquoted().getDoubleValue() : 500.0;
             setApplicationReturnValue (fh::parallelBench (tracks > 0 ? tracks : 16, burn > 0 ? burn : 500.0));
+            quit();
+            return;
+        }
+        if (args.contains ("--curves-test"))
+        {
+            const auto code = fh::curvesSelfTest();
+            std::cout << (code == 0 ? "OK" : "FAIL") << std::endl;
+            setApplicationReturnValue (code);
             quit();
             return;
         }

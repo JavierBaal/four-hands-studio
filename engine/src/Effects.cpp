@@ -1,4 +1,5 @@
 #include "Effects.h"
+#include "Curves.h"
 #include "GsEffects.h"
 #include "TruePeak.h"
 
@@ -83,33 +84,6 @@ struct Biquad
             data[i] = (float) y;
         }
     }
-};
-
-/** Parameters by name, set from any thread; `dirty` says the audio thread must read them again. */
-template <size_t N>
-struct Params
-{
-    std::array<const char*, N> names;
-    std::array<std::atomic<double>, N> values;
-    std::atomic<bool> dirty { true };
-
-    Params (std::array<const char*, N> n, std::array<double, N> defaults) : names (n)
-    {
-        for (size_t i = 0; i < N; ++i)
-            values[i].store (defaults[i]);
-    }
-    bool set (const juce::String& id, double v)
-    {
-        for (size_t i = 0; i < N; ++i)
-            if (id == names[i])
-            {
-                values[i].store (v);
-                dirty.store (true);
-                return true;
-            }
-        return false;
-    }
-    double operator[] (size_t i) const { return values[i].load(); }
 };
 
 // --- EQ: low cut, low shelf, two bells, high shelf, high cut --------------------------------------
@@ -1255,6 +1229,8 @@ std::unique_ptr<OwnEffect> makeOwnEffect (const juce::String& kind)
         return std::make_unique<Width>();
     if (kind == "saturation")
         return std::make_unique<Saturation>();
+    if (kind == "curves")
+        return makeCurves();
     return nullptr;
 }
 

@@ -53,6 +53,16 @@ A static mix is a still photograph. With `automate`, a volume, a balance, a send
 - **The fader of an automated volume or send moves the whole curve** (set_mix does that too, and says so). An automated balance or effect parameter changes only with `automate`.
 - Say what you automated and why, in a line each: the user will see the lanes in the arrangement and hear them with Con / Sin.
 
+## Movement: curves
+
+For electronic music, and for any part that should breathe with the beat, the `curves` effect draws movement: pumping, gates, filter sweeps, repeats, half-time, tape stops. The curve is text you write and read (`add_effect` explains it), and it repeats on the grid by itself: never build a gate or a pump out of automation points.
+
+- **Pumping** on the bass and the pads, not on the drums: `Volume curve: pump`, `Volume every: 1/4`, amount 40 to 70 % for something felt, 100 % for something heard. If the kick does not fall on every beat, `Listen to: Drums, note 36` follows the real kick.
+- **Two scales make it alive.** The curve moves fast; automation moves the curve: a gate whose amount grows over eight bars, then `Volume every` from 1/8 to 1/16 to 1/32 in the last two.
+- **Transitions in one place:** a tape stop or a repeat goes on the group or the Master with its amount at 0, automated to 100 only in its bar (`'16 100'`). Once in a while: every eight or sixteen bars, not every four.
+- **Silence is a transition too.** An eighth or a quarter of nothing before the drop often does more than an effect.
+- **Check it** with `analyze_mix` (render: true) in those bars with the effect on and bypassed: a pump that takes more than 4 dB off the loudness is eating the track. You measure it; the user hears whether it grooves.
+
 ## When a change does not show
 
 - **"I changed the velocity and nothing changed":** first suspect a compressor on the track (set its ratio to 1:1 or bypass it); then the library (many respond to velocity mostly above v80, some barely at all: use CC11). The `sample-libraries` skill has the test.

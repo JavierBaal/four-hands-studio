@@ -5,7 +5,7 @@
  * Volume is CC7 (`round(volume × 127)`), and the General MIDI curve for CC7 is
  * 40 · log10(cc / 127) dB, so 0.8 (CC 102) is −3.8 dB and 1 is 0 dB. Values above 0 dB do not exist.
  */
-import { type Song, type Track, busList, processingOrder } from "@fourhands/core";
+import { CURVE_MODULES, type Curves, type Song, type Track, busList, curveRows, processingOrder } from "@fourhands/core";
 import type { Lang } from "./i18n.js";
 
 /** Lowest dB that still means a sound (CC7 = 1). Below it, silence. */
@@ -369,6 +369,10 @@ export interface EngineInsert {
   keyStrip?: number;
   /** What of them makes the key: 1 velocity, 2 expression (CC11), 4 modulation (CC1). */
   keyFlags?: number;
+  /** FX3: only its notes of this pitch start the curves. */
+  keyNote?: number;
+  /** FX3: the curves it draws, as rows of [x, y, shape, amount] (core curveRows). */
+  curves?: Partial<Record<keyof Curves, number[][]>>;
 }
 
 /** A key's source: its strip, and what of its notes makes the key (keyFlags). */
@@ -392,7 +396,7 @@ export function keyFlagsFor(card: { velocity: { state: string }; expression: { s
  * listens to (DI3); without it, or for a track with no strip, the effect listens to its own input.
  */
 export function engineChain(
-  inserts: ReadonlyArray<{ id: string; kind: string; bypass?: boolean; params?: Record<string, number>; plugin?: { id: string }; sidechain?: { from: string; by: string } }>,
+  inserts: ReadonlyArray<{ id: string; kind: string; bypass?: boolean; params?: Record<string, number>; plugin?: { id: string }; sidechain?: { from: string; by: string; note?: number }; curves?: Curves }>,
   keyOf?: (trackId: string) => KeySource | undefined,
 ): EngineInsert[] {
   return inserts.map((x) => {
@@ -403,7 +407,12 @@ export function engineChain(
       if (key !== undefined) {
         link.keyStrip = key.strip;
         link.keyFlags = key.flags;
+        if (x.sidechain.note !== undefined) link.keyNote = x.sidechain.note;
       }
+    }
+    if (x.curves) {
+      link.curves = {};
+      for (const m of CURVE_MODULES) if (x.curves[m]) link.curves[m] = curveRows(x.curves[m]!);
     }
     return link;
   });

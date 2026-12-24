@@ -5,6 +5,7 @@
  * the earlier version and passes both.
  */
 import { busList } from "./buses.js";
+import { CURVE_MODULES, curvePreset, curvePointsText } from "./curves.js";
 import { insertName, paramDefs, paramText } from "./effects.js";
 import type { HistoryEntry } from "./document.js";
 import { type Authorship, type Insert, type Note, type Send, type Song, bpm, orderedSections, orderedTracks } from "./model.js";
@@ -275,6 +276,11 @@ function chainChanges(before: readonly Insert[], after: readonly Insert[]): stri
       const b = x.params?.[def.id] ?? def.default;
       if (a !== b) d.push(`${def.name.toLowerCase()} ${paramText(def, a)} → ${paramText(def, b)}`);
     }
+    for (const module of CURVE_MODULES) {
+      const [a, b] = [was.curves?.[module], x.curves?.[module]].map((c) => (c ? (curvePreset(module, c) ?? `[${curvePointsText(c)}]`) : "none"));
+      if (a !== b) d.push(`${module} curve ${a} → ${b}`);
+    }
+    if (JSON.stringify(was.sidechain) !== JSON.stringify(x.sidechain)) d.push(x.sidechain ? `listens to the notes of ${x.sidechain.from}` : "listens to its own sound");
     if (d.length) out.push(`${name} ${d.join(", ")}`);
   }
   for (const x of before) if (!after.some((y) => y.id === x.id)) out.push(`− ${insertName(x)} (${x.id})`);

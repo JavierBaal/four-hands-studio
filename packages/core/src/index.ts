@@ -3,6 +3,7 @@ export * from "./model.js";
 export * from "./tempo.js";
 export * from "./document.js";
 export * from "./commands.js";
+export * from "./curves.js";
 export * from "./effects.js";
 export * from "./buses.js";
 export * from "./automation.js";

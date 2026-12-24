@@ -559,6 +559,9 @@ void Engine::panic()
 {
     const juce::SpinLock::ScopedLockType sl (lock);
     pending.clear();
+    // FX3: a curve that starts with a note waits for the next one.
+    for (auto& [strip, key] : keys)
+        key.onsets = {};
     const auto now = position.load();
     // Lanes keep the value they have now; Four Hands sends their points again when it plays.
     freezeLanes (now);
@@ -908,7 +911,7 @@ void Engine::process (float* const* outputs, int numOutputs, int numSamples)
     else
         mixLegacy (inUse, numSamples);
     if (auto* mc = chains[(size_t) kMasterChain].get(); mc != nullptr && ! mc->inserts.empty())
-        runChain (*mc, master.getWritePointer (0), master.getWritePointer (1), numSamples);
+        runChain (*mc, master.getWritePointer (0), master.getWritePointer (1), numSamples, comp + (r != nullptr ? r->masterInDelay : 0));
     if (masterLane >= 0)
         faderAt (master.getWritePointer (0), master.getWritePointer (1), numSamples, start, 1.0, 0.0, masterLane, -1);
     else if (const auto mg = (float) masterGain.load(); mg != 1.0f)
@@ -2249,6 +2252,7 @@ void Engine::fillKeys (juce::int64 start, int numSamples)
         int kind; // 0 note, 11 expression, 1 modulation
         int number;
         int value;
+        juce::int64 at;
     };
     std::vector<Change> changes;
     for (auto& e : pending)
@@ -2266,9 +2270,9 @@ void Engine::fillKeys (juce::int64 start, int numSamples)
         e.keyed = true;
         const int offset = (int) juce::jlimit<juce::int64> (0, numSamples - 1, e.at - ahead - start);
         if (note)
-            changes.push_back ({ offset, strip, 0, m.getNoteNumber(), m.isNoteOn() ? m.getVelocity() : 0 });
+            changes.push_back ({ offset, strip, 0, m.getNoteNumber(), m.isNoteOn() ? m.getVelocity() : 0, e.at });
         else
-            changes.push_back ({ offset, strip, m.getControllerNumber(), 0, m.getControllerValue() });
+            changes.push_back ({ offset, strip, m.getControllerNumber(), 0, m.getControllerValue(), e.at });
     }
     std::stable_sort (changes.begin(), changes.end(), [] (const Change& a, const Change& b) { return a.offset < b.offset; });
     for (auto& [strip, k] : keys)
@@ -2283,7 +2287,11 @@ void Engine::fillKeys (juce::int64 start, int numSamples)
             std::fill (k.buffer.begin() + at, k.buffer.begin() + c.offset, k.level);
             at = c.offset;
             if (c.kind == 0)
+            {
                 k.held[(size_t) (c.number & 127)] = (juce::uint8) c.value;
+                if (c.value > 0)
+                    k.onsets.add ({ c.at, c.number });
+            }
             else if (c.kind == 11)
                 k.expression = c.value;
             else
@@ -2347,7 +2355,7 @@ void Engine::chainJob (void* context, int index, int worker)
     float* R = e.stripPtrs[2 * ch + 1];
     auto* chain = e.chains[(size_t) ch].get();
     if (chain != nullptr && ! chain->inserts.empty())
-        e.runChain (*chain, L, R, numSamples, worker);
+        e.runChain (*chain, L, R, numSamples, e.stripLatency[(size_t) ch].load() - chain->latency, worker);
     // P4: the instrument's latency counts too (docs/audio-engine.md, 14).
     const int own = e.stripLatency[(size_t) ch].load();
     if (const int comp = e.maxLatency.load(); comp > own)
@@ -2364,17 +2372,32 @@ void Engine::busChainJob (void* context, int index, int worker)
     const int b = e.jobBuses[(size_t) index];
     float* const* ptrs = e.busPtrs;
     if (auto* chain = e.chains[(size_t) (kBusChain + b)].get(); chain != nullptr && ! chain->inserts.empty())
-        e.runChain (*chain, ptrs[2 * b], ptrs[2 * b + 1], e.jobSamples, worker);
+        e.runChain (*chain, ptrs[2 * b], ptrs[2 * b + 1], e.jobSamples, e.maxLatency.load() + e.routing->busInDelay[(size_t) b], worker);
 }
 
-void Engine::runChain (Chain& chain, float* L, float* R, int n, int worker)
+void Engine::runChain (Chain& chain, float* L, float* R, int n, int before, int worker)
 {
     auto& scratch = scratches[(size_t) worker];
     auto& noMidi = noMidis[(size_t) worker];
     // The song's tempo, for the delay's note values (120 until Four Hands sends the transport).
     const double bpm = transport.info.getBpm().orFallback (120.0);
+    // FX3: where the song is, for the curves.
+    SongClock clock;
+    clock.playing = transport.info.getIsPlaying();
+    clock.step = bpm / 60.0 / sampleRate;
+    clock.ppq = transport.info.getPpqPosition().orFallback (0.0) - before * clock.step;
+    if (const auto meter = transport.info.getTimeSignature())
+        clock.bar = meter->numerator * 4.0 / juce::jmax (1, meter->denominator);
+    clock.sample = position.load() - before;
+    auto later = [] (SongClock c, int samples) {
+        c.ppq += samples * c.step;
+        c.sample += samples;
+        return c;
+    };
     for (auto& x : chain.inserts)
     {
+        const auto here = clock;
+        clock = later (clock, -x->latency()); // what comes after it hears the song this much later
         const bool off = x->bypass.load();
         if (x->own != nullptr)
         {
@@ -2387,9 +2410,13 @@ void Engine::runChain (Chain& chain, float* L, float* R, int n, int worker)
             const int keyStrip = x->keyStrip.load();
             const auto key = keyStrip >= 0 ? keys.find (keyStrip) : keys.end();
             const float* keyBuffer = key != keys.end() && (int) key->second.buffer.size() >= n ? key->second.buffer.data() : nullptr;
+            auto song = here;
+            song.onsets = key != keys.end() ? &key->second.onsets : nullptr;
+            song.pitch = x->keyNote.load();
             if (! automated)
             {
                 x->own->setKey (keyBuffer);
+                x->own->setClock (song);
                 x->own->process (L, R, n, off);
                 continue;
             }
@@ -2401,6 +2428,7 @@ void Engine::runChain (Chain& chain, float* L, float* R, int n, int worker)
                     if (const auto& lane = lanes[(size_t) l]; lane.target.id == x->id && lane.target.name.isNotEmpty())
                         x->own->setParam (lane.target.name, lane.valueAt (start + i));
                 x->own->setKey (keyBuffer != nullptr ? keyBuffer + i : nullptr);
+                x->own->setClock (later (song, i));
                 x->own->process (L + i, R + i, m, off);
             }
             continue;
@@ -2449,6 +2477,7 @@ std::vector<std::pair<juce::String, juce::String>> Engine::setChain (int strip, 
     auto before = chains[(size_t) index];
     auto next = std::make_shared<Chain>();
     int channels = 2;
+    std::vector<std::pair<OwnEffect*, std::unique_ptr<CurveSet>>> drawn;
     for (const auto& spec : specs)
     {
         std::shared_ptr<Insert> x;
@@ -2502,6 +2531,11 @@ std::vector<std::pair<juce::String, juce::String>> Engine::setChain (int strip, 
         x->bypass.store (spec.bypass);
         x->keyStrip.store (juce::isPositiveAndBelow (spec.keyStrip, kStrips) ? spec.keyStrip : -1);
         x->keyFlags.store (spec.keyFlags & 7);
+        x->keyNote.store (spec.keyNote);
+        // FX3: its curves go in under the lock, with the chain.
+        if (x->own != nullptr)
+            if (auto set = x->own->makeCurveSet (spec.curves))
+                drawn.emplace_back (x->own.get(), std::move (set));
         if (x->own != nullptr)
             for (const auto& [name, value] : spec.params)
                 x->own->setParam (name, value);
@@ -2536,6 +2570,8 @@ std::vector<std::pair<juce::String, juce::String>> Engine::setChain (int strip, 
             std::swap (delays[(size_t) s], line);
         chains[(size_t) index] = next->inserts.empty() ? nullptr : next;
         maxLatency.store (most);
+        for (auto& [own, set] : drawn)
+            own->swapCurveSet (*set);
         // DI3: the strips some effect listens to, each with its key (kept if it was already there).
         std::map<int, KeySource> nextKeys;
         for (const auto& c : chains)
