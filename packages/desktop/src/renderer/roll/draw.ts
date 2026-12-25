@@ -125,6 +125,8 @@ export interface NotesLayer {
   /** Pitch classes to highlight, or null for the piano's white and black rows. */
   scale: ReadonlySet<number> | null;
   names: NoteNames;
+  /** A kit whose keys have names (FX2): what a note says inside, instead of its pitch. */
+  keyName?: ((pitch: number) => string | undefined) | undefined;
   song: Song;
   /** Time selection band, if any. */
   band: { start: number; end: number } | null;
@@ -244,7 +246,7 @@ export function drawNotes(s: Surface, v: RollView, layer: NotesLayer): void {
       ctx.rect(x, y + 1, w - 2, M.note);
       ctx.clip();
       ctx.fillStyle = T.textOnLight;
-      ctx.fillText(noteName(note.pitch, layer.names, keyAt(layer.song, note.start)), x + 4, y + 1 + M.note / 2);
+      ctx.fillText(layer.keyName?.(note.pitch) ?? noteName(note.pitch, layer.names, keyAt(layer.song, note.start)), x + 4, y + 1 + M.note / 2);
       ctx.restore();
     }
     if (layer.selected.has(note.id)) {
@@ -944,7 +946,7 @@ export function drawAutomationRows(
       ctx.font = `10px ${FONT.mono}`;
       ctx.textAlign = "right";
       ctx.textBaseline = "middle";
-      for (const m of scaleMarks(song, row.key, layout.lang)) {
+      for (const m of scaleMarks(song, row.key, layout.lang, row.owner)) {
         const y = Math.round(Y(m.value)) + 0.5;
         ctx.fillStyle = T.lineSoft;
         ctx.fillRect(0, y, width, 1);

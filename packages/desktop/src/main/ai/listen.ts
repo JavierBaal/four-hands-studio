@@ -122,7 +122,7 @@ export function mixReport(song: Song, ctx: AnalysisContext | null, options: MixR
         .map((sec) => {
           const a = laneValueAt(lane.points, barStart(song.meter, sec.startBar), base);
           const b = laneValueAt(lane.points, barStart(song.meter, sec.endBar + 1) - 1, base);
-          const t = (v: number) => laneValueText(song, key, v);
+          const t = (v: number) => laneValueText(song, key, v, "en", owner);
           return `${sec.name} ${a === b ? t(a) : `${t(a)}→${t(b)}`}`;
         })
         .join(", ");

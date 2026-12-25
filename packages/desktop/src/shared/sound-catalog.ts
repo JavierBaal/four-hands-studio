@@ -7,6 +7,7 @@ import type { EnginePlugin } from "./engine.js";
 import type { Lang } from "./i18n.js";
 import { PALETTE, type PaletteItem, paletteName } from "./instruments.js";
 import type { BankPreset } from "./soundbank-info.js";
+import { TRANSITIONS_INSTRUMENT, transitionsName } from "./transitions.js";
 
 export const CATEGORIES = ["keys", "strings", "winds", "brass", "perc", "synths", "samplers", "ideas", "other"] as const;
 export type SoundCategory = (typeof CATEGORIES)[number];
@@ -108,6 +109,8 @@ export interface CatalogInput {
   plugins: EnginePlugin[];
   prefs: SoundPrefs;
   builtInLabel: string;
+  /** The audio engine is there: Four Hands' own instruments play in it (FX2). */
+  engine?: boolean;
 }
 
 export function buildCatalog(input: CatalogInput): SoundItem[] {
@@ -118,6 +121,11 @@ export function buildCatalog(input: CatalogInput): SoundItem[] {
       const key = builtinKey(item);
       items.push({ key, name: paletteName(item, input.lang), source: input.builtInLabel, origin: "builtin", category: moved[key] ?? builtinCategory(g.en, item), target: { kind: "default", item } });
     }
+  }
+  // FX2: its own instrument, chosen as a plugin is but one of Four Hands' sounds.
+  if (input.engine) {
+    const key = pluginKey(TRANSITIONS_INSTRUMENT.id);
+    items.push({ key, name: transitionsName(input.lang), source: input.builtInLabel, origin: "builtin", category: moved[key] ?? "synths", target: { kind: "plugin", plugin: TRANSITIONS_INSTRUMENT } });
   }
   for (const bank of input.banks) {
     for (const preset of bank.presets) {

@@ -4,7 +4,7 @@
  * two song ticks. Playback (audio/player.ts) sends them window by window with the notes; an export
  * or a measure (audio/export-plan.ts) sends them all at once. Both go through here, so they agree.
  */
-import { type AutoPoint, type AutomationOwner, type Song, SILENCE_DB, findInsert, laneValueAt, lanesOf, parseLaneKey, paramDefs } from "@fourhands/core";
+import { type AutoPoint, type AutomationOwner, type Song, SILENCE_DB, findInsert, isTransitions, laneValueAt, lanesOf, parseLaneKey, paramDefs } from "@fourhands/core";
 import type { EngineAutomationTarget } from "./engine.js";
 import { volumeToDb } from "./mix.js";
 
@@ -139,8 +139,10 @@ export function automationSignature(song: Song): string {
  * bars it writes (the fader in dB, the balance, a send in dB, an effect's setting).
  */
 export function staticValue(song: Song, owner: AutomationOwner, key: string): number {
+  const track = song.tracks[owner];
+  // FX2: Four Hands' transitions are as designed half way.
+  if (isTransitions(track) && parseLaneKey(key)?.kind === "instrument") return 0.5;
   const ref = laneRef(song, owner, key, { stripOf: () => 0, busIndex: () => 0 });
   if (ref) return ref.base;
-  const track = song.tracks[owner];
   return track && key === "vol" ? faderDb(track.volume) : track && key === "pan" ? track.pan : 0;
 }

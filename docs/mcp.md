@@ -183,7 +183,7 @@ All need `intervention_id`.
 
 | Tool | What it does |
 |---|---|
-| `add_track` / `update_track` | Creates a track, or changes its name, instrument, sound (built-in, a user bank or `plugin / <name>`), volume, pan, mute or colour |
+| `add_track` / `update_track` | Creates a track, or changes its name, instrument, sound (built-in, a user bank, `plugin / <name>` or, tools version 39, 24/12/2026, `Transitions`: Four Hands' own kit of risers, impacts and sweeps; docs/audio-engine.md, 20.2), volume, pan, mute or colour |
 | `move_track` | Reorders a track |
 | `remove_track` | Removes a track and its notes (destructive; only when the user asks or agrees) |
 | `set_mix` | Volume, pan, mute, output and sends of several tracks and buses, and the master volume, in one step. On an automated volume or send it moves the whole curve by the difference (ESTUDIO_AUTOMATIZACION.md, A6) and says so; an automated balance is refused (change it with `automate`) |

@@ -22,6 +22,7 @@
  * Muted tracks are left out of what is heard (1, 2, 5). Percussion (channel 10) is left out of
  * pitch checks (1, 2, 6, 7, 8).
  */
+import { isKit } from "./transitions.js";
 import { type KeySignature, type Note, type Song, barAt, barStart, barTicks, beatTicks, notesOf } from "./model.js";
 import { keyAt, secondsAt, steadyTempo } from "./tempo.js";
 import { barHarmony, pitchName } from "./compact.js";
@@ -85,7 +86,7 @@ const MAX_LINES_PER_CHECK = 8;
 const TAIL = PPQ / 8;
 const MAX_IDS = 4;
 
-const isDrums = (song: Song, trackId: string) => song.tracks[trackId]?.channel === 9;
+const isDrums = (song: Song, trackId: string) => isKit(song.tracks[trackId]);
 
 // ---------------------------------------------------------------------------
 // Helpers

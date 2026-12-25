@@ -3,7 +3,7 @@
  * sections, chords and annotations. Every action is one command list (one undo step) with its
  * sentence in the history. Also holds which field is being typed into (one at a time).
  */
-import { BUS_NAME_MAX, EFFECT_NAME_MAX, type InsertSpec, type Sidechain, OWN_EFFECTS, OWN_KINDS, busList, findInsert, insertName, kindName, paramDefs, parseParamValue, reaches } from "@fourhands/core";
+import { TRANSITIONS_PLUGIN, TRANSITIONS_TUNE, isTransitions, BUS_NAME_MAX, EFFECT_NAME_MAX, type InsertSpec, type Sidechain, OWN_EFFECTS, OWN_KINDS, busList, findInsert, insertName, kindName, paramDefs, parseParamValue, reaches } from "@fourhands/core";
 import {
   type CommandData,
   type KeySignature,
@@ -34,6 +34,7 @@ import type { BankPreset } from "../shared/soundbank-info.js";
 import type { Lang, Strings, Translate } from "../shared/i18n.js";
 import { activeTrack } from "./context.js";
 import type { Editor, MenuItem } from "./editor.js";
+import { TRANSITION_CONTROLS, transitionsName } from "../shared/transitions.js";
 import { PALETTE, type PaletteItem, instrumentName, paletteName } from "../shared/instruments.js";
 import { barRange, keyName } from "./music.js";
 import { type ClipFile, type ClipFit, type ClipShaping, MidiFileError, type Part, REPEAT_MAX, clipName, isAudioTrack, midiFragment, partAt, trackParts } from "@fourhands/core";
@@ -774,7 +775,7 @@ export class SongActions {
     if (!track) return;
     this.audio?.retryPlugin(track.id, plugin.id);
     if (track.output === "plugin" && track.plugin?.id === plugin.id) return;
-    void this.run(this.h("hOutputPlugin", { name: track.name, plugin: plugin.name }), [
+    void this.run(this.h("hOutputPlugin", { name: track.name, plugin: plugin.id === TRANSITIONS_PLUGIN.id ? transitionsName(this.lang) : plugin.name }), [
       { type: "updateTrack", id, changes: { output: "plugin", plugin: { id: plugin.id, name: plugin.name } } },
     ]);
   }
@@ -1035,14 +1036,22 @@ export class SongActions {
       items.push({ separator: true }, { label: insertName(x2, this.lang), header: true });
       for (const d of paramDefs(x2.kind)) add(`fx:${x2.id}:${d.id}`, d.name);
     }
-    if (chain.some((x2) => x2.kind === "plugin") || this.song.tracks[owner]?.output === "plugin") items.push({ separator: true }, { label: t("autoPluginsAsk"), disabled: true });
+    const own = isTransitions(this.song.tracks[owner]);
+    if (own) {
+      items.push({ separator: true }, { label: transitionsName(this.lang), header: true });
+      TRANSITION_CONTROLS.forEach((name, i) => {
+        if (!lanes[`inst:#${i}`]) items.push({ label: name, run: () => (this.editor.closeMenus(), this.startLane(owner, `inst:#${i}`, name)) });
+      });
+    }
+    if (chain.some((x2) => x2.kind === "plugin") || (this.song.tracks[owner]?.output === "plugin" && !own)) items.push({ separator: true }, { label: t("autoPluginsAsk"), disabled: true });
     if (items.length === 1) items.push({ label: t("autoNothingLeft"), disabled: true });
     this.editor.openMenu(x, y, items);
   }
 
-  private startLane(owner: string, key: string): void {
+  /** `name`: a control of an instrument, as the lane keeps it. */
+  private startLane(owner: string, key: string, name?: string): void {
     const base = staticValue(this.song, owner, key);
-    void this.run(this.h("hAutoStart", { name: this.chainLabel(owner), what: this.laneWhat(owner, key) }), [{ type: "setAutomation", owner, key, points: [{ tick: 0, value: base }] }]);
+    void this.run(this.h("hAutoStart", { name: this.chainLabel(owner), what: name ?? this.laneWhat(owner, key) }), [{ type: "setAutomation", owner, key, points: [{ tick: 0, value: base }], ...(name ? { name } : {}) }]);
     this.openLanes(owner);
   }
 
@@ -1066,7 +1075,7 @@ export class SongActions {
   }
 
   /** A value typed for a point, in the lane's units ("-6", "-6 dB", "L30", "2,5 kHz"). Null if it does not read. */
-  parseLaneValue(_owner: string, key: string, text: string): number | null {
+  parseLaneValue(owner: string, key: string, text: string): number | null {
     const k = parseLaneKey(key);
     if (!k) return null;
     if (k.kind === "vol" || k.kind === "send") {
@@ -1079,6 +1088,10 @@ export class SongActions {
       const found = findInsert(this.song, k.insert);
       const def = found && found.insert.kind !== "plugin" ? paramDefs(found.insert.kind).find((d) => d.id === k.param) : undefined;
       return def ? parseParamValue(def, text) : null;
+    }
+    if (k.kind === "instrument" && k.index === TRANSITIONS_TUNE && isTransitions(this.song.tracks[owner])) {
+      const st = Number(text.replace(/st$/i, "").replace("−", "-").replace(",", "."));
+      return Number.isFinite(st) ? Math.max(0, Math.min(1, (st + 12) / 24)) : null;
     }
     const n = Number(text.replace(",", ".").replace("%", ""));
     return Number.isFinite(n) ? Math.max(0, Math.min(1, text.includes("%") ? n / 100 : n)) : null;
@@ -1483,6 +1496,7 @@ export class SongActions {
 
   /** What sounds on a track, for its header, its card and the toolbar: the plugin, the bank preset or the instrument. */
   soundLabel(track: Track): string {
+    if (isTransitions(track)) return transitionsName(this.lang);
     if (track.output === "plugin" && track.plugin) return track.plugin.name;
     return this.instrumentLabel(track);
   }
@@ -1490,6 +1504,7 @@ export class SongActions {
   /** Where the sound comes from (its icon): Four Hands's own, a bank of yours, a plugin, or your DAW. */
   soundOrigin(track: Track): "builtin" | "bank" | "plugin" | "daw" {
     if (track.output === "external") return "daw";
+    if (isTransitions(track)) return "builtin";
     if (track.output === "plugin" && track.plugin) return "plugin";
     return track.sound ? "bank" : "builtin";
   }
@@ -1602,6 +1617,8 @@ export class SongActions {
     if (problem && problem.name === plugin.name && !this.audio?.pluginReady(track.id, plugin.id)) {
       return [{ label: `${this.t("pluginLoadFailed", { plugin: plugin.name })}: ${problem.error}`, disabled: true }];
     }
+    // Four Hands' transitions have no window: their keys say what they are, and "Automate" moves them.
+    if (isTransitions(track)) return [];
     return [
       {
         label: this.t("trackMenuPluginWindow", { plugin: plugin.name }),

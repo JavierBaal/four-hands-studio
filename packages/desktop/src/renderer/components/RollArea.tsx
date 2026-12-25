@@ -3,8 +3,9 @@
  * items 4–6). Draws, and passes the pointer to the Editor (editor.ts).
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { CURVE_DEFAULT, type Note, type Song, barAt, isAudioTrack, keyAt, orderedTracks, trackParts } from "@fourhands/core";
+import { CURVE_DEFAULT, type Note, type Song, barAt, isAudioTrack, isTransitions, keyAt, orderedTracks, trackParts } from "@fourhands/core";
 import { activeTrack, notesByTrack, trackColors, useApp, useSize, useSong, useView } from "../context.js";
+import { transitionName, transitionsKeyboard } from "../../shared/transitions.js";
 import { durationName, noteName, scalePitchClasses } from "../music.js";
 import { hitTest } from "../roll/edit.js";
 import { drawClipWave, drawCurve, drawGrid, drawKeyboard, drawNotes, drawPartEdges, drawPedal, drawStroke, drawVelocity, prepare } from "../roll/draw.js";
@@ -38,7 +39,7 @@ function local(e: { clientX: number; clientY: number; currentTarget: Element }):
 const mods = (e: { shiftKey: boolean; altKey: boolean; ctrlKey: boolean; metaKey: boolean }) => ({ shift: e.shiftKey, alt: e.altKey, mod: modKey(e) });
 
 export function RollArea({ v, editor, audio, playhead, onResize, onWheel, onKeyPress }: RollAreaProps) {
-  const { t, replica } = useApp();
+  const { t, lang, replica } = useApp();
   // H3.2: a label over the note under the mouse (pitch, velocity, length), after a short pause.
   const [hover, setHover] = useState<{ id: string; x: number; y: number } | null>(null);
   const hoverTimer = useRef(0);
@@ -129,7 +130,7 @@ export function RollArea({ v, editor, audio, playhead, onResize, onWheel, onKeyP
     let frame = 0;
     const draw = () => {
       const keys = keysRef.current && prepare(keysRef.current);
-      if (keys) drawKeyboard(keys, v, view.noteNames, track?.output === "plugin" ? audio.libraryCard(track.library?.id) : undefined);
+      if (keys) drawKeyboard(keys, v, view.noteNames, isTransitions(track) ? transitionsKeyboard(lang) : track?.output === "plugin" ? audio.libraryCard(track.library?.id) : undefined);
       const notes = notesRef.current && prepare(notesRef.current);
       const now = performance.now();
       const fresh = new Map<string, number>();
@@ -152,6 +153,7 @@ export function RollArea({ v, editor, audio, playhead, onResize, onWheel, onKeyP
           offColor: track ? colors.get(track.id) : undefined,
           scale: null,
           names: view.noteNames,
+          keyName: isTransitions(track) ? (pitch) => transitionName(pitch, lang) : undefined,
           song,
           band: null,
           playhead,
@@ -403,7 +405,8 @@ function NoteLabel({ note, x, y, width }: { note: Note | undefined; x: number; y
   const view = useView();
   const song = useSong();
   if (!note) return null;
-  const parts = [noteName(note.pitch, view.noteNames, keyAt(song, note.start)), `${t("velocity").toLowerCase()} ${note.velocity}`, durationName(note.duration, lang)];
+  const kit = isTransitions(song.tracks[note.trackId]) ? transitionName(note.pitch, lang) : undefined;
+  const parts = [kit ?? noteName(note.pitch, view.noteNames, keyAt(song, note.start)), `${t("velocity").toLowerCase()} ${note.velocity}`, durationName(note.duration, lang)];
   return (
     <div className="notetip" role="tooltip" style={x > width - 240 ? { right: width - x + 12, top: Math.max(4, y - 30) } : { left: x + 12, top: Math.max(4, y - 30) }}>
       {parts.join(" · ")}

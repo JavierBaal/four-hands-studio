@@ -3,7 +3,8 @@
  * The layout follows the approved sketches; below 1000 px of width the compact layout applies.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { type Note, trackParts } from "@fourhands/core";
+import { type Note, isTransitions, trackParts } from "@fourhands/core";
+import { transitionsKeyboard } from "../shared/transitions.js";
 import { Rail } from "./components/ActivityPanel.js";
 import { SidePanel } from "./components/SidePanel.js";
 import { AiCompareBar, AiProposalBar, AiWritingBar } from "./components/AiPresence.js";
@@ -78,7 +79,8 @@ export function App({ audio, onEditor }: AppProps) {
     view.set({ centredTrack: track.id });
     const notes = notesByTrack(song).get(track.id) ?? [];
     if (notes.length === 0) {
-      view.set({ scrollY: centerOnPitches(rollView, 60, 72) });
+      const keys = isTransitions(track) ? transitionsKeyboard("en").range : { low: 60, high: 72 };
+      view.set({ scrollY: centerOnPitches(rollView, keys.low, keys.high) });
       return;
     }
     const pitches = notes.map((n: Note) => n.pitch);

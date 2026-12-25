@@ -5,6 +5,7 @@
  * on the beat, the contour of the top line, dynamics, and who wrote it; plus the written chords.
  * Describes; does not judge.
  */
+import { isKit } from "./transitions.js";
 import { type Song, barStart, beatTicks, orderedSections, orderedTracks } from "./model.js";
 import { formatDuration, formatPosition, nominalDuration, pitchName } from "./compact.js";
 import { barsLabel, songBars } from "./notation.js";
@@ -103,7 +104,7 @@ export function summaryText(song: Song, options: SummaryOptions = {}): string {
         continue;
       }
       const parts: string[] = [`${notes.length} (${Math.round((notes.length / nBars) * 10) / 10})`];
-      const drums = t.channel === 9;
+      const drums = isKit(t);
       if (!drums) {
         const pitches = notes.map((n) => n.pitch).sort((x, y) => x - y);
         const lo = pitches[0]!;

@@ -8,7 +8,7 @@
  * - "Añadir pista" under the headers opens the instrument palette.
  */
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { type Part, type Song, barStart, barTicks, bpmAt, clipShape, clipTickAt, clipWarp, isAudioTrack, orderedSections, orderedTracks, partAt, partNotes, repeatShifts, trackParts } from "@fourhands/core";
+import { type Part, type Song, barStart, barTicks, bpmAt, clipShape, clipTickAt, clipWarp, isAudioTrack, isTransitions, orderedSections, orderedTracks, partAt, partNotes, repeatShifts, trackParts } from "@fourhands/core";
 import type { PartsView } from "../roll/draw.js";
 import { activeTrack, notesByTrack, trackColors, useActions, useApp, useSize, useSong, useView } from "../context.js";
 import { arrangementTotal, drawArrangement, drawArrangementViewport, drawAutomationRows, prepare, waveBox } from "../roll/draw.js";
@@ -550,7 +550,7 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
       h,
     };
   };
-  const showValue = (row: { key: string }, x: number, y: number, value: number) => setValueTip({ x, y: y - scrollTop, text: laneValueText(song, row.key, value, lang) });
+  const showValue = (row: { owner: string; key: string }, x: number, y: number, value: number) => setValueTip({ x, y: y - scrollTop, text: laneValueText(song, row.key, value, lang, row.owner) });
 
   /** Arrow: move a point or add one; pencil (or Ctrl): draw; eraser: remove points. */
   const laneDown = (e: React.PointerEvent<HTMLCanvasElement>, row: { owner: string; key: string; y: number; h: number }, rect: DOMRect) => {
@@ -832,7 +832,7 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
                   )}
                   <AutoBadge owner={tr.id} count={Object.keys(lanesOf(song, tr.id)).length} open={opened.has(tr.id)} onToggle={toggleOpen} />
                   <span className="ms">
-                    {tr.output === "plugin" && tr.plugin && audio && (
+                    {tr.output === "plugin" && tr.plugin && !isTransitions(tr) && audio && (
                       <PluginButton audio={audio} track={tr} />
                     )}
                     <button
@@ -972,7 +972,7 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
           <div className="autotype" style={{ left: typingPoint.x + 8, top: typingPoint.y + scrollTop - 12 }}>
             <InlineEdit
               className="mixval"
-              value={laneValueText(song, typingPoint.key, lanesOf(song, typingPoint.owner)[typingPoint.key]?.points[typingPoint.index]?.value ?? 0, lang)}
+              value={laneValueText(song, typingPoint.key, lanesOf(song, typingPoint.owner)[typingPoint.key]?.points[typingPoint.index]?.value ?? 0, lang, typingPoint.owner)}
               maxLength={12}
               onCommit={(v) => void commitTypedPoint(v)}
               onCancel={() => setTypingPoint(null)}
@@ -1191,7 +1191,7 @@ function LaneHeaders({ song, owner }: { song: Song; owner: string }) {
   return (
     <>
       {Object.entries(lanesOf(song, owner)).map(([key, lane]) => {
-        const now = laneValueText(song, key, laneValueAt(lane.points, cursor, staticValue(song, owner, key)), lang);
+        const now = laneValueText(song, key, laneValueAt(lane.points, cursor, staticValue(song, owner, key)), lang, owner);
         return (
           <div key={key} className="alh" style={{ height: laneHeight(vs.laneHeights, owner, key, SIZE.autoLane) }}>
             <span className="alname">{laneName(song, owner, key, t, lang)}</span>

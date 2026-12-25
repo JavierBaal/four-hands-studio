@@ -1,0 +1,57 @@
+---
+name: transitions
+description: Write the effects that carry one section into the next in electronic and cinematic music (riser, downlifter, sweep, whoosh, impact, sub drop, splash, reversed hits, tape stop, the silence before a drop) with Four Hands' own Transitions instrument and the Curves effect. Load it when the user asks for risers, FX, build-ups, drops or transitions, when a section change falls flat or sounds abrupt, or before writing on a Transitions track ("un riser antes del drop", "que se note la entrada del estribillo", "métele efectos de transición").
+---
+
+# Transitions
+
+A transition tells the listener that something is about to change, marks the moment, and lets go. It is not decoration: if nothing changes there, do not write one.
+
+## Three jobs, one place
+
+Every one of them hangs from a bar line: the first beat of the new section.
+
+| Job | When | What |
+|---|---|---|
+| **Announce** | ends exactly on that beat | Riser, pulsing or tonal riser, reversed splash or impact, a snare roll on the drums |
+| **Mark** | starts exactly on it | Impact, sub drop, splash, a crash on the drums |
+| **Let go** | starts on it and fades over the next bars | Downlifter |
+
+A sweep goes and comes back, so it moves inside a section, or covers a change that should not be felt as a hit. A whoosh is a short gesture: something passing just before a hit or between two phrases, with its top at 62 % of the note.
+
+Pick one from each job at most, and often only one. A riser with nothing to land on disappoints; an impact nobody announced startles, which is sometimes what you want.
+
+## The instrument
+
+`add_track` with `sound: "Transitions"`. It is a kit: `list_instruments` gives the keys. One track is enough for all of them; use two when they need different faders or effects.
+
+- **The note is the effect.** A riser reaches its top where its note ends: write it so that its end is the bar line of the drop, not a tick later. Impacts and splashes ring on their own, however short the note.
+- **Velocity is loudness**, 18 dB from bottom to top. Around 105 for the impact of the main drop, 50 to 70 for the rest. Start with the track at its default volume, a long riser around 55 and a sub drop over a bare passage around 45, then measure.
+- **It is in key by itself.** Sub drop, impact and tonal riser are tuned to the song's tonic at that bar, key changes included. If the harmony there is not on the tonic, move `Tune` with `automate`, or use the ones made of noise.
+- **Length follows the form.** The bigger the change, the longer it is announced: 1 or 2 bars inside a section, 4 before a chorus, 8 before the main drop. A riser of 8 bars in a song at 70 BPM is half a minute: too long.
+- **Its controls** (`automate`, `instrument: Brightness` and so on) move the whole kit: 50 % is as designed. Dirt for harder styles, less Brightness for a dark or a quiet song, more Space for cinema.
+- It is the user's kit as well: with a track's own effects (saturation, delay, EQ) the same riser becomes another. Change the sound that way before layering a second riser.
+
+## The silence is part of it
+
+What makes a drop big is what is taken away just before it. Before adding anything, try to remove:
+
+- **Leave a hole.** Stop everything, the riser too, half a beat to a beat before the drop. A reversed splash or a vocal can be the only thing that crosses it.
+- **Take the low end out** during the build-up: mute kick and bass in the last bar or two, or close a high-pass on them, and give them back on the beat.
+- **Thin the rest.** The Curves effect on the music (not on the riser): a filter that opens over the build-up, a gate that gets faster, `Time curve: tape stop` on the last beat, on the Master or on one bus.
+
+## How to write one
+
+1. Read the sections (`get_song_overview`) and choose which changes deserve it. In a song of 3 minutes, one or two are big and the rest are small or bare. Repeating the same riser before every section wears it out by the third.
+2. Say in a sentence what you will put and where, and write that one first. Let the user hear it before doing the others.
+3. Measure with `analyze_mix` with `render: true`, over the last bar before and the first after. Measure bar by bar, not the whole section: the average hides the top of a riser. The bar after must be louder than the bar before, and the entrance of a break must stay below the climax: if the riser is louder than the drop, lower the riser, not raise the drop. A sub drop and a bass note on the same beat fight below 80 Hz: start the bass later, or leave the sub drop out.
+4. Listen for the three usual mistakes: the riser that hides the voice or the melody in its last bar, the tail that muddies the first beat, and too many at once.
+
+## By style
+
+- **Techno, minimal, deep house:** few and long, quiet, dark. Sweeps and reversed hits inside the groove; the kick leaving and coming back says more than a riser. Brightness under 50 %.
+- **EDM, trance, big room:** all three jobs, a pulsing riser with a snare roll that doubles with it, a hole, impact and sub drop.
+- **Drum and bass, dubstep:** short announcements, hard marks, Dirt up, a hole of a beat.
+- **Pop:** a reversed splash of 2 beats and a crash is often all it takes.
+- **Cinema, trailers:** impacts with Space, a long riser, then silence. The sub drop after the picture has changed, not before.
+- **Acoustic, orchestral, jazz:** none of this. Use a crescendo, a cymbal roll, a harp glissando or a rest.

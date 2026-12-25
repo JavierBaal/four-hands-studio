@@ -667,9 +667,10 @@ export class Player {
   }
 
   /** A short preview of a note (clicking a note, creating one, the side keyboard). Not recorded. */
-  audition(pitch: number, velocity: number, to: Target | number, ms = 350): void {
+  audition(pitch: number, velocity: number, to: Target | number, ms = 350, before: readonly (readonly [cc: number, value: number])[] = []): void {
     if (!this.engine) return;
     const { ch, strip } = target(to);
+    for (const [cc, value] of before) this.engine.now({ kind: "cc", ch, cc, value, strip });
     this.engine.now({ kind: "on", ch, note: pitch, vel: velocity, strip });
     setTimeout(() => this.engine?.now({ kind: "off", ch, note: pitch, strip }), ms);
   }
