@@ -26,7 +26,7 @@ Pick one from each job at most, and often only one. A riser with nothing to land
 `add_track` with `sound: "Transitions"`. It is a kit: `list_instruments` gives the keys. One track is enough for all of them; use two when they need different faders or effects.
 
 - **The note is the effect.** A riser reaches its top where its note ends: write it so that its end is the bar line of the drop, not a tick later. Impacts and splashes ring on their own, however short the note.
-- **Velocity is loudness**, 18 dB from bottom to top. Around 100 for the one that matters, 60 to 80 for the ones inside a section. It is made loud, for a full mix: in a quiet song, start with the track at volume 50.
+- **Velocity is loudness**, 18 dB from bottom to top. Around 105 for the impact of the main drop, 50 to 70 for the rest. It is louder than most sounds: start with the track at volume 60, a long riser around 55 and a sub drop over a bare passage around 45, then measure.
 - **It is in key by itself.** Sub drop, impact and tonal riser are tuned to the song's tonic at that bar, key changes included. If the harmony there is not on the tonic, move `Tune` with `automate`, or use the ones made of noise.
 - **Length follows the form.** The bigger the change, the longer it is announced: 1 or 2 bars inside a section, 4 before a chorus, 8 before the main drop. A riser of 8 bars in a song at 70 BPM is half a minute: too long.
 - **Its controls** (`automate`, `instrument: Brightness` and so on) move the whole kit: 50 % is as designed. Dirt for harder styles, less Brightness for a dark or a quiet song, more Space for cinema.
@@ -44,7 +44,7 @@ What makes a drop big is what is taken away just before it. Before adding anythi
 
 1. Read the sections (`get_song_overview`) and choose which changes deserve it. In a song of 3 minutes, one or two are big and the rest are small or bare. Repeating the same riser before every section wears it out by the third.
 2. Say in a sentence what you will put and where, and write that one first. Let the user hear it before doing the others.
-3. Measure with `analyze_mix` with `render: true`, over the last bar before and the first after. The bar after must be louder than the bar before: if the riser is louder than the drop, lower the riser, not raise the drop. A sub drop and a bass note on the same beat fight below 80 Hz: start the bass later, or leave the sub drop out.
+3. Measure with `analyze_mix` with `render: true`, over the last bar before and the first after. Measure bar by bar, not the whole section: the average hides the top of a riser. The bar after must be louder than the bar before, and the entrance of a break must stay below the climax: if the riser is louder than the drop, lower the riser, not raise the drop. A sub drop and a bass note on the same beat fight below 80 Hz: start the bass later, or leave the sub drop out.
 4. Listen for the three usual mistakes: the riser that hides the voice or the melody in its last bar, the tail that muddies the first beat, and too many at once.
 
 ## By style
