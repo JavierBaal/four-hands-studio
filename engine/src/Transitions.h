@@ -30,6 +30,9 @@ public:
     /** How a slot asks for it (Link: "load" with this id). */
     static constexpr const char* kIdentifier = "fourhands:transitions";
     static constexpr int kVoices = 12;
+    /** -6 dB: the voices reach -1.5 dBFS, far over any other sound of a song at the same fader (measured
+        in the first real one, 25/12/2026: a riser 4 dB louder than the drop it announced). */
+    static constexpr float kLevel = 0.501187f;
     /** The first key of the kit and how many there are (packages/core/src/transitions.ts has their names). */
     static constexpr int kFirstKey = 36, kKeys = 13;
     enum Field : int { length = 0, from = 1, tonic = 2, quarter = 3 };

@@ -244,6 +244,13 @@ int transitionsSelfTest()
         }
         if (! well)
             return fail (136, "the length of its note");
+        // At full velocity it leaves room for the rest of the song.
+        Kit loud;
+        loud.on (0, 36, 2);
+        const double peak = 20 * std::log10 (loud.play (1).peak());
+        std::cout << "transitions, an impact at full velocity comes out at " << peak << " dBFS" << std::endl;
+        if (peak > -7 || peak < -11)
+            return fail (136, "its level");
     }
 
     // And in a loop drawn over its second half, played by the sequencer as Four Hands asks: every

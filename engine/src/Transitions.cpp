@@ -256,8 +256,8 @@ void Transitions::render (float* left, float* right, int count)
             p.voice.process (l, r, n);
             for (int i = 0; i < n; ++i)
             {
-                left[done + i] += l[i];
-                right[done + i] += r[i];
+                left[done + i] += l[i] * kLevel;
+                right[done + i] += r[i] * kLevel;
             }
         }
         done += n;
