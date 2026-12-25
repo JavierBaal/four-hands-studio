@@ -2343,6 +2343,96 @@ check("«Usar otra ficha…» lists the catalog's cards and links the chosen one
   await page.evaluate(() => window.fhTest.ai.request({ type: "undo" }));
   await settle();
   check("…and it undoes in one step", (await own()).length === count);
+
+  // FX5: «Invertir» and «Copia al revés delante», from the menu, with I and in the card.
+  const undo = async () => {
+    await page.evaluate(() => window.fhTest.ai.request({ type: "undo" }));
+    await settle();
+  };
+  const part = async () => (await song()).parts[last.id];
+  const menuOn = async (p) => {
+    await page.mouse.click((X(p.start) + X(p.end)) / 2 + 20, hdr.y + 45, { button: "right" });
+    await settle();
+    return page.locator(".menu").last();
+  };
+  const waveOf = (p) =>
+    page.evaluate(
+      ({ x, y, w, h }) => {
+        const c = document.querySelector(".lanes canvas");
+        const r = c.getBoundingClientRect();
+        const k = c.width / r.width;
+        const d = c.getContext("2d").getImageData(Math.round((x - r.left) * k), Math.round((y - r.top) * k), Math.round(w * k), Math.round(h * k));
+        const out = [];
+        for (let i = 0; i < d.width; i++) {
+          let n = 0;
+          for (let j = 0; j < d.height; j++) for (let c = 0; c < 3; c++) n += d.data[(j * d.width + i) * 4 + c];
+          out.push(n / d.height);
+        }
+        return out;
+      },
+      { x: X(p.start) + 3, y: hdr.y + 19, w: X(p.end) - X(p.start) - 6, h: 28 },
+    );
+  await page.evaluate(({ id, fade }) => window.fhTest.actions.setClipShape([{ id, fadeOut: fade, fadeIn: 0 }], "fadeOut"), { id: last.id, fade: 2 });
+  await settle();
+  const forwards = await part();
+  let menu = await menuOn(last);
+  check("an audio clip's menu offers «Invertir», with its key, and the copy before it", /Repetir…\s+Invertir\s+I\s+Copia al revés delante/.test(await menu.innerText()), await menu.innerText());
+  await menu.getByText("Invertir", { exact: true }).click();
+  await settle();
+  let turned = await part();
+  check("«Invertir» turns it round where it is, and its fades with it", turned.audio.reverse === true && turned.start === forwards.start && turned.end === forwards.end && turned.audio.fadeIn === 2 && turned.audio.fadeOut === undefined, JSON.stringify(turned.audio));
+  check("…with its label", (await lastLabel()) === `invertiste ${last.name}`, await lastLabel());
+  await page.evaluate((id) => window.fhTest.view.set({ partSel: [id] }), last.id);
+  await settle();
+  const box2 = page.locator(".clipfit").getByLabel("Al revés");
+  check("its card says so", await box2.isChecked());
+  await box2.click();
+  await settle();
+  check("the card's box puts it back as it was", JSON.stringify(await part()) === JSON.stringify(forwards) && (await lastLabel()) === `devolviste ${last.name} a su sentido`, `${JSON.stringify(await part())} ${await lastLabel()}`);
+  await page.evaluate(() => document.activeElement?.blur());
+  await page.keyboard.press("i");
+  await settle();
+  check("I turns the chosen clips round", (await part()).audio.reverse === true);
+  await undo();
+  await undo();
+  await undo();
+  check("…and each one is an undo step", JSON.stringify(await part()) === JSON.stringify(forwards), JSON.stringify(await part()));
+  // The wave is the file's from its end: the harness's peaks are not the same both ways.
+  await page.evaluate(({ id }) => window.fhTest.actions.setClipShape([{ id, fadeOut: 0, fadeIn: 0 }], "fadeOut"), { id: last.id });
+  await page.evaluate(() => window.fhTest.view.set({ partSel: [] }));
+  await page.mouse.move(5, 5);
+  await page.waitForTimeout(300);
+  const w0 = await waveOf(last);
+  await page.evaluate((id) => window.fhTest.actions.reverseClips([id]), last.id);
+  await page.waitForTimeout(500);
+  const w1 = await waveOf(last);
+  // Smoothed: each pixel takes in many peaks, and not the same ones from the other end.
+  const soft = (a) => a.map((_, i) => a.slice(Math.max(0, i - 3), i + 4).reduce((n, v) => n + v, 0) / Math.min(7, i + 4, a.length - i + 3));
+  const apart = (a, b) => soft(a).reduce((n, v, i) => n + Math.abs(v - soft(b)[i]), 0) / a.length;
+  check("the wave is seen turned round", apart(w1, [...w0].reverse()) < apart(w1, w0) * 0.6, `${apart(w1, [...w0].reverse()).toFixed(2)} against ${apart(w1, w0).toFixed(2)}`);
+  if (process.env.FH_SHOT) await page.screenshot({ path: process.env.FH_SHOT });
+  await undo();
+  // The copy: ends where the clip starts, and never covers the clip before.
+  const before2 = await own();
+  const neighbour = before2.at(-2);
+  const room = last.start - neighbour.end;
+  menu = await menuOn(last);
+  const item = menu.locator("button, [role=menuitem]").filter({ hasText: "Copia al revés delante" });
+  if (room <= 0) {
+    check("with no room before it, the copy is not offered", await item.isDisabled());
+    await page.keyboard.press("Escape");
+    await page.evaluate(({ id, by }) => window.fhTest.actions.moveParts([id], by, 0, false), { id: last.id, by: 1920 });
+    await settle();
+    menu = await menuOn(await part());
+  }
+  await menu.getByText("Copia al revés delante", { exact: true }).click();
+  await settle();
+  const three = await own();
+  const [prev, copy, hit] = three.slice(-3);
+  check("«Copia al revés delante» puts one that ends where the clip starts, after the one before", three.length === before2.length + 1 && copy.audio.reverse === true && copy.end === hit.start && copy.start >= prev.end && hit.id === last.id && !hit.audio.reverse, JSON.stringify(three.slice(-3).map((p) => [p.id, p.start, p.end, p.audio.offset, p.audio.seconds])));
+  check("…with its label, and it is the one chosen", (await lastLabel()) === `pusiste una copia al revés delante de ${last.name}` && (await page.evaluate(() => window.fhTest.view.state.partSel)).join() === copy.id, await lastLabel());
+  await undo();
+  check("…and it undoes in one step", (await own()).length === before2.length);
 }
 
 // The summary at the very end, so every block above is counted.

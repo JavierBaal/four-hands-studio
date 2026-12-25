@@ -365,7 +365,7 @@ export interface AudioClip {
   file: string;
   /** The name the file had when it was added ("Voz guía - toma 3.mp3"). */
   name: string;
-  /** Where in the file the part starts. */
+  /** Where in the file the part starts; counted from its end when it is reversed (`clipSource`). */
   offset: number;
   /** How much of the file the part plays. */
   seconds: number;
@@ -394,6 +394,11 @@ export interface AudioClip {
    */
   fadeIn?: number;
   fadeOut?: number;
+  /**
+   * FX5: it plays its file backwards. All of it is turned round, so everything else here speaks of
+   * the audio as it is heard: trimming, cutting and joining need to know nothing of this.
+   */
+  reverse?: true;
 }
 
 export type ClipFrom = "name" | "heard" | "user" | "ai" | "song";

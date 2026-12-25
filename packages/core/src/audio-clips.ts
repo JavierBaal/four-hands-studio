@@ -9,7 +9,7 @@
  * the audio does not slide; the right one, how much of it plays. Neither goes past the file.
  */
 import { CommandError, type Transaction } from "./document.js";
-import { CLIP_BPM_MAX, CLIP_BPM_MIN, clipHeardSeconds, clipSecondAt } from "./clip-time.js";
+import { CLIP_BPM_MAX, CLIP_BPM_MIN, clipHeardSeconds, clipSecondAt, clipTickAt } from "./clip-time.js";
 import { type AudioClip, type ClipFrom, type KeySignature, type Part, type Song, isAudioTrack } from "./model.js";
 import { trackParts } from "./parts-normalize.js";
 import { clipNaturalEnd } from "./clip-ends.js";
@@ -140,6 +140,76 @@ export function setClipShape(tx: Transaction, ids: readonly string[], shape: Cli
     if (!next.fadeOut) delete next.fadeOut;
     if (JSON.stringify(next) !== JSON.stringify(part.audio)) tx.set(["parts", id, "audio"], next);
   }
+}
+
+/**
+ * A clip as it is seen, turned round: the stretch of its file it plays, and its fades with it (what
+ * was the way out is the way in). Kept as it was, a fade out would take away the hit a reversed
+ * cymbal ends in. What the next part covers is not heard, so it is not turned round either.
+ */
+function turned(song: Song, part: Pick<Part, "start" | "end" | "audio">): AudioClip {
+  const a = part.audio!;
+  const covered = clipNaturalEnd(song, part.start, a) - part.end > 1;
+  const seconds = covered ? micro(clipSecondAt(song, { start: part.start, audio: a }, part.end) - a.offset) : a.seconds;
+  const { fadeIn, fadeOut, reverse, ...rest } = a;
+  return {
+    ...rest,
+    offset: micro(Math.max(0, a.length - a.offset - seconds)),
+    seconds,
+    ...(fadeOut ? { fadeIn: fadeOut } : {}),
+    ...(fadeIn ? { fadeOut: fadeIn } : {}),
+    ...(reverse ? {} : { reverse: true }),
+  };
+}
+
+/** FX5, «Invertir»: the clips turned round where they are; with `reverse`, only those that are not that way already. */
+export function reverseClips(tx: Transaction, ids: readonly string[], reverse?: boolean): void {
+  check(ids.length > 0, "Give at least one clip");
+  for (const id of ids) {
+    const part = tx.song.parts?.[id];
+    check(!!part?.audio, `Not an audio clip: ${id}`);
+    if (reverse !== undefined && reverse === (part.audio.reverse === true)) continue;
+    tx.set(["parts", id, "audio"], turned(tx.song, part));
+  }
+}
+
+/** The shortest copy worth putting before a clip, in seconds as heard. */
+const LEAST_BEFORE = 0.05;
+
+/** Where the free room before a clip starts on its track: at the end of the part before it, or the song's start. */
+const roomFrom = (song: Song, part: Part): number => Math.max(0, ...trackParts(song, part.trackId).filter((p) => p.id !== part.id && p.start < part.start).map((p) => p.end));
+
+/** Whether a reversed copy fits before a clip. */
+export const fitsBefore = (song: Song, part: Part): boolean => clipHeardSeconds(song, { start: roomFrom(song, part), end: part.start }) >= LEAST_BEFORE;
+
+/**
+ * FX5, «Copia al revés delante»: a copy of each clip, turned round, that ends where the clip
+ * starts: the swell that leads into its hit. Where it does not fit it loses its beginning, and never
+ * covers another part. Clips with no room before them are left out; with none at all, it says so.
+ */
+export function reversedBefore(tx: Transaction, ids: readonly string[]): string[] {
+  check(ids.length > 0, "Give at least one clip");
+  const out: string[] = [];
+  for (const id of ids) {
+    const part = tx.song.parts?.[id];
+    check(!!part?.audio, `Not an audio clip: ${id}`);
+    if (!fitsBefore(tx.song, part)) continue;
+    const audio = turned(tx.song, part);
+    const from = roomFrom(tx.song, part);
+    // What of it fits, at the song's tempo there; and if all of it does, how far back it starts.
+    const room = micro(clipSecondAt(tx.song, { start: from, audio }, part.start) - audio.offset);
+    const whole = room >= audio.seconds;
+    const start = whole ? Math.max(from, Math.round(clipTickAt(tx.song, { start: part.start, audio }, audio.offset - audio.seconds))) : from;
+    if (!whole) {
+      audio.offset = micro(audio.offset + audio.seconds - room);
+      audio.seconds = room;
+    }
+    const copy = tx.nextId("p");
+    tx.set(["parts", copy], { id: copy, trackId: part.trackId, start, end: part.start, name: part.name, audio });
+    out.push(copy);
+  }
+  check(out.length > 0, "There is no room before the clip: move it, or what is before it");
+  return out;
 }
 
 /** A clip cut in two: the way in stays with the first half and the way out with the second. */

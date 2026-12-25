@@ -7,7 +7,7 @@ import { currentProposal, songWithProposal } from "./proposals.js";
 import { type Note, OWN_EFFECTS, type PedalSpan, type Song, type Track, PPQ, allInserts, audible, isTransitions, barAt, barStart, busList, orderedSections, reverbLevel, secondsBetween, isAudioTrack, trackParts, type Part } from "@fourhands/core";
 import { PREVIEW_MS, previewControllers } from "../shared/transitions.js";
 import { clipFiles } from "../shared/clip-events.js";
-import { type FileFacts, type FitState, type FitWanted, clipPlays, fitsWanted, isFittedFile } from "../shared/clip-fit.js";
+import { type FileFacts, type FitState, type FitWanted, clipPlays, fitsWanted, isFittedFile, isSteady } from "../shared/clip-fit.js";
 import type { Lang, Strings, Translate } from "../shared/i18n.js";
 import { Engine } from "../audio/engine.js";
 import { INITIAL_KEYBOARD, type KeyboardState, keyAction } from "../audio/keyboard.js";
@@ -794,7 +794,8 @@ export class AudioLayer {
 
   /**
    * A4a: the stretched copies the song needs. Asked for once the song has stood still a moment: a
-   * tempo that is being dragged or typed goes through many values, and each copy takes seconds.
+   * tempo that is being dragged or typed goes through many values, and each copy takes seconds. One
+   * that is only turned round (FX5) takes an instant and comes from one click: at once.
    */
   private syncFits(song: Song): void {
     const wanted = fitsWanted(song);
@@ -803,7 +804,8 @@ export class AudioLayer {
     this.fitsSig = sig;
     clearTimeout(this.fitsTimer);
     // The first song asks at once: its copies are usually there already.
-    const wait = this.fitsAsked ? FIT_WAIT_MS : 0;
+    const slow = wanted.some((w) => !this.fits[w.name] && !(w.reverse && isSteady(w) && !w.semitones));
+    const wait = this.fitsAsked && slow ? FIT_WAIT_MS : 0;
     this.fitsAsked = true;
     this.fitsTimer = setTimeout(() => void this.askFits(wanted, sig), wait);
   }

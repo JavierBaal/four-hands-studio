@@ -33,7 +33,7 @@ import {
   updateTrack,
 } from "./commands.js";
 import { CommandError, type Transaction } from "./document.js";
-import { type ClipFile, type ClipFit, type ClipShaping, addClips, setClipFit, setClipShape } from "./audio-clips.js";
+import { type ClipFile, type ClipFit, type ClipShaping, addClips, reverseClips, reversedBefore, setClipFit, setClipShape } from "./audio-clips.js";
 import { type PartChanges, type PartMove, type PartSpec, addPart, duplicateParts, mergeParts, moveParts, removeParts, repeatParts, splitPart, updatePart } from "./parts.js";
 import { type AutomationOwner, setAutomation, shiftAutomation, writeAutomation } from "./automation.js";
 import type { Annotation, AutoPoint, CcPoint, CurveKind, KeyChange, PedalSpan, Section, TempoPoint } from "./model.js";
@@ -80,6 +80,8 @@ export type CommandData =
   | { type: "updatePart"; id: string; changes: PartChanges }
   | { type: "setClipFit"; ids: string[]; fit: ClipFit }
   | { type: "setClipShape"; ids: string[]; shape: ClipShaping }
+  | { type: "reverseClips"; ids: string[]; reverse?: boolean }
+  | { type: "reversedBefore"; ids: string[] }
   | { type: "removeParts"; ids: string[] }
   | { type: "moveParts"; ids: string[]; by: PartMove }
   | { type: "duplicateParts"; ids: string[] }
@@ -152,6 +154,11 @@ export function runCommand(tx: Transaction, c: CommandData): CommandResult {
     case "setClipShape":
       setClipShape(tx, c.ids, c.shape);
       return null;
+    case "reverseClips":
+      reverseClips(tx, c.ids, c.reverse);
+      return null;
+    case "reversedBefore":
+      return reversedBefore(tx, c.ids);
     case "removeParts":
       removeParts(tx, c.ids);
       return null;

@@ -43,6 +43,12 @@ export function clipTickAt(song: Song, clip: PlacedClip, second: number): number
   return tickAtSeconds(song, secondsAt(song, start) + second - audio.offset);
 }
 
+/** The stretch of its file a clip plays, in seconds of the file itself: one that plays it backwards counts from its end. */
+export function clipSource(audio: Pick<AudioClip, "offset" | "seconds" | "length" | "reverse">): { offset: number; seconds: number } {
+  const { offset, seconds, length } = audio;
+  return { offset: audio.reverse ? Math.max(0, length - offset - seconds) : offset, seconds };
+}
+
 /** How long a clip is heard, in seconds: from its start to its end, at the song's tempo there. */
 export function clipHeardSeconds(song: Song, part: Pick<Part, "start" | "end">): number {
   return secondsAt(song, part.end) - secondsAt(song, part.start);
@@ -104,6 +110,8 @@ export interface ClipWarp {
   map: Array<[number, number]>;
   /** Semitones it is moved, 0 for none. */
   semitones: number;
+  /** The file goes backwards; `map` speaks of it already turned round. */
+  reverse?: true;
 }
 
 /** The song tick where the stretched file starts: whole, so an edge's rounding never makes a new one. */
@@ -113,15 +121,15 @@ const warpStart = (clip: PlacedClip & { audio: { bpm: number } }): number => Mat
 const SAME_SPEED = 2e-5;
 
 /**
- * The copy a clip needs, or null when it sounds as it is (it follows neither the tempo nor the key,
- * or the song is already at both). With one tempo under it the stretch does not depend on where the clip is,
+ * The copy a clip needs, or null when it sounds as it is (it goes forwards and follows neither the
+ * tempo nor the key, or the song is already at both). With one tempo under it the stretch does not depend on where the clip is,
  * so moving, cutting and copying it need nothing new either; over tempo changes it does.
  */
 export function clipWarp(song: Song, clip: Pick<Part, "start" | "audio">): ClipWarp | null {
   const audio = clip.audio;
   if (!audio) return null;
   const semitones = clipShift(song, clip);
-  if (!clipFollows(audio) && !semitones) return null;
+  if (!clipFollows(audio) && !semitones && !audio.reverse) return null;
   // Asked on every redraw: kept with the clip (an edit makes another object of it).
   const under = `${clip.start}|${song.tempo}|${JSON.stringify(song.tempoChanges ?? [])}|${semitones}`;
   const known = warps.get(audio);
@@ -129,7 +137,8 @@ export function clipWarp(song: Song, clip: Pick<Part, "start" | "audio">): ClipW
   const stretch = clipFollows(audio) ? makeWarp(song, clip.start, audio) : null;
   // At its own speed, but not at its own pitch: the same length, second by second.
   const { key, map } = stretch ?? { key: `t${1e7}`, map: [[0, 0], [audio.length, audio.length]] as ClipWarp["map"] };
-  const warp = !stretch && !semitones ? null : { key: semitones ? `${key}${semitones > 0 ? "u" : "d"}${Math.abs(semitones)}` : key, map, semitones };
+  const name = `${key}${semitones ? `${semitones > 0 ? "u" : "d"}${Math.abs(semitones)}` : ""}${audio.reverse ? "r" : ""}`;
+  const warp: ClipWarp | null = !stretch && !semitones && !audio.reverse ? null : { key: name, map, semitones, ...(audio.reverse ? { reverse: true } : {}) };
   warps.set(audio, { under, warp });
   return warp;
 }
@@ -153,6 +162,9 @@ function makeWarp(song: Song, start: number, audio: AudioClip & { bpm: number; f
   map.push([audio.length, total]);
   return { key: `m${hash(map.map(([a, b]) => `${Math.round(a * 1e4)}:${Math.round(b * 1e4)}`).join(","))}`, map };
 }
+
+/** Whether a copy goes at another speed than its file: one that is only moved in pitch, or only backwards, does not. */
+export const warpStretches = (warp: ClipWarp | null): boolean => !!warp && (warp.map.length > 2 || Math.abs(warp.map.at(-1)![1] / warp.map.at(-1)![0] - 1) > 1e-4);
 
 /** The second of the file the engine plays (the stretched one, if it has one) at a song tick. */
 export function clipSoundingSecond(song: Song, clip: Pick<Part, "start" | "audio">, tick: number, warp: ClipWarp | null = clipWarp(song, clip)): number {

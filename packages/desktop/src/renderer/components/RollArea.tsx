@@ -8,7 +8,7 @@ import { activeTrack, notesByTrack, trackColors, useApp, useSize, useSong, useVi
 import { transitionName, transitionsKeyboard } from "../../shared/transitions.js";
 import { durationName, noteName, scalePitchClasses } from "../music.js";
 import { hitTest } from "../roll/edit.js";
-import { drawClipWave, drawCurve, drawGrid, drawKeyboard, drawNotes, drawPartEdges, drawPedal, drawStroke, drawVelocity, prepare } from "../roll/draw.js";
+import { clipPeaks, drawClipWave, drawCurve, drawGrid, drawKeyboard, drawNotes, drawPartEdges, drawPedal, drawStroke, drawVelocity, prepare } from "../roll/draw.js";
 import { T, trackColor } from "../theme.js";
 import { currentProposal, proposalNotes } from "../proposals.js";
 import { type RollView, xToTick, yToPitch } from "../roll/geometry.js";
@@ -439,7 +439,7 @@ function GuideRow({ song, trackId, v, audio }: { song: Song; trackId: string; v:
       s.ctx.globalAlpha = 0.12;
       s.ctx.fillRect(x0, 2, x1 - x0, s.height - 4);
       s.ctx.globalAlpha = 1;
-      drawClipWave(s.ctx, x0, 3, x1 - x0, s.height - 6, color, audio.peaks(p.audio.file), p.audio.offset, p.audio.seconds);
+      drawClipWave(s.ctx, x0, 3, x1 - x0, s.height - 6, color, clipPeaks(p.audio, audio.peaks(p.audio.file)), p.audio.offset, p.audio.seconds);
     }
   });
   return (

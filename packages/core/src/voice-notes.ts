@@ -45,7 +45,7 @@ export function heardTracks(song: Song, partId: string, heard: readonly HeardTra
   if (!part?.audio) throw new Error(`Not an audio clip: ${partId}`);
   const track = song.tracks[part.trackId];
   if (!isAudioTrack(track)) throw new Error(`Not an audio track: ${part.trackId}`);
-  const { offset, seconds } = part.audio;
+  const { offset, seconds, length, reverse } = part.audio;
   // Where the clip sounds higher or lower than its file (A4b), its notes do too.
   const shift = clipShift(song, part);
   const placed = { start: part.start, audio: part.audio };
@@ -56,8 +56,10 @@ export function heardTracks(song: Song, partId: string, heard: readonly HeardTra
   for (const h of heard) {
     const notes: NoteSpec[] = [];
     for (const n of h.notes) {
-      const a = Math.max(offset, n.start);
-      const b = Math.min(until, n.end);
+      // Heard in the file as it was recorded: in a clip that plays it backwards, from its end.
+      const [from, to] = reverse ? [length - n.end, length - n.start] : [n.start, n.end];
+      const a = Math.max(offset, from);
+      const b = Math.min(until, to);
       if (!(b > a)) continue;
       const start = Math.round(clipTickAt(song, placed, a));
       const end = Math.round(clipTickAt(song, placed, b));

@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { FitState } from "../shared/clip-fit.js";
-import { AudioFitter, type StretchJob } from "./audio-fitter.js";
+import { AudioFitter, type StretchJob, forwardsMap } from "./audio-fitter.js";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -76,9 +76,92 @@ describe("the stretched copies of the audio folder (A4a)", () => {
     fs.mkdirSync(dir, { recursive: true });
     const old = new Date(Date.now() - 40 * 24 * 3600 * 1000);
     for (const name of ["aaaa-t1.wav", "bbbb-t1.wav", "cccc-t1.wav", "mía.wav"]) fs.writeFileSync(path.join(dir, name), "x");
-    for (const name of ["aaaa-t1.wav", "bbbb-t1.wav", "mía.wav"]) fs.utimesSync(path.join(dir, name), old, old);
+    // Two cut short by the app closing, and one being made now.
+    for (const name of ["aaaa-t1r.wav.part", "bbbb-t1r.forwards.wav", "cccc-t1r.wav.part"]) fs.writeFileSync(path.join(dir, name), "x");
+    for (const name of ["aaaa-t1.wav", "bbbb-t1.wav", "mía.wav", "aaaa-t1r.wav.part", "bbbb-t1r.forwards.wav"]) fs.utimesSync(path.join(dir, name), old, old);
     fitter.want([want("bbbb-t1.wav", "bbbb.wav")]);
     await fitter.clean();
-    expect(fs.readdirSync(dir).sort()).toEqual(["bbbb-t1.wav", "cccc-t1.wav", "mía.wav"].sort());
+    expect(fs.readdirSync(dir).sort()).toEqual(["bbbb-t1.wav", "cccc-t1.wav", "cccc-t1r.wav.part", "mía.wav"].sort());
+  });
+});
+
+describe("the copies that go backwards (FX5)", () => {
+  /** Eight-bit mono, so a sample is a byte: what the test writes is what it reads. */
+  const wav = (samples: string) => {
+    const b = Buffer.alloc(44 + samples.length);
+    b.write("RIFF", 0);
+    b.writeUInt32LE(b.length - 8, 4);
+    b.write("WAVEfmt ", 8);
+    b.writeUInt32LE(16, 16);
+    b.writeUInt16LE(1, 20);
+    b.writeUInt16LE(1, 22);
+    b.writeUInt32LE(8000, 24);
+    b.writeUInt32LE(8000, 28);
+    b.writeUInt16LE(1, 32);
+    b.writeUInt16LE(8, 34);
+    b.write("data", 36);
+    b.writeUInt32LE(samples.length, 40);
+    b.write(samples, 44);
+    return b;
+  };
+  function setupBack() {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "fh-back-"));
+    dirs.push(root);
+    const dir = path.join(root, "Ajustados");
+    fs.writeFileSync(path.join(root, "aaaa.wav"), wav("abcdef"));
+    const asked: Array<{ source: string; target: string; map: Array<[number, number]>; semitones: number }> = [];
+    let fails = false;
+    const job: StretchJob = async (source, target, how) => {
+      asked.push({ source: path.basename(source), target: path.basename(target), map: how.map, semitones: how.semitones });
+      if (fails) return { ok: false, error: "disk full" };
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(target, wav("aabbccddeeff"));
+      return { ok: true };
+    };
+    const fitter = new AudioFitter({ dir, original: (f) => path.join(root, f), job, onChange: () => {}, log: () => {} });
+    const read = (name: string) => fs.readFileSync(path.join(dir, name)).subarray(44).toString();
+    const until = async (name: string) => {
+      for (let i = 0; i < 200 && fitter.current()[name]?.state === "working"; i++) await settle();
+      return fitter.current()[name];
+    };
+    return { dir, fitter, asked, read, until, fail: () => (fails = true) };
+  }
+  const back = (name: string, map: Array<[number, number]>, semitones = 0) => ({ name, file: "aaaa.wav", map, semitones, reverse: true as const });
+
+  it("are made without the engine when nothing else changes", async () => {
+    const { fitter, asked, read, until } = setupBack();
+    fitter.want([back("aaaa-t10000000r.wav", [[0, 0], [6, 6]])]);
+    expect(await until("aaaa-t10000000r.wav")).toEqual({ state: "ready" });
+    expect(read("aaaa-t10000000r.wav")).toBe("fedcba");
+    expect(asked).toEqual([]);
+  });
+
+  it("are stretched forwards first, by the same map told from the other end, and nothing is left over", async () => {
+    const map: Array<[number, number]> = [[0, 0], [2, 1], [6, 12]];
+    expect(forwardsMap(map)).toEqual([[0, 0], [4, 11], [6, 12]]);
+    expect(forwardsMap(forwardsMap(map))).toEqual(map);
+    const { dir, fitter, asked, read, until } = setupBack();
+    fitter.want([back("aaaa-m0123456789abcdefr.wav", map, -2)]);
+    expect(await until("aaaa-m0123456789abcdefr.wav")).toEqual({ state: "ready" });
+    expect(asked).toEqual([{ source: "aaaa.wav", target: "aaaa-m0123456789abcdefr.forwards.wav", map: [[0, 0], [4, 11], [6, 12]], semitones: -2 }]);
+    expect(read("aaaa-m0123456789abcdefr.wav")).toBe("ffeeddccbbaa");
+    expect(fs.readdirSync(dir)).toEqual(["aaaa-m0123456789abcdefr.wav"]);
+  });
+
+  it("come from the copy its twin plays, when it is there", async () => {
+    const { dir, fitter, asked, read, until } = setupBack();
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "aaaa-t20000000.wav"), wav("aabbccddeeff"));
+    fitter.want([back("aaaa-t20000000r.wav", [[0, 0], [6, 12]])]);
+    expect(await until("aaaa-t20000000r.wav")).toEqual({ state: "ready" });
+    expect([asked, read("aaaa-t20000000r.wav")]).toEqual([[], "ffeeddccbbaa"]);
+  });
+
+  it("say why they failed", async () => {
+    const { dir, fitter, until, fail } = setupBack();
+    fail();
+    fitter.want([back("aaaa-t20000000r.wav", [[0, 0], [6, 12]])]);
+    expect(await until("aaaa-t20000000r.wav")).toEqual({ state: "failed", error: "disk full" });
+    expect(fs.existsSync(path.join(dir, "aaaa-t20000000r.wav"))).toBe(false);
   });
 });

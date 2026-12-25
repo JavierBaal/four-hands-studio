@@ -40,6 +40,7 @@ export type Action =
   | "toolZoom"
   | "toolScissors"
   | "partDuplicate"
+  | "clipReverse"
   | "splitAtCursor"
   | "toolArrow"
   | "toolPencil"
@@ -103,6 +104,8 @@ export const DEFAULT_SHORTCUTS: Record<Action, Combo[]> = {
   // Parts in the arrangement (ESTUDIO_EDICION_ARREGLO.md, phase 1): the scissors, D and Alt + X.
   toolScissors: [{ code: "Digit5" }, { code: "Numpad5" }],
   partDuplicate: [{ code: "KeyD" }],
+  // FX5: the chosen audio clips turned round.
+  clipReverse: [{ code: "KeyI" }],
   splitAtCursor: [{ code: "KeyX", alt: true }],
   record: [{ key: "r" }],
   // F2.4, second part: A/B with the reference track.

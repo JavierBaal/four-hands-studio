@@ -1,4 +1,4 @@
-import { SongDocument, USER, addClips, addTrack, emptySong, setSongProperties } from "@fourhands/core";
+import { SongDocument, USER, addClips, reverseClips, addTrack, emptySong, setSongProperties } from "@fourhands/core";
 import { describe, expect, it } from "vitest";
 import { fitsWanted, formatGain, formatSeconds, isFittedFile, tempoForSong, tempoInName, typedNumber } from "./clip-fit.js";
 
@@ -48,6 +48,25 @@ describe("clips at the song's tempo (A4a)", () => {
       ["bbbb-t12000000.wav", "bbbb.wav"],
     ]);
     expect(wanted.every((w) => isFittedFile(w.name) && !isFittedFile(w.file))).toBe(true);
+  });
+
+  it("one that plays backwards has a copy of its own, at any tempo (FX5)", () => {
+    const song = emptySong("x");
+    song.tempo = 500_000;
+    const doc = new SongDocument(song, { now: () => 0 });
+    const [plain, loop] = doc.transact({ actor: USER, label: "x" }, (tx) => {
+      const id = addTrack(tx, { name: "Loop", kind: "audio" });
+      const ids = addClips(tx, id, 0, [{ file: "aaaa.wav", name: "a.wav", length: 8 }, { file: "bbbb.wav", name: "b.wav", length: 8, bpm: 60, follow: true }]);
+      reverseClips(tx, ids);
+      return ids;
+    }) as [string, string];
+    expect(fitsWanted(doc.song)).toEqual([
+      { name: "aaaa-t10000000r.wav", file: "aaaa.wav", map: [[0, 0], [8, 8]], semitones: 0, reverse: true },
+      { name: "bbbb-t5000000r.wav", file: "bbbb.wav", map: [[0, 0], [8, 4]], semitones: 0, reverse: true },
+    ]);
+    expect(fitsWanted(doc.song).every((w) => isFittedFile(w.name))).toBe(true);
+    doc.transact({ actor: USER, label: "x" }, (tx) => reverseClips(tx, [plain, loop]));
+    expect(fitsWanted(doc.song).map((w) => w.name)).toEqual(["bbbb-t5000000.wav"]);
   });
 });
 

@@ -37,7 +37,7 @@ import type { Editor, MenuItem } from "./editor.js";
 import { TRANSITION_CONTROLS, transitionsName } from "../shared/transitions.js";
 import { PALETTE, type PaletteItem, instrumentName, paletteName } from "../shared/instruments.js";
 import { barRange, keyName } from "./music.js";
-import { type ClipFile, type ClipFit, type ClipShaping, MidiFileError, type Part, REPEAT_MAX, clipName, isAudioTrack, midiFragment, partAt, trackParts } from "@fourhands/core";
+import { type ClipFile, type ClipFit, type ClipShaping, MidiFileError, type Part, REPEAT_MAX, clipName, clipSource, isAudioTrack, midiFragment, partAt, trackParts } from "@fourhands/core";
 import { heardCommands, type NotesKind } from "../shared/heard.js";
 import type { NotesWorking } from "../shared/protocol.js";
 import { type MidiDropTarget, baseName, isMidiFile, planMidiDrop } from "./midi-drop.js";
@@ -337,7 +337,8 @@ export class SongActions {
     if (!this.bridge || !part?.audio) return;
     // Its AI may have started one while the model came.
     if (this.notesWorking) return this.say(this.t("notesBusy"));
-    const { file, offset, seconds } = part.audio;
+    const { file } = part.audio;
+    const { offset, seconds } = clipSource(part.audio);
     const name = part.name;
     this.notesWorking = { partId, done: 0 };
     this.changed();
@@ -562,6 +563,28 @@ export class SongActions {
     void this.run(label, moved.map(({ id, ...shape }) => ({ type: "setClipShape", ids: [id], shape }))).then((r) => {
       if (!r.ok) this.say(r.error);
     });
+  }
+
+  /** FX5: turns the clips round where they are (each one what it was not), or all of them one way. */
+  reverseClips(ids: readonly string[], reverse?: boolean): void {
+    const parts = ids.map((id) => this.part(id)).filter((p): p is Part => !!p?.audio && (reverse === undefined || reverse !== (p.audio.reverse === true)));
+    if (!parts.length) return;
+    const name = parts.length === 1 ? parts[0]!.name : this.h("hClips", { n: parts.length });
+    // Turned back to how it was recorded, it says so.
+    const label = this.h(parts.every((p) => p.audio!.reverse) ? "hClipForwards" : "hClipReverse", { name });
+    void this.run(label, [{ type: "reverseClips", ids: parts.map((p) => p.id), ...(reverse === undefined ? {} : { reverse }) }]).then((r) => {
+      if (!r.ok) this.say(r.error);
+    });
+  }
+
+  /** FX5: a copy of each clip, turned round, that ends where it starts. The copies stay chosen. */
+  async reversedBefore(ids: readonly string[]): Promise<void> {
+    const parts = ids.map((id) => this.part(id)).filter((p): p is Part => !!p?.audio);
+    if (!parts.length) return;
+    const name = parts.length === 1 ? parts[0]!.name : this.h("hClips", { n: parts.length });
+    const reply = await this.run(this.h("hClipReverseBefore", { name }), [{ type: "reversedBefore", ids: parts.map((p) => p.id) }]);
+    if (!reply.ok) return this.say(reply.error);
+    this.selectParts(reply.results[0] as string[]);
   }
 
   /** Shows or hides an audio track over the piano roll. */

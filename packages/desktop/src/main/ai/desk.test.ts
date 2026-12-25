@@ -1481,6 +1481,27 @@ describe("set_clip: an audio clip and the song's tempo and key (A4a, A4b, ESTUDI
     expect(audioOf(0).follow).toBeUndefined();
   });
 
+  it("turns clips round, and puts a reversed copy before them (FX5)", async () => {
+    const bar = 4 * 960;
+    const r = await set({ clips: ["Piano"], reverse: true, fade_in: 2 });
+    expect(r.ok ? r.text : r.error).toMatch(/from 0:00\.0, played backwards; .*fades in over 2 s/);
+    expect(audioOf(0)).toMatchObject({ reverse: true, fadeIn: 2 });
+    await set({ clips: ["Piano"], reverse: false });
+    expect(audioOf(0).reverse).toBeUndefined();
+    expect(audioOf(0).fadeOut).toBe(2);
+    // At the start of the song there is no room; further on, it ends where the clip starts.
+    const none = await set({ clips: ["Piano"], reversed_copy_before: true });
+    expect(none.ok ? "" : none.error).toMatch(/no room before the clip/);
+    session.run("mover", [{ type: "removeParts", ids: [ids[1]!, ids[2]!] }, { type: "moveParts", ids: [ids[0]!], by: { ticks: 8 * bar } }]);
+    const made = await set({ clips: ["Piano"], reversed_copy_before: true });
+    const copy = Object.values(session.song.parts!).find((p) => p.audio?.reverse)!;
+    expect(made.ok ? made.text : made.error).toMatch(new RegExp(`Reversed copies before: ${copy.id} Piano`));
+    expect([copy.end, copy.audio!.fadeIn]).toEqual([session.song.parts![ids[0]!]!.start, 2]);
+    expect(audioOf(0).reverse).toBeUndefined();
+    const nothing = await set({ clips: ["Voz"], reversed_copy_before: false });
+    expect(nothing.ok).toBe(false);
+  });
+
   it("without a beat to hear it asks for the tempo and changes nothing; given one, it is the AI's", async () => {
     const r = await set({ clips: [ids[0], "Voz"], follow_tempo: true });
     expect(r.ok ? "" : r.error).toMatch(/hears no beat in p\d+ «Voz»: give 'bpm'/);

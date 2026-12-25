@@ -21,7 +21,7 @@ import { curveLines, levelsText } from "./texts.js";
 import { type AnalysisContext, mixReport, referenceReport } from "./listen.js";
 import type { ChannelAnalysis } from "../../shared/analysis.js";
 import { type LoudnessTarget, TARGETS } from "../../shared/analysis.js";
-import { TRANSITIONS_PLUGIN, isTransitions, CLIP_BPM_MAX, CLIP_BPM_MIN, CLIP_GAIN_MAX, CLIP_GAIN_MIN, CLIP_SEMITONES, type ClipFit, type ClipShaping, SILENCE_DB, clipWarp, setClipFit, setClipShape, automationOwners, bpmAt, kindName, laneLabel, laneText, lanesOf, shiftAutomation, writeAutomation, setAutomation } from "@fourhands/core";
+import { TRANSITIONS_PLUGIN, isTransitions, CLIP_BPM_MAX, CLIP_BPM_MIN, CLIP_GAIN_MAX, CLIP_GAIN_MIN, CLIP_SEMITONES, type ClipFit, type ClipShaping, SILENCE_DB, clipSource, clipWarp, reverseClips, reversedBefore, setClipFit, setClipShape, automationOwners, bpmAt, kindName, laneLabel, laneText, lanesOf, shiftAutomation, writeAutomation, setAutomation } from "@fourhands/core";
 import { staticValue } from "../../shared/automation.js";
 import { parsePan } from "../../shared/mix.js";
 import { type ChainTarget, type CurveModule, type CurvePoint, CURVE_MODULES, parseCurve, type Insert, type InsertKind, type InsertSpec, DYNAMIC_BANDS, OWN_EFFECTS, OWN_KINDS, SIDECHAIN_KINDS, type Sidechain, addInsert, allInserts, chainOf, findInsert, insertName, moveInsert, paramDefs, paramText, removeInsert, updateInsert, parseParamValue, NOTE_VALUES } from "@fourhands/core";
@@ -2162,7 +2162,10 @@ export class AiDesk {
         ...(fadeOut === undefined ? {} : { fadeOut: fadeOut as number }),
       };
       const shapes = Object.keys(shape).length > 0;
-      if (!Object.keys(given).length && !shapes) throw new MusicError("Say what to change: follow_tempo, bpm, fit_key, key, semitones, gain_db, fade_in or fade_out");
+      const { reverse, reversed_copy_before: before } = args as Record<string, unknown>;
+      if (reverse !== undefined && typeof reverse !== "boolean") throw new MusicError("reverse is true (backwards) or false (as it was recorded)");
+      if (before !== undefined && typeof before !== "boolean") throw new MusicError("reversed_copy_before is true or false");
+      if (!Object.keys(given).length && !shapes && reverse === undefined && !before) throw new MusicError("Say what to change: follow_tempo, bpm, fit_key, key, semitones, gain_db, fade_in, fade_out, reverse or reversed_copy_before");
       const document = this.session.document;
       const clips = names.map((n: string) => this.clip(n));
       const changes: Array<{ id: string; fit: ClipFit }> = [];
@@ -2192,10 +2195,13 @@ export class AiDesk {
       if (this.session.document !== document) throw new MusicError("The user opened another song while the clips were being listened to");
       // Again: it may have closed while a file was being listened to.
       const iv = this.intervention(conn, args);
-      this.write(iv, (tx) => {
+      const copies = this.write(iv, (tx) => {
         for (const c of changes) if (Object.keys(c.fit).length) setClipFit(tx, [c.id], c.fit);
+        // Before the fades: the ones given are for the clip as it stays.
+        if (reverse !== undefined) reverseClips(tx, changes.map((c) => c.id), reverse);
         // After the tempo: how long a clip that follows it is heard, and so what fades fit, depends on it.
         if (shapes) setClipShape(tx, changes.map((c) => c.id), shape);
+        return before ? reversedBefore(tx, changes.map((c) => c.id)) : [];
       });
       const did = [
         ...(follow === undefined ? [] : [follow ? "following the tempo" : "at their own speed"]),
@@ -2203,12 +2209,16 @@ export class AiDesk {
         ...(semitones === undefined ? [] : [`${semitones as number} semitones by hand`]),
         ...(gain === undefined ? [] : [`at ${gain as number} dB of their own`]),
         ...(fadeIn === undefined && fadeOut === undefined ? [] : ["with other fades"]),
+        ...(reverse === undefined ? [] : [reverse ? "backwards" : "forwards"]),
+        ...(copies.length ? ["with a reversed copy before"] : []),
       ];
       iv.other.push(`${plural(changes.length, "audio clip")} ${did.join(", ") || "with another original tempo or key"}`);
       this.emit();
       const now = changes.map((c) => this.song.parts![c.id]!);
-      const making = now.some((p) => clipWarp(this.song, p));
-      return `${clipsText(this.song, now)}. ${making ? "The app is adjusting the audio now: until it ends those clips are silent. " : ""}${toKey || semitones ? "The MIDI notes stay where they are: the ones taken out of these clips before no longer match them, and repitch_notes moves them if the user wants it. " : ""}${this.rev()}`;
+      const made = copies.map((id) => this.song.parts![id]!);
+      const making = [...now, ...made].some((p) => clipWarp(this.song, p));
+      const roomless = before && made.length < now.length ? `${plural(now.length - made.length, "clip")} had no room before for a copy. ` : "";
+      return `${clipsText(this.song, now)}. ${made.length ? `Reversed copies before: ${clipsText(this.song, made)}. ` : ""}${roomless}${making ? "The app is adjusting the audio now: until it ends those clips are silent. " : ""}${toKey || semitones ? "The MIDI notes stay where they are: the ones taken out of these clips before no longer match them, and repitch_notes moves them if the user wants it. " : ""}${this.rev()}`;
     },
 
     // A5b: the notes of an audio clip, as its menu does (ESTUDIO_PISTAS_AUDIO.md, 13.7).
@@ -2221,7 +2231,8 @@ export class AiDesk {
       // Its own undo step: it would split in two the one of an intervention under way.
       const mine = this.openOf(conn.client);
       if (mine) throw new MusicError(`Your intervention ${mine.id} is open, and these notes are an undo step of their own: call end_intervention first`);
-      const { file, offset, seconds } = clip.audio;
+      const { file } = clip.audio;
+      const { offset, seconds } = clipSource(clip.audio);
       const model = notes.model(kind);
       if (!model.ready)
         throw new MusicError(

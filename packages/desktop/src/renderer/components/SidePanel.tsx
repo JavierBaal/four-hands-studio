@@ -4,7 +4,7 @@
  * closes with Esc or its arrow.
  */
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { CLIP_BPM_MAX, CLIP_BPM_MIN, CLIP_GAIN_MAX, CLIP_GAIN_MIN, CLIP_SEMITONES, type KeySignature, type Part, type Track, bpmAt, clipShape, clipWarp, isAudioTrack, isTransitions, keyAt, keyShift, trackParts } from "@fourhands/core";
+import { CLIP_BPM_MAX, CLIP_BPM_MIN, CLIP_GAIN_MAX, CLIP_GAIN_MIN, CLIP_SEMITONES, type KeySignature, type Part, type Track, bpmAt, clipShape, clipWarp, isAudioTrack, isTransitions, keyAt, keyShift, trackParts, warpStretches } from "@fourhands/core";
 import { formatBpm, formatGain, formatSeconds, signed, tempoForSong, typedNumber } from "../../shared/clip-fit.js";
 import { keyName } from "../music.js";
 import type { AudioLayer } from "../audio-layer.js";
@@ -291,7 +291,7 @@ function ClipCard({ audio, own }: { audio: AudioLayer; own: readonly Part[] }) {
     if (following < clips.length || !sameBpm || clips.some((c) => Math.abs(c.under - one.under) > 0.005)) return null;
     if (!clips.every((c) => steady(c.part, c.bpm!))) return t("fitChanges");
     const to = one.under;
-    if (!clipWarp(song, one.part)) return t("fitSame", { bpm: formatBpm(to, lang) });
+    if (!warpStretches(clipWarp(song, one.part))) return t("fitSame", { bpm: formatBpm(to, lang) });
     const pct = Math.max(1, Math.round(Math.abs(to / one.bpm! - 1) * 100));
     return t(to < one.bpm! ? "fitSlower" : "fitFaster", { from: formatBpm(one.bpm!, lang), to: formatBpm(to, lang), pct });
   };
@@ -442,6 +442,7 @@ function ShapeRows({ parts }: { parts: readonly Part[] }) {
   const actions = useActions();
   const song = useSong();
   const now = parts.map((p) => clipShape(song, p));
+  const back = parts.filter((p) => p.audio!.reverse).length;
   const [typed, setTyped] = useState<{ what: "gain" | "fadeIn" | "fadeOut"; text: string } | null>(null);
   const ids = parts.map((p) => p.id).join(",");
   useEffect(() => setTyped(null), [ids]);
@@ -496,6 +497,17 @@ function ShapeRows({ parts }: { parts: readonly Part[] }) {
       {row("gain", t("clipGain"), t("clipGainTip"), "dB")}
       {row("fadeIn", t("clipFadeIn"), t("clipFadeTip"), t("clipSeconds"))}
       {row("fadeOut", t("clipFadeOut"), t("clipFadeTip"), t("clipSeconds"))}
+      <label className="tcguide fitnext" title={t("clipReversedTip")}>
+        <input
+          type="checkbox"
+          checked={back === parts.length}
+          ref={(el) => {
+            if (el) el.indeterminate = back > 0 && back < parts.length;
+          }}
+          onChange={() => actions.reverseClips(parts.map((p) => p.id), back < parts.length)}
+        />
+        {t("clipReversedBox")}
+      </label>
     </>
   );
 }

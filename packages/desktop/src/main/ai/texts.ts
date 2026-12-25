@@ -3,7 +3,7 @@
  * as compact text in English. Pure functions of the song, so they are tested without the app.
  * Notes themselves are formatted by the core (compact.ts).
  */
-import { isTransitions, type AudioClip, CURVE_MODULES, type CurveModule, DYNAMIC_BANDS, curvePointsText, curvePreset, presetNames, clipShape, clipShift, type Insert, automationSummary, busList, trackParts, laneLabel, insertName, kindName, paramDefs, paramText } from "@fourhands/core";
+import { isTransitions, type AudioClip, CURVE_MODULES, type CurveModule, DYNAMIC_BANDS, curvePointsText, curvePreset, presetNames, clipShape, clipShift, clipSource, type Insert, automationSummary, busList, trackParts, laneLabel, insertName, kindName, paramDefs, paramText } from "@fourhands/core";
 import { type EngineLevels, type EngineLoad, levelsReport } from "../../shared/mix.js";
 import { trackColorId } from "../../shared/track-colors.js";
 import {
@@ -224,7 +224,7 @@ function partBars(song: Song, p: { start: number; end: number }): string {
 /** A1: an audio track's clips: where each sounds and what of its file ("from 0:12, 41.0 s of «Voz.wav»"). */
 export function clipsText(song: Song, list: readonly Part[]): string {
   const time = (s: number) => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, "0")}`;
-  const shown = list.slice(0, 12).map((p) => `${p.id} ${p.name} ${partBars(song, p).replace(/^c\. /, "")} (${p.audio!.seconds.toFixed(1)} s of «${p.audio!.name}» from ${time(p.audio!.offset)}; ${clipFitText(song, p)})`);
+  const shown = list.slice(0, 12).map((p) => `${p.id} ${p.name} ${partBars(song, p).replace(/^c\. /, "")} (${p.audio!.seconds.toFixed(1)} s of «${p.audio!.name}» from ${time(clipSource(p.audio!).offset)}${p.audio!.reverse ? ", played backwards" : ""}; ${clipFitText(song, p)})`);
   return shown.join(", ") + (list.length > 12 ? ` and ${list.length - 12} more` : "");
 }
 

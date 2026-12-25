@@ -1,6 +1,6 @@
 /**
- * A4a, A4b (ESTUDIO_PISTAS_AUDIO.md, 14.2): what a clip at the song's tempo or key plays. The engine
- * makes a stretched copy of its file once (main/audio-fitter.ts) and the clip player plays it; both
+ * A4a, A4b (ESTUDIO_PISTAS_AUDIO.md, 14.2): what a clip at the song's tempo or key, or backwards (FX5),
+ * plays. A copy of its file is made once (main/audio-fitter.ts) and the clip player plays it; both
  * sides name that copy the same way, from the file and the stretch it needs, so a plan built before
  * the copy exists is already right: the clip is silent until it arrives.
  */
@@ -12,7 +12,7 @@ export function fittedFile(file: string, key: string): string {
   return `${file.replace(/\.wav$/, "")}-${key}.wav`;
 }
 /** A stretched copy's name, and only that. */
-export const isFittedFile = (name: string): boolean => /^[\w.-]+-(t\d+|m[0-9a-f]{16})([ud]\d+)?\.wav$/.test(name);
+export const isFittedFile = (name: string): boolean => /^[\w.-]+-(t\d+|m[0-9a-f]{16})([ud]\d+)?r?\.wav$/.test(name);
 
 /** The file the engine plays for a clip, and its stretch when it is a copy. */
 export function clipPlays(song: Song, part: Pick<Part, "start" | "audio">): { file: string; warp: ClipWarp | null } {
@@ -28,7 +28,12 @@ export interface FitWanted {
   file: string;
   map: ClipWarp["map"];
   semitones: number;
+  /** Backwards: `map` speaks of the file already turned round. */
+  reverse?: true;
 }
+
+/** Whether a copy goes at its file's own speed: what changes is its pitch, or the way it goes. */
+export const isSteady = ({ map }: Pick<FitWanted, "map">): boolean => map.length === 2 && map[1]![0] === map[1]![1];
 
 /** Every copy the song needs, once each. */
 export function fitsWanted(song: Song): FitWanted[] {
@@ -36,7 +41,7 @@ export function fitsWanted(song: Song): FitWanted[] {
   for (const part of Object.values(song.parts ?? {})) {
     if (!part.audio || !isAudioTrack(song.tracks[part.trackId])) continue;
     const { file, warp } = clipPlays(song, part);
-    if (warp && !out.has(file)) out.set(file, { name: file, file: part.audio.file, map: warp.map, semitones: warp.semitones });
+    if (warp && !out.has(file)) out.set(file, { name: file, file: part.audio.file, map: warp.map, semitones: warp.semitones, ...(warp.reverse ? { reverse: true } : {}) });
   }
   return [...out.values()];
 }

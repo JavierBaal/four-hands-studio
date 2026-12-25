@@ -32,6 +32,10 @@ Pick one from each job at most, and often only one. A riser with nothing to land
 - **Its controls** (`automate`, `instrument: Brightness` and so on) move the whole kit: 50 % is as designed. Dirt for harder styles, less Brightness for a dark or a quiet song, more Space for cinema.
 - It is the user's kit as well: with a track's own effects (saturation, delay, EQ) the same riser becomes another. Change the sound that way before layering a second riser.
 
+## A sound that leads into itself
+
+With audio in the song (a cymbal, a chord, a voice, a guitar), the most natural announcement is that same sound backwards: `set_clip` with `reversed_copy_before: true` keeps the clip and puts a reversed copy that ends exactly where it starts. It lasts as long as the clip, or as long as the room before it; a `fade_in` on the copy or a shorter clip makes it more discreet. Set the tempo first: a copy at its own speed leaves the hit if the tempo changes later. Notes have no such thing: for a MIDI cymbal use the reversed splash.
+
 ## The silence is part of it
 
 What makes a drop big is what is taken away just before it. Before adding anything, try to remove:

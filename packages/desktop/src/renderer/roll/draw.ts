@@ -2,7 +2,7 @@
  * Canvas drawing of the piano roll, the keyboard, the velocity lane and the arrangement lanes
  * (docs/architecture.md, 8), with the colours and sizes of docs/design.md (2.9, 4, 5).
  */
-import { type AutoPoint, type Meter, type Note, type Song, type Track, barAt, barStart, barTicks, beatTicks, keyAt, laneValueAt, lanesOf, parseLaneKey, songEnd, trackParts, isAudioTrack, clipSecondAt, type Part } from "@fourhands/core";
+import { type AutoPoint, type Meter, type Note, type Song, type Track, barAt, barStart, barTicks, beatTicks, keyAt, laneValueAt, lanesOf, parseLaneKey, songEnd, trackParts, isAudioTrack, clipSecondAt, type AudioClip, type Part } from "@fourhands/core";
 import { scaleMarks, toFraction } from "./automation-edit.js";
 import type { ArrangementRow } from "./arrangement-rows.js";
 import { staticValue } from "../../shared/automation.js";
@@ -367,6 +367,15 @@ export interface ArrangementLayout {
   badge?: (part: Part) => string | null;
 }
 
+/** A clip's peaks as it is heard: the file's, or turned round for one that plays it backwards (FX5). */
+export function clipPeaks(audio: AudioClip, peaks: Uint8Array | null | undefined): Uint8Array | null | undefined {
+  if (!audio.reverse || !peaks) return peaks;
+  let back = turnedPeaks.get(peaks);
+  if (!back) turnedPeaks.set(peaks, (back = peaks.slice().reverse()));
+  return back;
+}
+const turnedPeaks = new WeakMap<Uint8Array, Uint8Array>();
+
 /**
  * A1: a clip's waveform in a box, from its file's peaks (one byte per 10 ms, square-root scale):
  * `offset` and `seconds` say which stretch of the file the box shows. Mirrored around the middle.
@@ -549,7 +558,7 @@ export function drawArrangement(s: Surface, song: Song, tracks: readonly Track[]
         const seconds = clipSecondAt(song, placed, edited.end) - offset;
         const box = waveBox(X(edited.start), (edited.end - edited.start) * px, y0, layout.laneHeight);
         const shape = drawnShape(song, { start: edited.start, end: edited.end, audio: p.audio }, px);
-        drawClipWave(ctx, box.x, box.y, box.w, box.h, color, layout.peaks?.(p.audio.file), offset, seconds, 0.85, shape);
+        drawClipWave(ctx, box.x, box.y, box.w, box.h, color, clipPeaks(p.audio, layout.peaks?.(p.audio.file)), offset, seconds, 0.85, shape);
         drawFades(ctx, box, shape, pv?.selected.has(p.id) === true);
       }
     }
@@ -591,7 +600,7 @@ export function drawArrangement(s: Surface, song: Song, tracks: readonly Track[]
       const w = Math.max(2, (p.end - p.start) * px - 2);
       drawPartFrame(ctx, x, y0 + 2, w, h, partLabel(p, layout), color, "ghost");
       const { lo, hi } = pitchRange.get(p.trackId) ?? { lo: 0, hi: 127 };
-      if (p.audio) drawClipWave(ctx, x + 1, y0 + 2 + PART_BAND + 2, w - 2, h - PART_BAND - 4, color, layout.peaks?.(p.audio.file), p.audio.offset, p.audio.seconds, 0.6, drawnShape(song, p, px));
+      if (p.audio) drawClipWave(ctx, x + 1, y0 + 2 + PART_BAND + 2, w - 2, h - PART_BAND - 4, color, clipPeaks(p.audio, layout.peaks?.(p.audio.file)), p.audio.offset, p.audio.seconds, 0.6, drawnShape(song, p, px));
       const range = Math.max(hi - lo, 1);
       const top = y0 + 2 + PART_BAND + 3;
       const inner = h - PART_BAND - 6;
@@ -622,7 +631,7 @@ export function drawArrangement(s: Surface, song: Song, tracks: readonly Track[]
       if (x > width) break;
       if (x + w < 0) continue;
       drawPartFrame(ctx, x, y0 + 2, w, h, partLabel(p, layout), color, "ghost");
-      if (p.audio) drawClipWave(ctx, x + 1, y0 + 2 + PART_BAND + 2, w - 2, h - PART_BAND - 4, color, layout.peaks?.(p.audio.file), p.audio.offset, p.audio.seconds, 0.5, drawnShape(song, p, px));
+      if (p.audio) drawClipWave(ctx, x + 1, y0 + 2 + PART_BAND + 2, w - 2, h - PART_BAND - 4, color, clipPeaks(p.audio, layout.peaks?.(p.audio.file)), p.audio.offset, p.audio.seconds, 0.5, drawnShape(song, p, px));
       ctx.fillStyle = color;
       for (const n of notesByTrack.get(p.trackId) ?? []) {
         if (n.start < p.start || n.start >= p.end) continue;

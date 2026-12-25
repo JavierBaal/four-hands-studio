@@ -8,7 +8,7 @@
  * - "Añadir pista" under the headers opens the instrument palette.
  */
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { type Part, type Song, barStart, barTicks, bpmAt, clipShape, clipTickAt, clipWarp, isAudioTrack, isTransitions, orderedSections, orderedTracks, partAt, partNotes, repeatShifts, trackParts } from "@fourhands/core";
+import { type Part, type Song, barStart, barTicks, bpmAt, clipShape, clipTickAt, clipWarp, fitsBefore, isAudioTrack, isTransitions, orderedSections, orderedTracks, partAt, partNotes, repeatShifts, trackParts, warpStretches } from "@fourhands/core";
 import type { PartsView } from "../roll/draw.js";
 import { activeTrack, notesByTrack, trackColors, useActions, useApp, useSize, useSong, useView } from "../context.js";
 import { arrangementTotal, drawArrangement, drawArrangementViewport, drawAutomationRows, prepare, waveBox } from "../roll/draw.js";
@@ -20,6 +20,7 @@ import { formatBpm, formatGain, formatSeconds, signed } from "../../shared/clip-
 import { busList, findInsert, insertName, laneValueAt, laneValueText, lanesOf, paramDefs, parseLaneKey } from "@fourhands/core";
 import { staticValue } from "../../shared/automation.js";
 import { SIZE, T, trackColor } from "../theme.js";
+import type { MenuItem } from "../editor.js";
 import { gridTicks, snapNearest } from "../roll/geometry.js";
 import type { AudioLayer } from "../audio-layer.js";
 import { InlineEdit } from "./InlineEdit.js";
@@ -242,13 +243,11 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
       // A4a, A4b: from which tempo to which, and how many semitones, when it does not sound as its file.
       badge: (p: Part) => {
         const warp = p.audio ? clipWarp(song, p) : null;
-        const gain = p.audio?.gain ? t("clipDb", { db: formatGain(p.audio.gain, lang) }) : null;
-        if (!warp) return gain;
-        const stretched = p.audio!.follow && Math.abs(warp.map.at(-1)![1] / warp.map.at(-1)![0] - 1) > 1e-4;
         return [
-          ...(stretched || warp.map.length > 2 ? [t("fitBadge", { from: formatBpm(p.audio!.bpm!, lang), to: formatBpm(bpmAt(song, p.start), lang) })] : []),
-          ...(warp.semitones ? [signed(warp.semitones)] : []),
-          ...(gain ? [gain] : []),
+          ...(warpStretches(warp) ? [t("fitBadge", { from: formatBpm(p.audio!.bpm!, lang), to: formatBpm(bpmAt(song, p.start), lang) })] : []),
+          ...(warp?.semitones ? [signed(warp.semitones)] : []),
+          ...(p.audio?.gain ? [t("clipDb", { db: formatGain(p.audio.gain, lang) })] : []),
+          ...(p.audio?.reverse ? [t("clipReversed")] : []),
         ].join("  ·  ");
       },
     });
@@ -640,14 +639,22 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
         const p = song.parts![id]!;
         return p.start < song.context.cursor && song.context.cursor < p.end;
       });
+      const clipsIn = sel.filter((id) => song.parts![id]!.audio);
       const oneTrack = new Set(sel.map((id) => song.parts![id]!.trackId)).size === 1;
       const x = ((part.start - t0) / total) * rect.width;
       const y = rowAt(rows, e.clientY - rect.top + scrollTop)!.y;
-      actions.menu(e.clientX, e.clientY, [
+      const items: MenuItem[] = [
         { label: t("partSplit"), shortcut: "Alt+X", disabled: !cursorIn, run: () => void actions.splitParts(sel, song.context.cursor) },
         { label: t("partMerge"), shortcut: "G", disabled: sel.length < 2 || !oneTrack, run: () => void actions.mergeParts(sel) },
         { label: t("partDuplicate"), shortcut: "D", run: () => void actions.duplicateParts(sel) },
         { label: t("partRepeat"), run: () => actions.openRepeat(sel, e.clientX, e.clientY) },
+        // FX5: audio turned round where it is, or a copy that swells into the clip.
+        ...(clipsIn.length
+          ? [
+              { label: t("clipReverse"), shortcut: "I", run: () => actions.reverseClips(clipsIn) },
+              { label: t("clipReverseBefore"), disabled: !clipsIn.some((id) => fitsBefore(song, song.parts![id]!)), run: () => void actions.reversedBefore(clipsIn) },
+            ]
+          : []),
         { label: t("partRename"), disabled: sel.length !== 1, run: () => setRenaming({ id: part.id, x: Math.max(0, x), y: y + 2, w: Math.max(120, ((part.end - part.start) / total) * rect.width) }) },
         // A1: a clip's file, in the audio folder.
         ...(part.audio && sel.length === 1 ? [{ label: t("audioReveal"), run: () => actions.revealAudio(part.audio!.file) }] : []),
@@ -657,7 +664,9 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
         ...(part.audio && sel.length === 1 ? [{ label: t("notesFromInstrument"), run: () => void actions.notesFrom("instrument", part.id) }] : []),
         { separator: true },
         { label: t("partDelete"), shortcut: t("keyDelete"), run: () => actions.removeParts(sel) },
-      ]);
+      ];
+      // Whatever is chosen, the menu goes.
+      actions.menu(e.clientX, e.clientY, items.map((it) => (it.run ? { ...it, run: () => (actions.closeMenus(), it.run!()) } : it)));
       return;
     }
     if (row?.kind !== "lane") return;

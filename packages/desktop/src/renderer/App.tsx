@@ -193,6 +193,12 @@ export function App({ audio, onEditor }: AppProps) {
           if (!partsChosen().length) return false;
           void actions.duplicateParts(partsChosen());
           return true;
+        case "clipReverse": {
+          const clips = partsChosen().filter((id) => replica.song.parts?.[id]?.audio);
+          if (!clips.length) return false;
+          actions.reverseClips(clips);
+          return true;
+        }
         case "splitAtCursor": {
           const cursor = replica.song.context.cursor;
           const chosen = partsChosen();
