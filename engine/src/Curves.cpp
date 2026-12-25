@@ -1,6 +1,7 @@
 // Four Hands Engine: the «Curves» effect (FX3, 24/12/2026; docs/audio-engine.md, 19).
 //
-// Three curves move the time, a filter and the volume of what goes through it, in that order. How
+// Four curves move the time, a distortion, a filter and the volume of what goes through it, in that
+// order, each on the whole sound or only on some of its bands (FX5). How
 // the sound is read back in time comes from Delay.cpp and PluginProcessor.cpp, Copyright (C)
 // tiagolr (Tilr), in TIME-12 1.2.3 (https://github.com/tiagolr/time12), GPL-3.0: the interpolated
 // read and the crossfade when the curve jumps. Rewritten for this engine on 24/12/2026; that part
@@ -8,7 +9,9 @@
 //
 // Everything looks a little ahead (kAheadMs): the curve is known, so a gate is open when the hit
 // arrives, a drop has dropped, and a repeat fades in before its first sample.
+#include "Bands.h"
 #include "Curves.h"
+#include "Distortion.h"
 #include "Ms20Filter.h"
 
 namespace fh
@@ -26,8 +29,10 @@ constexpr double kJump = 64.0;
 /** The filter's circuit bends what is loud: it works at this level, and «drive» pushes into it. */
 constexpr double kFilterLevel = 0.25;
 
-enum { pTimeEvery, pTimeAmount, pFilterEvery, pFilterAmount, pFilterType, pFilterFrom, pFilterTo, pFilterResonance, pFilterDrive, pVolumeEvery, pVolumeAmount, pRepeat, pCount };
-enum { mTime, mFilter, mVolume };
+enum { pTimeEvery, pTimeAmount, pTimeBands, pDistortionEvery, pDistortionAmount, pDistortionBands, pDistortionType, pDistortionDrive, pDistortionTone, pFilterEvery, pFilterAmount, pFilterBands, pFilterType, pFilterFrom, pFilterTo, pFilterResonance, pFilterDrive, pVolumeEvery, pVolumeAmount, pVolumeBands, pCross1, pCross2, pRepeat, pCount };
+enum { mTime, mDistortion, mFilter, mVolume };
+/** The choices of «… bands» (CURVE_BANDS, packages/core/src/effects.ts): 1 the lows, 2 the mids, 4 the highs. */
+constexpr int kBands[] = { 7, 1, 2, 4, 3, 5, 6 };
 
 /** A value that gets where it is told in a few milliseconds, and exactly. */
 struct Glide
@@ -48,9 +53,25 @@ struct Glide
 class CurvesFx final : public OwnEffect
 {
 public:
-    void prepare (double r, int) override
+    void prepare (double r, int block) override
     {
         rate = r;
+        piece = juce::jmax (32, block);
+        for (auto* pair : { &came, &work, &act, &pass })
+            for (auto& v : *pair)
+                v.assign ((size_t) piece, 0.0f);
+        for (auto* v : { &pushes, &mixes })
+            v->assign ((size_t) piece, 0.0f);
+        for (auto& s : splits)
+        {
+            s.splitter.prepare (piece);
+            s.whole = {};
+            s.goes = {};
+            s.on = false;
+        }
+        cross1 = cross2 = 0;
+        distortion.prepare (rate, piece);
+        distorting = false;
         ahead = juce::jmax (1, (int) std::lround (kAheadMs / 1000.0 * rate));
         speed = 1.0 - std::exp (-3.0 / ahead);
         if (! set.curves[mTime].empty())
@@ -59,17 +80,20 @@ public:
         fade = 0;
         for (auto& f : filters)
             f.reset();
-        for (auto* g : { &timeMix, &filterMix, &filterAt, &gain })
+        for (auto* g : { &timeMix, &drive, &distortionMix, &filterMix, &filterAt, &gain })
             *g = {};
         hasLast = false;
         wasPlaying = false;
     }
     bool setParam (const juce::String& id, double v) override { return p.set (id, v); }
+    /** With a distortion, what its filters take. Read by the engine right after `makeCurveSet`. */
+    int latency() const override { return late.load(); }
     void setClock (const SongClock& c) override { clock = c; }
 
-    std::unique_ptr<CurveSet> makeCurveSet (const std::array<std::vector<CurvePoint>, 3>& points) const override
+    std::unique_ptr<CurveSet> makeCurveSet (const std::array<std::vector<CurvePoint>, kCurveModules>& points) const override
     {
         auto next = std::make_unique<CurveSet>();
+        late.store (points[mDistortion].empty() ? 0 : Distortion::kLate);
         for (size_t i = 0; i < points.size(); ++i)
             next->curves[i] = Curve (points[i]);
         if (! next->curves[mTime].empty() && set.tape[0].empty())
@@ -90,8 +114,6 @@ public:
 
     void process (float* L, float* R, int n, bool bypass) override
     {
-        const bool time = ! set.curves[mTime].empty() && ! set.tape[0].empty();
-        const bool filter = ! set.curves[mFilter].empty(), volume = ! set.curves[mVolume].empty();
         const double step = clock.step > 0 ? clock.step : 120.0 / 60.0 / rate;
         // With the song stopped the curves go on from where it was: what still rings keeps its shape.
         if (clock.playing && ! wasPlaying)
@@ -104,7 +126,7 @@ public:
         wasPlaying = clock.playing;
         idle = ppq + n * step;
 
-        static constexpr int every[] = { pTimeEvery, pFilterEvery, pVolumeEvery };
+        static constexpr int every[] = { pTimeEvery, pDistortionEvery, pFilterEvery, pVolumeEvery };
         for (size_t m = 0; m < lengths.size(); ++m)
         {
             // An automated length jumps in one tick; what is read on the way is no length.
@@ -112,71 +134,24 @@ public:
             if (std::abs (v - std::round (v)) < 1e-6)
                 lengths[m] = kLengths[juce::jlimit (0, kLengthCount - 1, (int) std::lround (v))];
         }
-        if (! time && ! filter && ! volume)
+        if (std::all_of (set.curves.begin(), set.curves.end(), [] (const Curve& c) { return c.empty(); }))
             return;
         gatherHits (n);
         const bool watched = watch.load (std::memory_order_relaxed) > 0;
         if (watched)
             watch.fetch_sub (n, std::memory_order_relaxed);
-
-        const double timeAmount = p[pTimeAmount] / 100.0, filterAmount = p[pFilterAmount] / 100.0, volumeAmount = p[pVolumeAmount] / 100.0;
-        const double from = p[pFilterFrom], reach = std::log (p[pFilterTo] / from), resonance = p[pFilterResonance] / 100.0;
-        const auto mode = (Ms20Filter::Mode) juce::jlimit (0, 2, (int) std::lround (p[pFilterType]));
-        const double drive = std::pow (10.0, p[pFilterDrive] / 20.0);
-        const double push = kFilterLevel * drive, back = 1.0 / (kFilterLevel * std::pow (drive, 0.75));
+        if (std::abs (p[pCross1] - cross1) > 1e-6 || std::abs (p[pCross2] - cross2) > 1e-6)
+        {
+            cross1 = p[pCross1];
+            cross2 = p[pCross2];
+            for (auto& s : splits)
+                s.splitter.set (rate, 3, cross1, cross2, 20000.0);
+        }
 
         // Now, and a little ahead: what each moment is of the song, and the note it comes after.
         Moment now { ppq, clock.sample, -1 }, soon { ppq + ahead * step, clock.sample + ahead, -1 };
-        for (int i = 0; i < n; ++i)
-        {
-            follow (now);
-            follow (soon);
-            double x[2] = { L[i], R[i] };
-            const double came = juce::jmax (std::abs (x[0]), std::abs (x[1]));
-            if (time)
-                tape (x, now, soon, timeAmount, step);
-            if (filter)
-            {
-                const auto place = placeIn (mFilter, soon, step);
-                const double mix = filterMix.to (place.state == Place::none ? 0.0 : filterAmount, speed);
-                const double at = filterAt.to (heightAt (mFilter, place), speed);
-                if (mix > 0)
-                {
-                    if (filterStep == 0)
-                        for (auto& f : filters)
-                            f.set (rate, from * std::exp (reach * at), resonance);
-                    for (int c = 0; c < 2; ++c)
-                        x[c] += (filters[(size_t) c].process (x[c] * push, mode) * back - x[c]) * mix;
-                    filterStep = (filterStep + 1) % Ms20Filter::kRamp;
-                }
-                else
-                {
-                    for (auto& f : filters)
-                        f.reset();
-                    filterStep = 0;
-                }
-            }
-            if (volume)
-            {
-                const auto place = placeIn (mVolume, soon, step);
-                const double g = gain.to (place.state == Place::none ? 1.0 : 1.0 - volumeAmount * (1.0 - heightAt (mVolume, place)), speed);
-                x[0] *= g;
-                x[1] *= g;
-            }
-            // Off, it goes on following the song, so turning it on again finds it in its place.
-            if (! bypass)
-            {
-                L[i] = (float) x[0];
-                R[i] = (float) x[1];
-            }
-            if (watched && clock.playing)
-                show (now, step, came, juce::jmax (std::abs (L[i]), std::abs (R[i])));
-            for (auto* m : { &now, &soon })
-            {
-                m->ppq += step;
-                ++m->sample;
-            }
-        }
+        for (int at = 0; at < n; at += piece)
+            run (L + at, R + at, juce::jmin (piece, n - at), bypass, watched && clock.playing, now, soon, step);
     }
 
     std::vector<CurveSlice> takeCurveSlices() override
@@ -207,6 +182,216 @@ private:
         double x = 0;
     };
 
+    /** What a module does to only some of the bands: each one goes in or past it, gliding. */
+    struct Split
+    {
+        BandSplitter splitter;
+        /** 1: the whole sound goes in, unsplit. */
+        Glide whole;
+        std::array<Glide, 3> goes;
+        bool on = false;
+    };
+
+    static void advance (Moment& m, double step)
+    {
+        m.ppq += step;
+        ++m.sample;
+    }
+
+    /** One piece of sound through the four modules, one after another. */
+    void run (float* L, float* R, int n, bool bypass, bool shows, Moment& now, Moment& soon, double step)
+    {
+        std::copy (L, L + n, came[0].begin());
+        std::copy (R, R + n, came[1].begin());
+        std::copy (L, L + n, work[0].begin());
+        std::copy (R, R + n, work[1].begin());
+        const bool time = ! set.curves[mTime].empty() && ! set.tape[0].empty();
+        if (time)
+            through (mTime, pTimeBands, n, [&] (float* const* x) { moveTime (x, n, now, soon, step); });
+        if (! set.curves[mDistortion].empty())
+            distort (n, soon, step);
+        else
+            distorting = false;
+        if (! set.curves[mFilter].empty())
+            through (mFilter, pFilterBands, n, [&] (float* const* x) { moveFilter (x, n, soon, step); });
+        if (! set.curves[mVolume].empty())
+            through (mVolume, pVolumeBands, n, [&] (float* const* x) { moveVolume (x, n, soon, step); });
+        for (int i = 0; i < n; ++i)
+        {
+            follow (now);
+            follow (soon);
+            // Off, it goes on following the song, so turning it on again finds it in its place.
+            if (! bypass)
+            {
+                L[i] = work[0][(size_t) i];
+                R[i] = work[1][(size_t) i];
+            }
+            else if (distorting)
+            {
+                L[i] = i < Distortion::kLate ? before[0][(size_t) i] : came[0][(size_t) (i - Distortion::kLate)];
+                R[i] = i < Distortion::kLate ? before[1][(size_t) i] : came[1][(size_t) (i - Distortion::kLate)];
+            }
+            if (shows)
+                show (now, step, juce::jmax (std::abs (came[0][(size_t) i]), std::abs (came[1][(size_t) i])), juce::jmax (std::abs (L[i]), std::abs (R[i])));
+            advance (now, step);
+            advance (soon, step);
+        }
+        // Its last samples, for when it is off: as late as the distortion makes it.
+        for (size_t c = 0; c < 2; ++c)
+        {
+            std::array<float, Distortion::kLate> last;
+            for (int k = 0; k < Distortion::kLate; ++k)
+            {
+                const int i = n - Distortion::kLate + k;
+                last[(size_t) k] = i >= 0 ? came[c][(size_t) i] : before[c][(size_t) (i + Distortion::kLate)];
+            }
+            before[c] = last;
+        }
+    }
+
+    /** Parts `work` into what goes in the module (`act`) and what goes past it. False if all goes in. */
+    bool split (int module, int bandsParam, int n)
+    {
+        auto& s = splits[(size_t) module];
+        const int bands = kBands[juce::jlimit (0, 6, (int) std::lround (p[(size_t) bandsParam]))];
+        if (bands == 7 && (! s.on || s.whole.value >= 1.0))
+        {
+            s.on = false;
+            return false;
+        }
+        if (! s.on)
+        {
+            // From the whole sound to its bands, without a step.
+            s.on = true;
+            s.whole.value = 1;
+            s.whole.fresh = false;
+            for (int b = 0; b < 3; ++b)
+                s.goes[(size_t) b] = { (bands >> b & 1) != 0 ? 1.0 : 0.0, false };
+        }
+        for (int c = 0; c < 2; ++c)
+            s.splitter.split (work[(size_t) c].data(), c, n);
+        for (int i = 0; i < n; ++i)
+        {
+            const double w = s.whole.to (bands == 7 ? 1.0 : 0.0, speed);
+            double g[3];
+            for (int b = 0; b < 3; ++b)
+                g[b] = s.goes[(size_t) b].to ((bands >> b & 1) != 0 ? 1.0 : 0.0, speed);
+            for (int c = 0; c < 2; ++c)
+            {
+                double a = 0, o = 0;
+                for (int b = 0; b < 3; ++b)
+                {
+                    const double x = s.splitter.band (b, c)[i];
+                    a += x * g[b];
+                    o += x * (1 - g[b]);
+                }
+                act[(size_t) c][(size_t) i] = (float) (a + (work[(size_t) c][(size_t) i] - a) * w);
+                pass[(size_t) c][(size_t) i] = (float) (o * (1 - w));
+            }
+        }
+        return true;
+    }
+
+    /** A module over the bands it is told to act on; the rest comes back untouched. */
+    template <typename F>
+    void through (int module, int bandsParam, int n, F&& move)
+    {
+        const bool parted = split (module, bandsParam, n);
+        auto& target = parted ? act : work;
+        float* x[2] = { target[0].data(), target[1].data() };
+        move (x);
+        if (parted)
+            for (size_t c = 0; c < 2; ++c)
+                for (size_t i = 0; i < (size_t) n; ++i)
+                    work[c][i] = act[c][i] + pass[c][i];
+    }
+
+    void moveTime (float* const* x, int n, Moment now, Moment soon, double step)
+    {
+        const double amount = p[pTimeAmount] / 100.0;
+        for (int i = 0; i < n; ++i)
+        {
+            follow (now);
+            follow (soon);
+            double y[2] = { x[0][i], x[1][i] };
+            tape (y, now, soon, amount, step);
+            x[0][i] = (float) y[0];
+            x[1][i] = (float) y[1];
+            advance (now, step);
+            advance (soon, step);
+        }
+    }
+
+    void distort (int n, Moment soon, double step)
+    {
+        if (! distorting)
+            distortion.again();
+        distorting = true;
+        const double amount = p[pDistortionAmount] / 100.0, most = p[pDistortionDrive];
+        for (int i = 0; i < n; ++i)
+        {
+            follow (soon);
+            const auto place = placeIn (mDistortion, soon, step);
+            mixes[(size_t) i] = (float) distortionMix.to (place.state == Place::none ? 0.0 : amount, speed);
+            pushes[(size_t) i] = (float) drive.to (heightAt (mDistortion, place) * most, speed);
+            advance (soon, step);
+        }
+        const bool parted = split (mDistortion, pDistortionBands, n);
+        auto& target = parted ? act : work;
+        float* x[2] = { target[0].data(), target[1].data() };
+        float* rest[2] = { pass[0].data(), pass[1].data() };
+        distortion.process (x, parted ? rest : nullptr, pushes.data(), mixes.data(), n, (int) std::lround (p[pDistortionType]), p[pDistortionTone]);
+        if (parted)
+            for (size_t c = 0; c < 2; ++c)
+                std::copy (act[c].begin(), act[c].begin() + n, work[c].begin());
+    }
+
+    void moveFilter (float* const* x, int n, Moment soon, double step)
+    {
+        const double amount = p[pFilterAmount] / 100.0;
+        const double from = p[pFilterFrom], reach = std::log (p[pFilterTo] / from), resonance = p[pFilterResonance] / 100.0;
+        const auto mode = (Ms20Filter::Mode) juce::jlimit (0, 2, (int) std::lround (p[pFilterType]));
+        const double pushed = std::pow (10.0, p[pFilterDrive] / 20.0);
+        const double push = kFilterLevel * pushed, back = 1.0 / (kFilterLevel * std::pow (pushed, 0.75));
+        for (int i = 0; i < n; ++i)
+        {
+            follow (soon);
+            const auto place = placeIn (mFilter, soon, step);
+            const double mix = filterMix.to (place.state == Place::none ? 0.0 : amount, speed);
+            const double at = filterAt.to (heightAt (mFilter, place), speed);
+            if (mix > 0)
+            {
+                if (filterStep == 0)
+                    for (auto& f : filters)
+                        f.set (rate, from * std::exp (reach * at), resonance);
+                for (int c = 0; c < 2; ++c)
+                    x[c][i] = (float) (x[c][i] + (filters[(size_t) c].process (x[c][i] * push, mode) * back - x[c][i]) * mix);
+                filterStep = (filterStep + 1) % Ms20Filter::kRamp;
+            }
+            else
+            {
+                for (auto& f : filters)
+                    f.reset();
+                filterStep = 0;
+            }
+            advance (soon, step);
+        }
+    }
+
+    void moveVolume (float* const* x, int n, Moment soon, double step)
+    {
+        const double amount = p[pVolumeAmount] / 100.0;
+        for (int i = 0; i < n; ++i)
+        {
+            follow (soon);
+            const auto place = placeIn (mVolume, soon, step);
+            const double g = gain.to (place.state == Place::none ? 1.0 : 1.0 - amount * (1.0 - heightAt (mVolume, place)), speed);
+            x[0][i] = (float) (x[0][i] * g);
+            x[1][i] = (float) (x[1][i] * g);
+            advance (soon, step);
+        }
+    }
+
     double heightAt (int module, const Place& place) const
     {
         const auto& c = set.curves[(size_t) module];
@@ -219,7 +404,7 @@ private:
         if (sliced == 0)
         {
             slice = {};
-            for (int k = 0; k < 3; ++k)
+            for (int k = 0; k < (int) kCurveModules; ++k)
                 if (! set.curves[(size_t) k].empty())
                     if (const auto place = placeIn (k, m, step); place.state == Place::running)
                         slice.at[(size_t) k] = (float) place.x;
@@ -366,7 +551,7 @@ private:
     SongClock clock;
     CurveSet set;
     /** Of each curve, as kLengths has them. */
-    std::array<double, 3> lengths { -1, -1, 1 };
+    std::array<double, kCurveModules> lengths { -1, -1, -1, 1 };
     std::array<juce::int64, 64> hits {};
     int hitCount = 0;
     /** Where the song was when it stopped. */
@@ -387,10 +572,22 @@ private:
 
     std::array<Ms20Filter, 2> filters;
     int filterStep = 0;
-    Glide timeMix, filterMix, filterAt, gain;
+    Glide timeMix, drive, distortionMix, filterMix, filterAt, gain;
 
-    Params<pCount> p { { "timeEvery", "timeAmount", "filterEvery", "filterAmount", "filterType", "filterFrom", "filterTo", "filterResonance", "filterDrive", "volumeEvery", "volumeAmount", "repeat" },
-                       { 11, 100, 11, 100, 0, 80, 16000, 20, 0, 8, 100, 0 } };
+    /** Room for a piece: what came, what is being made, and what goes in a module and past it. */
+    int piece = 512;
+    using Pair = std::array<std::vector<float>, 2>;
+    Pair came, work, act, pass;
+    std::vector<float> pushes, mixes;
+    std::array<Split, kCurveModules> splits;
+    double cross1 = 0, cross2 = 0;
+    Distortion distortion;
+    bool distorting = false;
+    mutable std::atomic<int> late { 0 };
+    std::array<std::array<float, Distortion::kLate>, 2> before {};
+
+    Params<pCount> p { { "timeEvery", "timeAmount", "timeBands", "distortionEvery", "distortionAmount", "distortionBands", "distortionType", "distortionDrive", "distortionTone", "filterEvery", "filterAmount", "filterBands", "filterType", "filterFrom", "filterTo", "filterResonance", "filterDrive", "volumeEvery", "volumeAmount", "volumeBands", "cross1", "cross2", "repeat" },
+                       { 11, 100, 0, 11, 100, 0, 0, 24, 0, 11, 100, 0, 0, 80, 16000, 20, 0, 8, 100, 0, 200, 3000, 0 } };
 };
 } // namespace
 

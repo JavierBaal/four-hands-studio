@@ -72,10 +72,12 @@ struct SongClock
     int pitch = -1;
 };
 
-/** The curves of the «Curves» effect: time, filter and volume, in that order (CURVE_MODULES). */
+/** What the «Curves» effect moves: time, distortion, filter and volume, in that order (CURVE_MODULES). */
+constexpr size_t kCurveModules = 4;
+/** The curves of a «Curves», one per module. */
 struct CurveSet
 {
-    std::array<Curve, 3> curves;
+    std::array<Curve, kCurveModules> curves;
     /** Room for the time curve to listen back, made off the audio thread; empty if it has none. */
     std::array<std::vector<float>, 2> tape;
 };
@@ -88,7 +90,7 @@ struct CurveSlice
 {
     static constexpr int kSamples = 64;
     float in = 0, out = 0;
-    std::array<float, 3> at { -1, -1, -1 };
+    std::array<float, kCurveModules> at { -1, -1, -1, -1 };
 };
 
 /** One of Four Hands' own effects. Parameters are set from the message thread (atomics). */
@@ -126,7 +128,7 @@ public:
     /** FX3: where the song is at the first sample of the next `process`. Audio thread. */
     virtual void setClock (const SongClock& /*clock*/) {}
     /** FX3: the curves as the song has them, ready to swap (message thread); null if it has none. */
-    virtual std::unique_ptr<CurveSet> makeCurveSet (const std::array<std::vector<CurvePoint>, 3>& /*points*/) const { return nullptr; }
+    virtual std::unique_ptr<CurveSet> makeCurveSet (const std::array<std::vector<CurvePoint>, kCurveModules>& /*points*/) const { return nullptr; }
     /** FX3: puts them in under the engine's lock; `set` leaves with the old ones. */
     virtual void swapCurveSet (CurveSet& /*set*/) {}
     /** FX4: what went through it since the last call, oldest first. It is kept only while someone asks. Message thread. */
