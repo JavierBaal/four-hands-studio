@@ -26,8 +26,9 @@ public:
         rate = r;
         up = std::make_unique<juce::dsp::Oversampling<float>> (4, kOrder, juce::dsp::Oversampling<float>::filterHalfBandPolyphaseIIR, true, false);
         up->initProcessing ((size_t) block);
-        for (auto& w : wet)
-            w.assign ((size_t) (block << kOrder), 0.0f);
+        for (auto* pair : { &wet, &fed })
+            for (auto& w : *pair)
+                w.assign ((size_t) (block << kOrder), 0.0f);
         own.assign ((size_t) block, 0.0);
         quick = 1 - std::exp (-1 / (0.005 * rate));
         keep = std::exp (-1 / rate);
@@ -45,6 +46,8 @@ public:
         power = held = came = left = 0;
         tone = {};
         dc = {};
+        bite = after = {};
+        setBite();
     }
 
     /**
@@ -59,15 +62,21 @@ public:
             from = type;
             type = newType;
             fade = kFade;
+            setBite();
         }
         setTone (tone100);
         float* io[4] = { act[0], act[1], pass != nullptr ? pass[0] : nullptr, pass != nullptr ? pass[1] : nullptr };
         auto high = up->processSamplesUp (juce::dsp::AudioBlock<float> (io, pass != nullptr ? 4 : 2, (size_t) n));
-        listen (act, n);
+        for (size_t c = 0; c < 2; ++c)
+        {
+            std::copy (high.getChannelPointer (c), high.getChannelPointer (c) + (n << kOrder), fed[c].begin());
+            bite.process (fed[c].data(), (int) c, n << kOrder);
+        }
+        listen (n);
         const int fades = fade;
         for (size_t c = 0; c < 2; ++c)
         {
-            float* x = high.getChannelPointer (c);
+            const float* x = fed[c].data();
             fade = fades;
             for (int i = 0; i < n; ++i)
             {
@@ -85,6 +94,7 @@ public:
                 if (fade > 0)
                     --fade;
             }
+            after.process (wet[c].data(), (int) c, n << kOrder);
         }
         match (high.getChannelPointer (0), high.getChannelPointer (1), n);
         for (size_t c = 0; c < 2; ++c)
@@ -105,15 +115,18 @@ public:
         up->processSamplesDown (out);
     }
 
-    /** The bend itself, for a wave already pushed. */
+    /**
+     * The bend itself, for a wave already pushed. The soft and the hard one are not even: they press
+     * one side more than the other, as a tube or a diode does, which adds the octave.
+     */
     static double shape (int type, double x)
     {
         switch (type)
         {
-            case 1: return juce::jlimit (-1.0, 1.0, x);
+            case 1: return juce::jlimit (-1.0, 1.0, x + 0.35);
             case 2: return std::sin (x * juce::MathConstants<double>::halfPi);
             case 3: return std::tanh (std::abs (x));
-            default: return std::tanh (x);
+            default: return std::tanh (x + 0.25);
         }
     }
 
@@ -125,6 +138,18 @@ private:
      * the lower half of the push did nothing (Fran, 25/12/2026).
      */
     static constexpr double kStart[] = { 0.4, 0.4, 0.25, 0.4 };
+
+    /**
+     * The bite of the soft and the hard bend (Fran chose it by ear, 25/12/2026): over 600 Hz they are
+     * pushed harder. A synth bass is already full of harmonics, and bent evenly, at the same level,
+     * it hardly changed. The other two change enough by themselves.
+     */
+    void setBite()
+    {
+        static constexpr double harder[] = { 10, 14, 0, 0 }, back[] = { -3, 0, 0, 0 };
+        bite.shelf (rate * (1 << kOrder), 600, harder[type], true, true);
+        after.shelf (rate * (1 << kOrder), 600, back[type], true, true);
+    }
 
     /** How much louder or softer each bend leaves a usual sound, every dB of push. */
     void level()
@@ -158,13 +183,19 @@ private:
      * phrase more than the soft ones. A peak out of nowhere counts at once: a hit after a silence
      * keeps its attack. Both sides together, so the image stays where it was.
      */
-    void listen (const float* const* x, int n)
+    void listen (int n)
     {
         for (int i = 0; i < n; ++i)
         {
-            const double l = (double) x[0][i] * x[0][i], r = (double) x[1][i] * x[1][i];
-            power += (0.5 * (l + r) - power) * quick;
-            held = juce::jmax (power, held * keep, 0.2 * juce::jmax (l, r));
+            double sum = 0, peak = 0;
+            for (int o = i << kOrder; o < (i + 1) << kOrder; ++o)
+            {
+                const double l = (double) fed[0][(size_t) o] * fed[0][(size_t) o], r = (double) fed[1][(size_t) o] * fed[1][(size_t) o];
+                sum += l + r;
+                peak = juce::jmax (peak, l, r);
+            }
+            power += (sum / (2 << kOrder) - power) * quick;
+            held = juce::jmax (power, held * keep, 0.2 * peak);
             own[(size_t) i] = juce::jmax (1e-5, std::sqrt (held));
         }
     }
@@ -185,7 +216,7 @@ private:
             }
             came += (a - came) * slow;
             left += (b - left) * slow;
-            const float gain = (float) juce::jlimit (0.25, 4.0, std::sqrt ((came + 1e-12) / (left + 1e-12)));
+            const float gain = (float) juce::jlimit (0.1, 10.0, std::sqrt ((came + 1e-12) / (left + 1e-12)));
             for (int o = i << kOrder; o < (i + 1) << kOrder; ++o)
             {
                 wet[0][(size_t) o] *= gain;
@@ -223,7 +254,8 @@ private:
     };
     double rate = 48000;
     std::unique_ptr<juce::dsp::Oversampling<float>> up;
-    std::array<std::vector<float>, 2> wet;
+    std::array<std::vector<float>, 2> wet, fed;
+    Biquad bite, after;
     std::array<std::array<double, (size_t) kMostDb + 1>, kTypes> backs {};
     std::array<Biquad, 2> tone;
     std::array<Dc, 2> dc;

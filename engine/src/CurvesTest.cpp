@@ -520,6 +520,27 @@ const auto deep = sine (kBar, 45);        auto t = s;
         std::cout << std::endl;
         if (dirty[1] < -35 || dirty[2] < -20 || dirty[3] < dirty[2] || dirty[4] < dirty[3])
             return fail (142, "how much it distorts");
+        // A synth bass is already full of harmonics: at the same level, it must still change up there.
+        Signal saw ((size_t) kBar, 0.0f);
+        for (int h = 1; h < 60; ++h)
+            for (int i = 0; i < kBar; ++i)
+                saw[(size_t) i] += (float) (0.05 / std::pow (h, 1.4) * std::sin (juce::MathConstants<double>::twoPi * 60 * h * i / kRate));
+        const auto above = [] (const Signal& x)
+        {
+            double sum = 0;
+            for (int h = 17; h < 60; ++h)
+                sum += std::pow (10.0, toneDb (x, 48000, 48000, 60.0 * h) / 10);
+            return 10 * std::log10 (sum);
+        };
+        std::array<double, 4> more {};
+        for (int type = 0; type < 4; ++type)
+        {
+            t.params = { { "distortionType", type }, { "distortionDrive", 24 } };
+            more[(size_t) type] = above (through (saw, t)) - above (saw);
+        }
+        std::cout << "curves, distortion: a synth bass gets over 1 kHz " << more[0] << " dB (soft), " << more[1] << " (hard), " << more[2] << " (fold), " << more[3] << " (rectify)" << std::endl;
+        if (more[0] < 2 || more[1] < 4 || more[2] < 4 || more[3] < 4)
+            return fail (142, "a distortion that is not heard");
         if (off > 2 || most3 - least3 > 1 || attack < -6 || std::abs (sub) > 1)
             return fail (142, "the distortion at other levels");
         // What folds back under 20 kHz from 5 kHz pushed 24 dB: nothing should be at 1, 2, 3 kHz.
