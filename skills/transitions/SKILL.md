@@ -38,7 +38,7 @@ What makes a drop big is what is taken away just before it. Before adding anythi
 
 - **Leave a hole.** Stop everything, the riser too, half a beat to a beat before the drop. A reversed splash or a vocal can be the only thing that crosses it.
 - **Take the low end out** during the build-up: mute kick and bass in the last bar or two, or close a high-pass on them, and give them back on the beat.
-- **Thin the rest.** The Curves effect on the music (not on the riser): a filter that opens over the build-up, a gate that gets faster, a distortion that rises (`Distortion curve: rise`, one bar to eight, mids and highs only), `Time curve: tape stop` on the last beat, on the Master or on one bus.
+- **Thin the rest.** The Curves effect on the music (not on the riser): a filter that opens over the build-up, a gate that gets faster, a distortion that rises (`Distortion curve: rise`, one bar to eight, mids and highs only), bits that break down on the last bar, a width that closes to mono just before the drop and is wide on it, `Time curve: tape stop` on the last beat, on the Master or on one bus.
 
 ## How to write one
 

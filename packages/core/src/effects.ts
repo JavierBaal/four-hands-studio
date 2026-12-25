@@ -18,7 +18,7 @@ function check(ok: boolean, message: string): asserts ok {
   if (!ok) throw new EffectError(message);
 }
 
-export type ParamUnit = "Hz" | "dB" | "ms" | ":1" | "Q" | "on" | "%" | "note" | "choice";
+export type ParamUnit = "Hz" | "dB" | "ms" | ":1" | "Q" | "on" | "%" | "bits" | "note" | "choice";
 
 /** One parameter of an own effect: its id, the name people read, its range and unit. */
 export interface ParamDef {
@@ -60,6 +60,9 @@ export const NOTE_VALUES: ReadonlyArray<{ id: string; beats: number; es: string;
   { id: "1/2D", beats: 3, es: "Blanca con puntillo", en: "1/2 dotted" },
   { id: "1/1", beats: 4, es: "Redonda", en: "1/1" },
 ];
+
+/** The choice of CURVE_BANDS that leaves the lows out. */
+const WITHOUT_LOWS = CURVE_BANDS.findIndex((b) => b.id === "mid + high");
 
 const pct = (id: string, name: string, d: number): ParamDef => ({ id, name, unit: "%", min: 0, max: 100, default: d });
 const q = (id: string, name: string, d: number): ParamDef => ({ id, name, unit: "Q", min: 0.3, max: 10, default: d, log: true });
@@ -236,13 +239,21 @@ export const OWN_EFFECTS: Record<Exclude<InsertKind, "plugin">, { name: { es: st
   // sound goes through untouched, so automating it puts a tape stop in one bar. With «Listen to» the
   // curves start at each note of another track and are drawn once, or keep repeating from it.
   // FX5 (25/12/2026): the distortion, and the bands each curve acts on; the two cuts are the same for
-  // the four curves.
+  // all the curves. Then (25/12/2026) the bits, the noise, the width and the pan. The noise listens to
+  // the bands it is told and comes whole; it and the width start without the lows, so a kick does not
+  // set the noise off and the bass stays in the centre.
   curves: {
     name: { es: "Curvas", en: "Curves" },
     params: [
       { id: "timeEvery", name: "Time every", unit: "choice", min: 0, max: TIME_LENGTHS.length - 1, default: curveLength("1b"), choices: TIME_LENGTHS },
       pct("timeAmount", "Time amount", 100),
       { id: "timeBands", name: "Time bands", unit: "choice", min: 0, max: CURVE_BANDS.length - 1, default: 0, choices: CURVE_BANDS },
+      { id: "bitsEvery", name: "Bits every", unit: "choice", min: 0, max: CURVE_LENGTHS.length - 1, default: curveLength("1b"), choices: CURVE_LENGTHS },
+      pct("bitsAmount", "Bits amount", 100),
+      { id: "bitsBands", name: "Bits bands", unit: "choice", min: 0, max: CURVE_BANDS.length - 1, default: 0, choices: CURVE_BANDS },
+      // How far it breaks with the curve at 100 %: the samples per second and the bits left.
+      hz("bitsRate", "Bits rate", 1000, 24000, 2200),
+      { id: "bitsDepth", name: "Bits depth", unit: "bits", min: 2, max: 12, default: 3 },
       { id: "distortionEvery", name: "Distortion every", unit: "choice", min: 0, max: CURVE_LENGTHS.length - 1, default: curveLength("1b"), choices: CURVE_LENGTHS },
       pct("distortionAmount", "Distortion amount", 100),
       { id: "distortionBands", name: "Distortion bands", unit: "choice", min: 0, max: CURVE_BANDS.length - 1, default: 0, choices: CURVE_BANDS },
@@ -284,9 +295,33 @@ export const OWN_EFFECTS: Record<Exclude<InsertKind, "plugin">, { name: { es: st
       hz("filterTo", "Filter to", 20, 20000, 16000),
       pct("filterResonance", "Filter resonance", 20),
       db("filterDrive", "Filter drive", 0, 24, 0),
+      { id: "noiseEvery", name: "Noise every", unit: "choice", min: 0, max: CURVE_LENGTHS.length - 1, default: curveLength("2b"), choices: CURVE_LENGTHS },
+      pct("noiseAmount", "Noise amount", 70),
+      { id: "noiseBands", name: "Noise bands", unit: "choice", min: 0, max: CURVE_BANDS.length - 1, default: WITHOUT_LOWS, choices: CURVE_BANDS },
+      // Between which frequencies it sounds, and whether it goes with each hit or with the level over a moment.
+      hz("noiseFrom", "Noise from", 20, 20000, 1500),
+      hz("noiseTo", "Noise to", 20, 20000, 12000),
+      {
+        id: "noiseFollows",
+        name: "Noise follows",
+        unit: "choice",
+        min: 0,
+        max: 1,
+        default: 0,
+        choices: [
+          { id: "hits", es: "Cada golpe", en: "Each hit" },
+          { id: "level", es: "El nivel general", en: "Overall level" },
+        ],
+      },
       { id: "volumeEvery", name: "Volume every", unit: "choice", min: 0, max: CURVE_LENGTHS.length - 1, default: curveLength("1/4"), choices: CURVE_LENGTHS },
       pct("volumeAmount", "Volume amount", 100),
       { id: "volumeBands", name: "Volume bands", unit: "choice", min: 0, max: CURVE_BANDS.length - 1, default: 0, choices: CURVE_BANDS },
+      { id: "widthEvery", name: "Width every", unit: "choice", min: 0, max: CURVE_LENGTHS.length - 1, default: curveLength("2b"), choices: CURVE_LENGTHS },
+      pct("widthAmount", "Width amount", 100),
+      { id: "widthBands", name: "Width bands", unit: "choice", min: 0, max: CURVE_BANDS.length - 1, default: WITHOUT_LOWS, choices: CURVE_BANDS },
+      { id: "panEvery", name: "Pan every", unit: "choice", min: 0, max: CURVE_LENGTHS.length - 1, default: curveLength("1b"), choices: CURVE_LENGTHS },
+      pct("panAmount", "Pan amount", 100),
+      { id: "panBands", name: "Pan bands", unit: "choice", min: 0, max: CURVE_BANDS.length - 1, default: 0, choices: CURVE_BANDS },
       hz("cross1", "Low/Mid crossover", 40, 1000, 200),
       hz("cross2", "Mid/High crossover", 500, 12000, 3000),
       on("repeat", "Repeat after a note", 0),
@@ -330,6 +365,8 @@ export function paramText(def: ParamDef, value: number, lang: "es" | "en" = "en"
       return value >= 0.5 ? "on" : "off";
     case "%":
       return `${Math.round(value)} %`;
+    case "bits":
+      return `${Math.round(value)} bits`;
     case "note": {
       const n = NOTE_VALUES[Math.max(0, Math.min(NOTE_VALUES.length - 1, Math.round(value)))]!;
       return lang === "es" ? n.es : n.en;
@@ -561,7 +598,7 @@ export function unitToParam(def: ParamDef, unit: number): number {
   if (def.unit === "on") return u >= 0.5 ? 1 : 0;
   if (def.unit === "Hz") return v < 1000 ? Math.round(v) : Math.round(v / 10) * 10;
   if (def.unit === "Q") return Math.round(v * 100) / 100;
-  if (def.unit === "%" || def.unit === "note" || def.unit === "choice") return Math.round(v);
+  if (def.unit === "%" || def.unit === "bits" || def.unit === "note" || def.unit === "choice") return Math.round(v);
   return Math.round(v * 10) / 10;
 }
 
@@ -583,7 +620,7 @@ export function parseParamValue(def: ParamDef, text: string): number | null {
     if (["off", "no", "0", "false"].includes(t)) return 0;
     return null;
   }
-  const m = /^([-+]?\d+(?:\.\d+)?)\s*(khz|hz|dbtp|db|ms|s|:1|q|%)?$/.exec(t);
+  const m = /^([-+]?\d+(?:\.\d+)?)\s*(khz|hz|dbtp|db|ms|s|:1|q|%|bits?)?$/.exec(t);
   if (!m) return null;
   let v = Number(m[1]);
   if (m[2] === "khz" || (def.unit === "Hz" && !m[2] && v > 0 && v < 20 && def.min >= 20)) v *= 1000;

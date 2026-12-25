@@ -1156,6 +1156,12 @@ describe("insert effects for the AI (F2.2 part C)", () => {
     );
     expect(fx().params).toMatchObject({ distortionBands: 6, distortionType: 2, volumeBands: 1, cross1: 150 });
     expect(await aok("list_effect_parameters", { effect: "x1" })).toMatch(/Distortion curve: hit = 0 100% curve -9, 1 0% \(ready-made: 'hit'/);
+    // The four that came last, by their name or by points.
+    expect(await aok("set_effect", { intervention_id: id, effect: "x1", settings: "Bits curve: hit\nBits depth: 4 bits\nBits rate: 3 kHz\nNoise curve: rising hits\nNoise follows: Overall level\nWidth curve: open\nPan curve: 0 50%, 1/2 100% hold, 1 50%" })).toMatch(
+      /tape stop, bits every 1 bar: hit, distortion.*noise every 2 bars: rising hits, volume.*width every 2 bars: open, pan every 1 bar: \[0 50%, 1\/2 100% hold, 1 50%\]/i,
+    );
+    expect(fx().params).toMatchObject({ bitsDepth: 4, bitsRate: 3000, noiseFollows: 1 });
+    expect(fx().curves!.pan).toEqual([{ x: 0, y: 0.5 }, { x: 0.5, y: 1, shape: "hold" }, { x: 1, y: 0.5 }]);
     expect(await afail("set_effect", { intervention_id: id, effect: "x1", settings: "Volume bands: treble" })).toMatch(/Volume bands is one of: All, Low, Mid, High/);
     // What is wrong says how it goes.
     expect(await afail("set_effect", { intervention_id: id, effect: "x1", settings: "Volume curve: tape stop" })).toMatch(/'pump' \(drops on the beat/);

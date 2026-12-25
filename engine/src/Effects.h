@@ -72,8 +72,9 @@ struct SongClock
     int pitch = -1;
 };
 
-/** What the «Curves» effect moves: time, distortion, filter and volume, in that order (CURVE_MODULES). */
-constexpr size_t kCurveModules = 4;
+/** What the «Curves» effect moves, in the order the sound goes through it (CURVE_MODULES, packages/core/src/curves.ts). */
+enum CurveModule { mTime, mBits, mDistortion, mFilter, mNoise, mVolume, mWidth, mPan, kCurveModuleCount };
+constexpr size_t kCurveModules = kCurveModuleCount;
 /** The curves of a «Curves», one per module. */
 struct CurveSet
 {
@@ -84,13 +85,14 @@ struct CurveSet
 
 /**
  * FX4: a moment of what goes through «Curves», for the picture behind the curve in its window: how
- * loud it came in and how loud it left, and where each curve was (-1: not running).
+ * loud it came in and how loud it left, each side and what is only at the sides (for the pan and the
+ * width), and where each curve was (-1: not running).
  */
 struct CurveSlice
 {
     static constexpr int kSamples = 64;
-    float in = 0, out = 0;
-    std::array<float, kCurveModules> at { -1, -1, -1, -1 };
+    float in = 0, out = 0, left = 0, right = 0, sides = 0;
+    std::array<float, kCurveModules> at { -1, -1, -1, -1, -1, -1, -1, -1 };
 };
 
 /** One of Four Hands' own effects. Parameters are set from the message thread (atomics). */
