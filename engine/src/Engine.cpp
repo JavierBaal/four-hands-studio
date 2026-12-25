@@ -2741,6 +2741,12 @@ std::vector<std::pair<float, float>> Engine::insertBandStats (const juce::String
     return x != nullptr && x->own != nullptr ? x->own->takeBandStats() : std::vector<std::pair<float, float>> {};
 }
 
+std::vector<CurveSlice> Engine::insertCurveSlices (const juce::String& id)
+{
+    auto x = findInsert (id);
+    return x != nullptr && x->own != nullptr ? x->own->takeCurveSlices() : std::vector<CurveSlice> {};
+}
+
 bool Engine::showInsert (const juce::String& id)
 {
     auto x = findInsert (id);

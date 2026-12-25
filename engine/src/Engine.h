@@ -244,6 +244,8 @@ public:
     float insertReduction (const juce::String& id) const;
     /** A multiband's reduction per band since the last call: mean and most (MA5). */
     std::vector<std::pair<float, float>> insertBandStats (const juce::String& id);
+    /** FX4: what went through a «Curves» since the last call (its window is open). */
+    std::vector<CurveSlice> insertCurveSlices (const juce::String& id);
     /** A plugin effect's window. False if it has none, or the id is not a plugin. */
     bool showInsert (const juce::String& id);
     juce::StringArray openInsertWindows() const;

@@ -80,6 +80,17 @@ struct CurveSet
     std::array<std::vector<float>, 2> tape;
 };
 
+/**
+ * FX4: a moment of what goes through «Curves», for the picture behind the curve in its window: how
+ * loud it came in and how loud it left, and where each curve was (-1: not running).
+ */
+struct CurveSlice
+{
+    static constexpr int kSamples = 64;
+    float in = 0, out = 0;
+    std::array<float, 3> at { -1, -1, -1 };
+};
+
 /** One of Four Hands' own effects. Parameters are set from the message thread (atomics). */
 class OwnEffect
 {
@@ -118,6 +129,8 @@ public:
     virtual std::unique_ptr<CurveSet> makeCurveSet (const std::array<std::vector<CurvePoint>, 3>& /*points*/) const { return nullptr; }
     /** FX3: puts them in under the engine's lock; `set` leaves with the old ones. */
     virtual void swapCurveSet (CurveSet& /*set*/) {}
+    /** FX4: what went through it since the last call, oldest first. It is kept only while someone asks. Message thread. */
+    virtual std::vector<CurveSlice> takeCurveSlices() { return {}; }
 };
 
 /** "eq", "compressor", "limiter", "reverb", "delay", "multiband", "width", "saturation" or "curves"; null for anything else. */

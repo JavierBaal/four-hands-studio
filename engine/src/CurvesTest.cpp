@@ -1,4 +1,4 @@
-// Four Hands Engine: tests of the «Curves» effect (FX3; docs/audio-engine.md, 19). Codes 120 to 128,
+// Four Hands Engine: tests of the «Curves» effect (FX3; docs/audio-engine.md, 19). Codes 120 to 129,
 // part of --selftest; alone, --curves-test.
 #include "Curves.h"
 #include "Engine.h"
@@ -366,6 +366,40 @@ int curvesSelfTest()
         std::cout << "curves, in the engine with a kick: drops " << found - expected << " samples from it" << std::endl;
         if (found < 0 || found > expected || found < expected - kAhead)
             return fail (128, "the kick");
+    }
+
+    // FX4: the picture behind the curve: a gate every beat, seen where it is shut and where it is
+    // open; and nothing is kept until someone looks.
+    {
+        Engine engine;
+        engine.prepareOffline (kRate, 480);
+        engine.loadInstance (0, std::make_unique<Steady> (0));
+        engine.setMix (0, 1.0, 0.0);
+        Engine::InsertSpec curves { "x2", "curves", "", false, { { "volumeEvery", 8 } } };
+        curves.curves[2] = { { 0, 1, CurveShape::hold, 0 }, { 0.5, 0, CurveShape::hold, 0 } };
+        engine.setChain (0, { curves });
+        engine.scheduleTransport (0.0, { true, 0.0, 120.0, 4, 4, 0.0 });
+        juce::AudioBuffer<float> b (2, kBar / 2);
+        b.clear();
+        engine.renderOffline (b);
+        const auto before = engine.insertCurveSlices ("x2").size();
+        b.clear();
+        engine.renderOffline (b);
+        const auto seen = engine.insertCurveSlices ("x2");
+        int wrong = 0, open = 0, shut = 0;
+        for (const auto& s : seen)
+        {
+            const float x = s.at[2];
+            if (s.in < 0.1f || s.at[0] >= 0 || s.at[1] >= 0)
+                ++wrong;
+            else if (x > 0.05f && x < 0.44f)
+                ++(s.out > 0.9f * s.in ? open : wrong);
+            else if (x > 0.52f && x < 0.93f)
+                ++(s.out < 0.02f * s.in ? shut : wrong);
+        }
+        std::cout << "curves, its picture: " << before << " moments before anyone looks, " << seen.size() << " after; " << open << " open, " << shut << " shut, " << wrong << " wrong" << std::endl;
+        if (before != 0 || seen.size() < (size_t) (kBar / 2 / CurveSlice::kSamples) - 2 || wrong > 0 || open < 100 || shut < 100)
+            return fail (129, "the picture behind the curve");
     }
     return 0;
 }
