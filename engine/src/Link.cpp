@@ -870,6 +870,16 @@ juce::var Link::handle (const juce::var& m, Connection& from)
         return obj ({ { "type", "reductions" }, { "values", juce::var (out.get()) } });
     }
 
+    if (type == "curveSlices")
+    {
+        // FX4: the sound behind the curve while its window is open: [in, out, time, filter, volume] each.
+        juce::Array<juce::var> rows;
+        const auto short4 = [] (float v) { return std::round (v * 10000.0) / 10000.0; };
+        for (const auto& s : engine.insertCurveSlices (m["id"].toString()))
+            rows.add (juce::Array<juce::var> { short4 (s.in), short4 (s.out), short4 (s.at[0]), short4 (s.at[1]), short4 (s.at[2]) });
+        return obj ({ { "type", "curveSlices" }, { "seconds", CurveSlice::kSamples / engine.getSampleRate() }, { "slices", rows } });
+    }
+
     if (type == "bandStats")
     {
         // MA5: each multiband's reduction per band since the last ask (analyze_mix).

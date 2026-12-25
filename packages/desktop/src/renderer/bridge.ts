@@ -2,6 +2,7 @@
  * The window's door to the main process (exposed by the preload as `window.fh`), plus an in-page
  * stand-in that runs the core directly, for the browser harness and the interface tests.
  */
+import type { CurveSlices } from "./roll/curve-scope.js";
 import type { EngineBusMix, EngineInsert, EngineLevels, EngineLoad, EngineRouting, EngineStrip } from "../shared/mix.js";
 import { ENGINE_OFF, type EngineLoadResult, type EngineMidiEvent, type EnginePlugin, type EngineTransportPoint, type EngineAutomationLane, type EnginePlan, type EnginePlay, type EnginePlayhead, type EnginePluginList, type EngineScanProgress, type EngineSoundsResult, type EngineStatus, type PluginFolders, DEFAULT_PROTECTION, type ProtectionLevel, DEFAULT_OUTPUT, type OutputSetting, type OutputsInfo } from "../shared/engine.js";
 import { NO_SOUND_PREFS, type SoundPrefs } from "../shared/sound-catalog.js";
@@ -127,6 +128,8 @@ export interface Bridge {
   onEnginePlayhead(listener: (p: EnginePlayhead) => void): () => void;
   /** F2.2 part C2: how many dB each of these compressors and limiters is reducing now. */
   engineReductions(ids: string[]): Promise<Record<string, number> | null>;
+  /** FX4: what went through a «Curves» effect since the last call (null without engine). */
+  engineCurveSlices(id: string): Promise<CurveSlices | null>;
   /** F2.2: `reset` starts counting again; otherwise the strips' levels since then (null without engine). */
   engineLevels(reset: boolean): Promise<EngineLevels | null>;
   /** F2.1: where the built-in sounds play (ajustes.json, `builtinSounds`). */
@@ -443,6 +446,7 @@ const libraryListeners = new Set<(c: LibraryCatalog) => void>();
     enginePlayStop: () => {},
     onEnginePlayhead: () => () => {},
     engineReductions: async (ids) => (engine.reduction === undefined ? null : Object.fromEntries(ids.map((id) => [id, engine.reduction!]))),
+    engineCurveSlices: async () => null,
     engineShowInsert: async (id) => {
       engine.shownInserts.push(id);
       return true;

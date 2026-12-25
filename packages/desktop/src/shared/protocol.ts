@@ -241,6 +241,7 @@ export const CH = {
   engineShowInsert: "fh:engine-show-insert",
   engineSetParam: "fh:engine-set-param",
   engineReductions: "fh:engine-reductions",
+  engineCurveSlices: "fh:engine-curve-slices",
   engineTransport: "fh:engine-transport",
   engineAutomation: "fh:engine-automation",
   enginePlay: "fh:engine-play",

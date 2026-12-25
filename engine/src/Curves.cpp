@@ -115,6 +115,9 @@ public:
         if (! time && ! filter && ! volume)
             return;
         gatherHits (n);
+        const bool watched = watch.load (std::memory_order_relaxed) > 0;
+        if (watched)
+            watch.fetch_sub (n, std::memory_order_relaxed);
 
         const double timeAmount = p[pTimeAmount] / 100.0, filterAmount = p[pFilterAmount] / 100.0, volumeAmount = p[pVolumeAmount] / 100.0;
         const double from = p[pFilterFrom], reach = std::log (p[pFilterTo] / from), resonance = p[pFilterResonance] / 100.0;
@@ -129,6 +132,7 @@ public:
             follow (now);
             follow (soon);
             double x[2] = { L[i], R[i] };
+            const double came = juce::jmax (std::abs (x[0]), std::abs (x[1]));
             if (time)
                 tape (x, now, soon, timeAmount, step);
             if (filter)
@@ -165,12 +169,27 @@ public:
                 L[i] = (float) x[0];
                 R[i] = (float) x[1];
             }
+            if (watched && clock.playing)
+                show (now, step, came, juce::jmax (std::abs (L[i]), std::abs (R[i])));
             for (auto* m : { &now, &soon })
             {
                 m->ppq += step;
                 ++m->sample;
             }
         }
+    }
+
+    std::vector<CurveSlice> takeCurveSlices() override
+    {
+        // Two seconds without being asked and it stops: the window closed.
+        if (watch.exchange ((int) (2 * rate)) <= 0)
+            taken = shown.load (std::memory_order_acquire);
+        const auto until = shown.load (std::memory_order_acquire);
+        taken = juce::jmax (taken, until - (juce::int64) slices.size() / 2);
+        std::vector<CurveSlice> out;
+        for (; taken < until; ++taken)
+            out.push_back (slices[(size_t) (taken % (juce::int64) slices.size())]);
+        return out;
     }
 
 private:
@@ -192,6 +211,27 @@ private:
     {
         const auto& c = set.curves[(size_t) module];
         return place.state == Place::done ? c.end() : c.at (place.x);
+    }
+
+    /** One sample more of the slice being made; a whole one goes to the ring the window reads. */
+    void show (const Moment& m, double step, double in, double out)
+    {
+        if (sliced == 0)
+        {
+            slice = {};
+            for (int k = 0; k < 3; ++k)
+                if (! set.curves[(size_t) k].empty())
+                    if (const auto place = placeIn (k, m, step); place.state == Place::running)
+                        slice.at[(size_t) k] = (float) place.x;
+        }
+        slice.in = juce::jmax (slice.in, (float) in);
+        slice.out = juce::jmax (slice.out, (float) out);
+        if (++sliced < CurveSlice::kSamples)
+            return;
+        sliced = 0;
+        const auto n = shown.load (std::memory_order_relaxed);
+        slices[(size_t) (n % (juce::int64) slices.size())] = slice;
+        shown.store (n + 1, std::memory_order_release);
     }
 
     /** How long a curve lasts, in quarter notes. */
@@ -336,6 +376,14 @@ private:
     int write = 0, filled = 0, fade = 0;
     double lastDelay = 0, landing = 0;
     bool hasLast = false;
+
+    /** FX4: written by the audio thread, read by the window; about ten seconds. */
+    std::array<CurveSlice, 8192> slices {};
+    std::atomic<juce::int64> shown { 0 };
+    juce::int64 taken = 0;
+    std::atomic<int> watch { 0 };
+    CurveSlice slice;
+    int sliced = 0;
 
     std::array<Ms20Filter, 2> filters;
     int filterStep = 0;

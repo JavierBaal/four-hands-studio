@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { writeAutomation } from "./automation.js";
 import { changesText } from "./changes.js";
 import { addTrack, removeTrack } from "./commands.js";
-import { CURVE_PRESETS, CURVE_TOP, cleanCurve, curveLength, curvePreset, curveRows, curvePointsText, parseCurve } from "./curves.js";
+import { CURVE_PRESETS, CURVE_TOP, cleanCurve, curveAt, curveLength, curvePreset, curveRows, curvePointsText, parseCurve } from "./curves.js";
 import { SongDocument } from "./document.js";
 import { OWN_EFFECTS, addInsert, chainOf, findInsert, paramText, parseParamValue, updateInsert } from "./effects.js";
 import { parseSongFile, serializeSong } from "./file.js";
@@ -115,5 +115,28 @@ describe("curves (FX3)", () => {
 
   it("goes to the engine as rows of numbers", () => {
     expect(curveRows(parseCurve("volume", "0 0% curve 5, 1/2 100% hold, 1 50%"))).toEqual([[0, 0, 1, 5], [0.5, 1, 4, 0], [1, 0.5, 0, 0]]);
+  });
+});
+
+describe("reading a curve at any place (FX4: to draw it)", () => {
+  const at = (text: string, x: number, before = false) => curveAt(parseCurve("volume", text), x, before);
+
+  it("goes from point to point with each shape", () => {
+    expect(at("0 0%, 1 100%", 0.25)).toBeCloseTo(0.25);
+    expect(at("0 0% curve 30, 1 100%", 0.5)).toBeCloseTo(0.5 ** 1.1 ** 15);
+    expect(at("0 0% curve -30, 1 100%", 0.5)).toBeCloseTo(1 - 0.5 ** 1.1 ** 15);
+    expect(at("0 0% s 30, 1 100%", 0.5)).toBeCloseTo(0.5);
+    expect(at("0 0% sine, 1 100%", 0.25)).toBeCloseTo((1 - Math.SQRT1_2) / 2);
+    expect(at("0 30% hold, 1 100%", 0.99)).toBeCloseTo(0.3);
+    expect([0.1, 0.2, 0.3, 0.4].map((x) => at("0 0% pulse 4, 1 100%", x))).toEqual([0, 1, 0, 1]);
+    expect(at("0 0% wave 2, 1 100%", 1 / 3)).toBeCloseTo(1);
+    expect([0.1, 0.4, 0.6, 0.9].map((x) => at("0 0% stairs 3, 1 100%", x))).toEqual([0, 0.5, 0.5, 1]);
+  });
+
+  it("jumps where two points share a place, and joins its end with its start", () => {
+    expect([at("0 0%, 1/2 100%, 1/2 20%, 1 20%", 0.5, true), at("0 0%, 1/2 100%, 1/2 20%, 1 20%", 0.5)]).toEqual([1, 0.2]);
+    // From the last point (3/4) to the first of the next time (1/4), half of the way at the seam.
+    expect([at("1/4 0%, 3/4 100%", 1, true), at("1/4 0%, 3/4 100%", 0), at("1/4 0%, 3/4 100%", 0.125)]).toEqual([0.5, 0.5, 0.25]);
+    expect([at("0 100% hold, 1/2 0% hold", 1, true), at("0 0%, 1 100%", 1, true)]).toEqual([0, 1]);
   });
 });

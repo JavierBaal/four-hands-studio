@@ -1348,6 +1348,16 @@ function registerIpc(): void {
       return null;
     }
   });
+  // FX4: the sound behind the curve, while the window of a «Curves» is open.
+  ipcMain.handle(CH.engineCurveSlices, async (_e, id: unknown) => {
+    if (!engine || engine.current.state !== "ready") return null;
+    try {
+      const reply = await engine.request({ type: "curveSlices", id: String(id) });
+      return Array.isArray(reply.slices) ? { seconds: Number(reply.seconds), slices: reply.slices } : null;
+    } catch {
+      return null;
+    }
+  });
   ipcMain.handle(CH.engineShowInsert, async (_e, id: unknown) => {
     try {
       return !!(await engineHost().request({ type: "showInsert", id: String(id) })).ok;

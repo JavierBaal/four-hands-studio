@@ -1744,6 +1744,42 @@ await settle();
 check("a fader in the window changes its parameter (ratio)", (await song()).tracks[winTrack].inserts[1].params.ratio > 3, String((await song()).tracks[winTrack].inserts[1].params.ratio));
 await page.locator(".fxhead .ibtn").click();
 
+// FX4 (25/12/2026): the window of Curves: a ready-made curve, then drawing it by hand.
+await page.keyboard.press("Escape");
+await page.evaluate((t) => window.fhTest.replica.run("x", [{ type: "addInsert", target: t, spec: { kind: "curves" } }]), winTrack);
+await settle();
+{
+  const curve = async () => (await song()).tracks[winTrack].inserts.at(-1).curves?.volume?.map((p) => [p.x, p.y, p.shape ?? "line"]) ?? null;
+  await page.locator(`.cslot[data-fx="${(await song()).tracks[winTrack].inserts.at(-1).id}"]`).dblclick();
+  await settle();
+  check("Curves opens without a curve and offers some", (await page.locator(".fxwin.curves .cvnone .cvtool").count()) === 4);
+  await page.locator(".cvnone .cvtool", { hasText: "Sube" }).click();
+  await settle();
+  check("…and one click puts it", JSON.stringify(await curve()) === '[[0,0,"line"],[1,1,"line"]]', JSON.stringify(await curve()));
+  const box = await page.locator(".cved canvas").boundingBox();
+  const at = (x, y) => [box.x + 58 + x * 690, box.y + 224 - y * 210];
+  await page.mouse.click(...at(0.5, 0.1));
+  await settle();
+  check("a click with the arrow adds a point on the grid", JSON.stringify((await curve())[1]) === '[0.5,0.1,"line"]', JSON.stringify(await curve()));
+  await page.keyboard.press("2");
+  await page.mouse.move(...at(0.05, 0.02));
+  await page.mouse.down();
+  await page.mouse.move(...at(0.2, 0.02), { steps: 6 });
+  await page.mouse.up();
+  await settle();
+  check("the pencil paints cells, in one undo step", (await curve()).filter((p) => p[2] === "hold").length === 2 && /^dibujaste la curva de volumen/.test(await lastLabel()), JSON.stringify(await curve()));
+  check("…and its key does not change the piano roll's tool", (await page.evaluate(() => window.fhTest.view.state.tool)) !== "pencil");
+  await page.evaluate(() => window.fhTest.ai.request({ type: "undo" }));
+  await settle();
+  check("…and it undoes at once", (await curve()).length === 3, JSON.stringify(await curve()));
+  await page.keyboard.press("1");
+  await page.mouse.click(...at(0.5, 0.1));
+  await page.keyboard.press("Delete");
+  await settle();
+  check("Supr takes the chosen point away, not notes", (await curve()).length === 2, JSON.stringify(await curve()));
+  await page.keyboard.press("Escape");
+}
+
 // F2.2 part D (04/11/2026): buses and sends in the console. A song starts without buses; the user
 // makes a «Reverb» bus with Four Hands' reverb (b1).
 await page.evaluate(() => window.fhTest.view.set({ bottom: "mix", mixNarrow: false, mixMax: true }));

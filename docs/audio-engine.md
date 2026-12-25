@@ -300,9 +300,13 @@ One of Four Hands' own effects, `curves`: three curves move the **time**, a **fi
 
 **Where the code comes from.** The shapes, the interpolated read with its crossfade, and the filter are modified versions of GATE-12, TIME-12 and FILT-R by tiagolr (GPL-3.0 and AGPL-3.0; `engine/third_party/tiagolr`).
 
-Checks: `--selftest` codes 120 to 128 (alone, `--curves-test`): the shapes; the gate, the same with any block size; automated amount and length; repeats, half speed, backwards and tape stop against the exact answer; steps of a low tone; the filter; the notes; and its place in the song after a late instrument, after a limiter, on a bus, on the Master and with a kick.
+Checks: `--selftest` codes 120 to 129 (alone, `--curves-test`): the shapes; the gate, the same with any block size; automated amount and length; repeats, half speed, backwards and tape stop against the exact answer; steps of a low tone; the filter; the notes; and its place in the song after a late instrument, after a limiter, on a bus, on the Master and with a kick; and the picture for its window.
 
-**Still to come:** drawing the curves in the window (FX4), more modules (FX5).
+**The picture behind the curve** (FX4, 25/12/2026). While the window of a Curves is open, the app asks `curveSlices` some thirty times a second and gets what went through the effect since the last time, in moments of 64 samples: `[in, out, time, filter, volume]`, the peak that came in, the peak that left and where each curve was (0 to 1; −1 if it was not running). The audio thread writes them in a ring and never waits; two seconds without being asked and it stops writing. Only with the song playing.
+
+**Drawing it.** The app has its own reading of a curve, `curveAt` in `packages/core/src/curves.ts` (the engine's comes from GPL code and stays in `engine/`): both give the same heights for every shape, and like the engine's it goes on from the last point to the first of the next time. The gestures are in `packages/desktop/src/renderer/roll/curve-edit.ts`; how it looks, in docs/design.md, section 7.
+
+**Still to come:** more modules (FX5).
 
 ## 20. Transitions: Four Hands' own instrument (phases FX1 and FX2, 24/12/2026)
 
