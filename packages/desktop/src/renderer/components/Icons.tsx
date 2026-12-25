@@ -221,3 +221,14 @@ export const WaveIcon = () => (
     <path d="M2 8h1M4.5 5.5v5M7 3v10M9.5 5v6M12 6.5v3M14 8h0" {...line} />
   </svg>
 );
+/** The Curves window (FX4): backwards and upside down. */
+export const FlipHorizontalIcon = () => (
+  <svg {...svg}>
+    <path d="M8 2.5v11M5.5 5L2.5 11h3zM10.5 5l3 6h-3z" fill="none" stroke={T.text} strokeWidth="1.4" strokeLinejoin="round" strokeLinecap="round" />
+  </svg>
+);
+export const FlipVerticalIcon = () => (
+  <svg {...svg}>
+    <path d="M2.5 8h11M5 5.5l6-3v3zM5 10.5l6 3v-3z" fill="none" stroke={T.text} strokeWidth="1.4" strokeLinejoin="round" strokeLinecap="round" />
+  </svg>
+);

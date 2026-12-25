@@ -92,6 +92,62 @@ export const CURVE_PRESETS: ReadonlyArray<{ module: CurveModule; name: string; e
 ];
 
 // ---------------------------------------------------------------------------
+// Reading a curve at any place (to draw it; the engine has its own, engine/src/Curve.h)
+
+/** How much of the way to the next point is done (0 to 1) when `t` of the distance is. */
+export function curveEase(shape: CurveShape, amount: number, t: number): number {
+  const power = 1.1 ** (Math.abs(amount) / 2);
+  const bend = (u: number) => (amount >= 0 ? u ** power : 1 - (1 - u) ** power);
+  switch (shape) {
+    case "line":
+      return t;
+    case "curve":
+      return bend(t);
+    case "s":
+      return t < 0.5 ? bend(2 * t) / 2 : 1 - bend(2 - 2 * t) / 2;
+    case "sine":
+      return (1 - Math.cos(Math.PI * t)) / 2;
+    case "hold":
+      return 0;
+    case "pulse":
+      return (t * amount) % 1 < 0.5 ? 0 : 1;
+    case "wave":
+      return (1 - Math.cos(Math.PI * t * (2 * amount - 1))) / 2;
+    case "stairs":
+      return amount < 2 ? 0 : Math.min(Math.floor(t * amount), amount - 1) / (amount - 1);
+  }
+}
+
+/**
+ * The height of a curve at `x`. A curve repeats, so after its last point comes the first again and
+ * before the first, the last. Where two points share a place it jumps: there it gives the value
+ * after the jump, or with `before` the one it comes from.
+ */
+export function curveAt(points: readonly CurvePoint[], x: number, before = false): number {
+  const n = points.length;
+  if (n === 0) return 0;
+  let i = n - 1;
+  while (i >= 0 && (before ? points[i]!.x >= x : points[i]!.x > x)) i--;
+  const a = points[i < 0 ? n - 1 : i]!;
+  const b = points[(i + 1) % n]!;
+  const from = i < 0 ? a.x - 1 : a.x;
+  const to = i === n - 1 ? b.x + 1 : b.x;
+  if (to <= from) return before ? b.y : a.y;
+  return a.y + curveEase(a.shape ?? "line", a.amount ?? 0, (x - from) / (to - from)) * (b.y - a.y);
+}
+
+/** What a shape takes when it is chosen: its usual bend or times (none for the others). */
+export const shapeAmount = (shape: CurveShape): number | undefined => DEFAULT_AMOUNT[shape];
+export const isBent = (shape: CurveShape | undefined) => shape !== undefined && BENT(shape);
+export const isCounted = (shape: CurveShape | undefined) => shape !== undefined && COUNTED(shape);
+
+/** The curves with a name of a module, as a menu shows them (the repeats of the time curve too). */
+export function curvePresets(module: CurveModule, lang: "es" | "en"): Array<{ name: string; points: CurvePoint[] }> {
+  const named = CURVE_PRESETS.filter((p) => p.module === module).map((p) => ({ name: lang === "es" ? p.es : p.name, points: structuredClone(p.points) }));
+  return module === "time" ? [...named, ...[4, 8].map((n) => ({ name: `${lang === "es" ? "repetición" : "repeat"} ${n}`, points: steps(n) }))] : named;
+}
+
+// ---------------------------------------------------------------------------
 // Checking
 
 /** The points as the song keeps them: inside their range, in order, without what says nothing. */
@@ -106,7 +162,7 @@ export function cleanCurve(module: CurveModule, points: readonly CurvePoint[]): 
     if (!(p.y >= 0 && p.y <= CURVE_TOP[module])) fail(`has a value of ${pct(p.y)}: it goes from 0% to ${pct(CURVE_TOP[module])}`);
     const last = out[out.length - 1];
     if (last && p.x < last.x) fail("has its points out of order");
-    if (out.length > 1 && out[out.length - 2]!.x === p.x) fail(`has three points at ${place(p.x)}: two make a jump`);
+    if (out.length > 1 && out[out.length - 2]!.x === p.x) fail(`has three points at ${curvePlace(p.x)}: two make a jump`);
     const next: CurvePoint = { x: p.x, y: p.y };
     if (p.shape) {
       if (!CURVE_SHAPES.includes(p.shape)) fail(`has an unknown shape: ${String(p.shape)}`);
@@ -129,7 +185,7 @@ export function cleanCurve(module: CurveModule, points: readonly CurvePoint[]): 
 const pct = (y: number) => `${Number((y * 100).toFixed(2))}%`;
 
 /** A place as people count it: "3/16" when it is a small fraction, else "0.3725". */
-function place(x: number): string {
+export function curvePlace(x: number): string {
   if (x === 0 || x === 1) return String(x);
   for (let d = 2; d <= 96; d++) {
     const n = Math.round(x * d);
@@ -142,7 +198,7 @@ const samePoints = (a: readonly CurvePoint[], b: readonly CurvePoint[]) => JSON.
 
 /** A curve as text: "0 0% curve 5, 3/4 100%, 1 100%". */
 export function curvePointsText(points: readonly CurvePoint[]): string {
-  return points.map((p) => [place(p.x), pct(p.y), ...(p.shape ? [p.shape] : []), ...(p.amount !== undefined ? [String(p.amount)] : [])].join(" ")).join(", ");
+  return points.map((p) => [curvePlace(p.x), pct(p.y), ...(p.shape ? [p.shape] : []), ...(p.amount !== undefined ? [String(p.amount)] : [])].join(" ")).join(", ");
 }
 
 /** The name of a ready-made curve it still is, or null. */

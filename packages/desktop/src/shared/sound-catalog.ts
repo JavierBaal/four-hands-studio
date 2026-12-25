@@ -214,7 +214,7 @@ export const EFFECT_CATEGORY_NAMES: Record<EffectCategory, [es: string, en: stri
 export const ownEffectKey = (kind: string) => `fx:${kind}`;
 
 /** Four Hands' own effects. */
-export type OwnKind = "eq" | "compressor" | "limiter" | "reverb" | "delay" | "multiband" | "width" | "saturation";
+export type OwnKind = "eq" | "compressor" | "limiter" | "reverb" | "delay" | "multiband" | "width" | "saturation" | "curves";
 
 export interface EffectItem {
   key: string;
@@ -265,6 +265,8 @@ export function buildEffectCatalog(input: { lang: Lang; plugins: EnginePlugin[];
     ["multiband", "mastering"],
     ["width", "mastering"],
     ["saturation", "saturation"],
+    // ESTUDIO_EFECTOS_FX.md (FX4): the volume, a filter and the time, moved by curves one draws.
+    ["curves", "modulation"],
   ];
   const items: EffectItem[] = own.map(([kind, category]) => ({ key: ownEffectKey(kind), name: input.ownNames[kind], source: input.ownLabel, origin: "builtin", category, target: { kind } }));
   const hidden = new Set(input.prefs.hidden);

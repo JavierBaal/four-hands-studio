@@ -3,7 +3,7 @@
  * sections, chords and annotations. Every action is one command list (one undo step) with its
  * sentence in the history. Also holds which field is being typed into (one at a time).
  */
-import { TRANSITIONS_PLUGIN, TRANSITIONS_TUNE, isTransitions, BUS_NAME_MAX, EFFECT_NAME_MAX, type InsertSpec, type Sidechain, OWN_EFFECTS, OWN_KINDS, busList, findInsert, insertName, kindName, paramDefs, parseParamValue, reaches } from "@fourhands/core";
+import { TRANSITIONS_PLUGIN, TRANSITIONS_TUNE, isTransitions, BUS_NAME_MAX, EFFECT_NAME_MAX, type InsertSpec, type Sidechain, type CurveModule, type CurvePoint, OWN_EFFECTS, OWN_KINDS, busList, findInsert, insertName, kindName, paramDefs, parseParamValue, reaches } from "@fourhands/core";
 import {
   type CommandData,
   type KeySignature,
@@ -1454,6 +1454,20 @@ export class SongActions {
     void this.run(this.h(changed.length === 1 ? "hEffectParam" : "hEffectParams", { effect: insertName(found.insert, this.lang), param: what }), [{ type: "updateInsert", id, changes: { params: Object.fromEntries(changed) } }]);
   }
 
+  /** FX4: a curve while it is being drawn: heard at once; the song changes with `setEffectCurve`. */
+  previewEffectCurve(id: string, module: CurveModule, points: CurvePoint[]): void {
+    const found = findInsert(this.song, id);
+    if (found) this.audio?.previewInsert(id, {}, undefined, { ...(found.insert.curves ?? {}), [module]: points });
+  }
+
+  /** A curve as it is left (null: none), one undo step per gesture. */
+  setEffectCurve(id: string, module: CurveModule, points: readonly CurvePoint[] | null): void {
+    const found = findInsert(this.song, id);
+    if (!found || JSON.stringify(found.insert.curves?.[module] ?? null) === JSON.stringify(points)) return;
+    const names = { time: "hCurveTime", filter: "hCurveFilter", volume: "hCurveVolume" } as const;
+    void this.run(this.h(points ? "hCurve" : "hCurveOff", { effect: insertName(found.insert, this.lang), curve: this.h(names[module], {}) }), [{ type: "updateInsert", id, changes: { curves: { [module]: points } } }]);
+  }
+
   /** The user's own name for an effect; "" goes back to what it is (04/11/2026). */
   renameEffect(id: string, text: string): void {
     const found = findInsert(this.song, id);
@@ -1477,7 +1491,7 @@ export class SongActions {
     const from = sidechain ? (this.song.tracks[sidechain.from]?.name ?? this.song.buses?.[sidechain.from]?.name ?? sidechain.from) : "";
     const label = sidechain
       ? this.h(sidechain.by === "notes" ? "hSidechainNotes" : "hSidechainAudio", { effect: insertName(found.insert, this.lang), from })
-      : this.h("hSidechainOff", { effect: insertName(found.insert, this.lang) });
+      : this.h(found.insert.kind === "curves" ? "hCurvesSong" : "hSidechainOff", { effect: insertName(found.insert, this.lang) });
     void this.run(label, [{ type: "updateInsert", id, changes: { sidechain } }]);
   }
 

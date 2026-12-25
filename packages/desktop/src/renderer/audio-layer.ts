@@ -622,7 +622,7 @@ export class AudioLayer {
    * F2.2 part C2: an own effect's parameters while a control moves in its window: only the sound
    * changes (the song changes on release, one undo step). The next sync sends the song's chain.
    */
-  previewInsert(id: string, params: Record<string, number>, bypass?: boolean): void {
+  previewInsert(id: string, params: Record<string, number>, bypass?: boolean, curves?: import("@fourhands/core").Curves): void {
     if (this.engineStatus.state !== "ready") return;
     const song = this.heard();
     const where: Array<[number, readonly import("@fourhands/core").Insert[]]> = [[-1, song.masterInserts ?? []]];
@@ -633,7 +633,7 @@ export class AudioLayer {
     for (const b of busList(song)) if (this.busIndexOf(b.id) >= 0) where.push([busChainKey(this.busIndexOf(b.id)), b.inserts ?? []]);
     for (const [strip, chain] of where) {
       if (!chain.some((x) => x.id === id)) continue;
-      const changed = chain.map((x) => (x.id === id ? { ...x, params: { ...(x.params ?? {}), ...params }, ...(bypass === undefined ? {} : { bypass }) } : x));
+      const changed = chain.map((x) => (x.id === id ? { ...x, params: { ...(x.params ?? {}), ...params }, ...(bypass === undefined ? {} : { bypass }), ...(curves ? { curves } : {}) } : x));
       const sent = engineChain(changed, this.keyResolver(song));
       this.chainsSent.set(strip, JSON.stringify(sent));
       void this.bridge.engineInserts(strip, sent);
@@ -645,6 +645,11 @@ export class AudioLayer {
   async reductions(ids: string[]): Promise<Record<string, number> | null> {
     if (this.engineStatus.state !== "ready" || ids.length === 0) return null;
     return this.bridge.engineReductions(ids);
+  }
+
+  /** FX4: what went through a «Curves» since the last call, while its window is open. */
+  async curveSlices(id: string): Promise<import("./roll/curve-scope.js").CurveSlices | null> {
+    return this.engineStatus.state === "ready" ? this.bridge.engineCurveSlices(id) : null;
   }
 
   /** A plugin effect's own window, from the engine. */
