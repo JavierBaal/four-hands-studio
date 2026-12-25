@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { writeAutomation } from "./automation.js";
 import { changesText } from "./changes.js";
 import { addTrack, removeTrack } from "./commands.js";
-import { CURVE_BANDS, bandsIndex, bandsOf, parseBands, CURVE_PRESETS, CURVE_TOP, cleanCurve, curveAt, curveLength, curvePreset, curveRows, curvePointsText, parseCurve } from "./curves.js";
+import { CURVE_BANDS, CURVE_MODULES, bandsIndex, bandsOf, parseBands, CURVE_PRESETS, CURVE_TOP, cleanCurve, curveAt, curveLength, curvePreset, curveRows, curvePointsText, parseCurve } from "./curves.js";
 import { SongDocument } from "./document.js";
 import { OWN_EFFECTS, addInsert, chainOf, findInsert, paramText, parseParamValue, updateInsert } from "./effects.js";
 import { parseSongFile, serializeSong } from "./file.js";
@@ -163,5 +163,31 @@ describe("the distortion and the bands (FX5)", () => {
     const x = findInsert(back, id)!.insert;
     expect(x.curves!.distortion).toEqual(CURVE_PRESETS.find((p) => p.module === "distortion" && p.name === "hit")!.points);
     expect([x.params!.distortionBands, x.params!.distortionType]).toEqual([6, 2]);
+  });
+});
+
+describe("the bits, the noise, the width and the pan (FX5, second part)", () => {
+  const def = (id: string) => OWN_EFFECTS.curves.params.find((p) => p.id === id)!;
+
+  it("go in the order of the signal, the width before the pan, each with its length, its amount and its bands", () => {
+    expect(CURVE_MODULES).toEqual(["time", "bits", "distortion", "filter", "noise", "volume", "width", "pan"]);
+    for (const m of CURVE_MODULES) for (const what of ["Every", "Amount", "Bands"]) expect(def(`${m}${what}`), `${m}${what}`).toBeDefined();
+    // The bass stays in the centre, and a kick does not set the noise off.
+    expect(["width", "noise", "bits", "pan"].map((m) => CURVE_BANDS[def(`${m}Bands`).default]!.id)).toEqual(["mid + high", "mid + high", "all", "all"]);
+  });
+
+  it("have ready-made curves the song accepts, that read back by their name in both languages", () => {
+    for (const p of CURVE_PRESETS) {
+      expect(cleanCurve(p.module, p.points), p.name).toEqual(p.points);
+      expect(parseCurve(p.module, p.name)).toEqual(p.points);
+      expect(curvePreset(p.module, parseCurve(p.module, p.es), "es")).toBe(p.es);
+      expect(parseCurve(p.module, curvePointsText(p.points)), p.name).toEqual(p.points);
+    }
+  });
+
+  it("count bits as bits", () => {
+    expect(paramText(def("bitsDepth"), 3)).toBe("3 bits");
+    expect(["4", "4 bits", "13", "1 bit"].map((x) => parseParamValue(def("bitsDepth"), x))).toEqual([4, 4, null, null]);
+    expect(parseParamValue(def("noiseFollows"), "el nivel general")).toBe(1);
   });
 });

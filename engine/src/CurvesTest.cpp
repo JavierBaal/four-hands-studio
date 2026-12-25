@@ -1,5 +1,5 @@
 // Four Hands Engine: tests of the «Curves» effect (FX3; docs/audio-engine.md, 19). Codes 120 to 129,
-// and 140 to 142 (FX5: the distortion and the bands),
+// and 140 to 146 (FX5: the distortion, the bands, the bits, the noise, the width and the pan),
 // part of --selftest; alone, --curves-test.
 #include "Bands.h"
 #include "Curves.h"
@@ -28,8 +28,8 @@ struct Setup
     std::vector<std::tuple<int, juce::String, double>> moves;
 };
 
-/** The left side of `in` through the effect, from the start of the song at 120 BPM. */
-Signal through (const Signal& in, const Setup& s)
+/** Both sides through the effect, from the start of the song at 120 BPM. */
+std::pair<Signal, Signal> throughBoth (const Signal& in, const Signal& right, const Setup& s)
 {
     auto fx = makeCurves();
     fx->prepare (kRate, 512);
@@ -37,7 +37,7 @@ Signal through (const Signal& in, const Setup& s)
         fx->setParam (k, v);
     auto set = fx->makeCurveSet (s.points);
     fx->swapCurveSet (*set);
-    Signal l = in, r = in;
+    Signal l = in, r = right;
     const int size = (int) in.size();
     for (int i = 0; i < size;)
     {
@@ -53,8 +53,10 @@ Signal through (const Signal& in, const Setup& s)
         fx->process (l.data() + i, r.data() + i, n, false);
         i += n;
     }
-    return l;
+    return { l, r };
 }
+/** The left side of `in`, the same on both. */
+Signal through (const Signal& in, const Setup& s) { return throughBoth (in, in, s).first; }
 
 Signal noise (int n)
 {
@@ -178,7 +180,7 @@ int curvesSelfTest()
     // the same whatever the size of the blocks (an export and the playback).
     {
         Setup s;
-        s.points[3] = kGate;
+        s.points[mVolume] = kGate;
         s.params = { { "volumeEvery", 5 } };
         const auto out = through (in, s);
         double opened = 0, shut = -200;
@@ -199,7 +201,7 @@ int curvesSelfTest()
     // Its amount and its length are automated: nothing at 0 %, and from 1/8 to 1/16 on the grid.
     {
         Setup s;
-        s.points[3] = kGate;
+        s.points[mVolume] = kGate;
         s.params = { { "volumeEvery", 5 }, { "volumeAmount", 0 } };
         s.moves = { { kBar, "volumeAmount", 50 }, { 2 * kBar, "volumeAmount", 100 }, { 3 * kBar, "volumeEvery", 4.3 }, { 3 * kBar + 32, "volumeEvery", 3 } };
         const auto out = through (in, s);
@@ -216,26 +218,26 @@ int curvesSelfTest()
     // wherever the curve is at 0 or its amount is.
     {
         Setup s;
-        s.points[0] = kRepeat4;
+        s.points[mTime] = kRepeat4;
         const auto four = through (in, s);
         double repeats = furthest (four, kBar, in, kBar, kBeat - kAhead);
         for (int k = 1; k < 4; ++k)
             repeats = juce::jmax (repeats, furthest (four, kBar + k * kBeat, in, kBar, kBeat - kAhead));
 
         const auto tone = sine (4 * kBar, 200);
-        s.points[0] = { { 0, 0 }, { 1, 0.5 } };
+        s.points[mTime] = { { 0, 0 }, { 1, 0.5 } };
         const auto half = through (tone, s);
         double slow = 0;
         for (int i = 1000; i < kBar - 1000; ++i)
             slow = juce::jmax (slow, std::abs (half[(size_t) (kBar + i)] - 0.5 * std::sin (juce::MathConstants<double>::twoPi * 200 * (kBar + i / 2.0) / kRate)));
 
-        s.points[0] = { { 0, 0 }, { 1, 2 } };
+        s.points[mTime] = { { 0, 0 }, { 1, 2 } };
         const auto back = through (in, s);
         double reversed = 0;
         for (int i = 1000; i < kBar - 1000; ++i)
             reversed = juce::jmax (reversed, std::abs ((double) back[(size_t) (2 * kBar + i)] - in[(size_t) (2 * kBar - i)]));
 
-        s.points[0] = { { 0, 0, CurveShape::curve, 14 }, { 1, 0.5 } };
+        s.points[mTime] = { { 0, 0, CurveShape::curve, 14 }, { 1, 0.5 } };
         s.params = { { "timeAmount", 0 } };
         s.moves = { { 2 * kBar, "timeAmount", 100 }, { 3 * kBar, "timeAmount", 0 } };
         const auto stop = through (tone, s);
@@ -265,11 +267,11 @@ int curvesSelfTest()
             return most;
         };
         Setup gate, repeat, tape;
-        gate.points[3] = kGate;
+        gate.points[mVolume] = kGate;
         gate.params = { { "volumeEvery", 1 } };
-        repeat.points[0] = kRepeat4;
+        repeat.points[mTime] = kRepeat4;
         repeat.params = { { "timeEvery", 7 } };
-        tape.points[0] = { { 0, 0 }, { 1, 0.5 } };
+        tape.points[mTime] = { { 0, 0 }, { 1, 0.5 } };
         tape.params = { { "timeEvery", 8 } };
         const double a = jump (gate), b = jump (repeat), c = jump (tape);
         std::cout << "curves, largest step of a 110 Hz tone (" << plain << " by itself): gate " << a << ", repeats " << b << ", half speed " << c << std::endl;
@@ -281,7 +283,7 @@ int curvesSelfTest()
     // limits it neither blows up nor stops.
     {
         Setup s;
-        s.points[2] = { { 0, 0, CurveShape::hold, 0 }, { 0.5, 1, CurveShape::hold, 0 } };
+        s.points[mFilter] = { { 0, 0, CurveShape::hold, 0 }, { 0.5, 1, CurveShape::hold, 0 } };
         const auto high = sine (2 * kBar, 3000), low = sine (2 * kBar, 60);
         const auto h = through (high, s), l = through (low, s);
         const double shut = rmsDb (h, kBar + 2000, kBar + kBar / 2 - 2000) - rmsDb (high, 0, kBar), open = rmsDb (h, kBar + kBar / 2 + 2000, 2 * kBar - 2000) - rmsDb (high, 0, kBar);
@@ -295,7 +297,7 @@ int curvesSelfTest()
                 for (double resonance : { 0.0, 100.0 })
                 {
                     Setup hard;
-                    hard.points[2] = { { 0, 0, CurveShape::wave, 16 }, { 1, 1 } };
+                    hard.points[mFilter] = { { 0, 0, CurveShape::wave, 16 }, { 1, 1 } };
                     hard.params = { { "filterType", type }, { "filterFrom", 20 }, { "filterTo", 20000 }, { "filterDrive", drive }, { "filterResonance", resonance }, { "filterEvery", 8 } };
                     auto loud = in;
                     for (auto& v : loud)
@@ -316,7 +318,7 @@ int curvesSelfTest()
         notes.add ({ kBeat + 5000, 38 });
         notes.add ({ 3 * kBeat + 777, 36 });
         Setup s;
-        s.points[3] = { { 0, 0 }, { 1, 1 } };
+        s.points[mVolume] = { { 0, 0 }, { 1, 1 } };
         s.params = { { "volumeEvery", 8 } };
         s.onsets = &notes;
         s.pitch = 36;
@@ -347,7 +349,7 @@ int curvesSelfTest()
         engine.setRouting ({ { 0, toBus } }, { { 0, Engine::Route {} } }, { 0 }, -1);
         const Engine::InsertSpec limiter { "x1", "limiter", "", false, {} };
         Engine::InsertSpec curves { "x2", "curves", "", false, { { "volumeEvery", 8 } } };
-        curves.curves[3] = kGate;
+        curves.curves[mVolume] = kGate;
         using Links = std::vector<Engine::InsertSpec>;
         const Links both { limiter, curves };
         engine.setChain (0, where == 0 ? Links { curves } : where == 1 ? both : Links { limiter });
@@ -374,7 +376,7 @@ int curvesSelfTest()
         engine.setMix (0, 1.0, 0.0);
         engine.setMix (1, 0.0, 0.0);
         Engine::InsertSpec curves { "x2", "curves", "", false, { { "volumeEvery", 8 } } };
-        curves.curves[3] = { { 0, 0, CurveShape::hold, 0 }, { 0.5, 1, CurveShape::hold, 0 } };
+        curves.curves[mVolume] = { { 0, 0, CurveShape::hold, 0 }, { 0.5, 1, CurveShape::hold, 0 } };
         curves.keyStrip = 1;
         curves.keyNote = 36;
         engine.setChain (0, { curves });
@@ -398,7 +400,7 @@ int curvesSelfTest()
         engine.loadInstance (0, std::make_unique<Steady> (0));
         engine.setMix (0, 1.0, 0.0);
         Engine::InsertSpec curves { "x2", "curves", "", false, { { "volumeEvery", 8 } } };
-        curves.curves[3] = { { 0, 1, CurveShape::hold, 0 }, { 0.5, 0, CurveShape::hold, 0 } };
+        curves.curves[mVolume] = { { 0, 1, CurveShape::hold, 0 }, { 0.5, 0, CurveShape::hold, 0 } };
         engine.setChain (0, { curves });
         engine.scheduleTransport (0.0, { true, 0.0, 120.0, 4, 4, 0.0 });
         juce::AudioBuffer<float> b (2, kBar / 2);
@@ -411,8 +413,8 @@ int curvesSelfTest()
         int wrong = 0, open = 0, shut = 0;
         for (const auto& s : seen)
         {
-            const float x = s.at[3];
-            if (s.in < 0.1f || s.at[0] >= 0 || s.at[1] >= 0 || s.at[2] >= 0)
+            const float x = s.at[mVolume];
+            if (s.in < 0.1f || s.at[mTime] >= 0 || s.at[mDistortion] >= 0 || s.at[mFilter] >= 0)
                 ++wrong;
             else if (x > 0.05f && x < 0.44f)
                 ++(s.out > 0.9f * s.in ? open : wrong);
@@ -428,7 +430,7 @@ int curvesSelfTest()
     // same with any block size.
     {
         Setup s;
-        s.points[1] = { { 0, 0, CurveShape::hold, 0 }, { 0.5, 1, CurveShape::hold, 0 } };
+        s.points[mDistortion] = { { 0, 0, CurveShape::hold, 0 }, { 0.5, 1, CurveShape::hold, 0 } };
         double flattest = 0, worst = 0, dirt = -200, folded = -200, least = 1e9, clean = 0;
         for (const double hz : { 50.0, 1000.0, 10000.0, 16000.0 })
         {
@@ -477,7 +479,7 @@ int curvesSelfTest()
                 for (const double db : { -60.0, -40.0, -18.0, -3.0 })
                 {
                     auto t = s;
-                    t.points[1] = { { 0, 1, CurveShape::hold, 0 } };
+                    t.points[mDistortion] = { { 0, 1, CurveShape::hold, 0 } };
                     t.params = { { "distortionType", type }, { "distortionDrive", drive } };
                     auto x = sine (kBar, 500);
                     const double whole = toneDb (x, 0, 48000, 500);
@@ -500,7 +502,7 @@ int curvesSelfTest()
                 }
         std::cout << "curves, distortion: from -60 to -3 dBFS, " << off << " dB at most from the level it came with, third harmonic from " << least3 << " to " << most3 << " dB; the attack of a hit loses " << -attack << " dB at most" << std::endl;
 const auto deep = sine (kBar, 45);        auto t = s;
-        t.points[1] = { { 0, 1, CurveShape::hold, 0 } };
+        t.points[mDistortion] = { { 0, 1, CurveShape::hold, 0 } };
         t.params = { { "distortionDrive", 24 } };
         const double sub = rmsDb (through (deep, t), 48000, 96000) - rmsDb (deep, 48000, 96000);
         std::cout << "curves, distortion: 45 Hz leaves " << sub << " dB from the level it came with" << std::endl;
@@ -570,7 +572,7 @@ const auto deep = sine (kBar, 45);        auto t = s;
     {
         double flattest = 0;
         Setup s;
-        s.points[3] = kGate;
+        s.points[mVolume] = kGate;
         s.params = { { "volumeEvery", 11 }, { "volumeAmount", 0 }, { "volumeBands", 1 } };
         for (const double hz : { 50.0, 200.0, 800.0, 3000.0, 12000.0 })
         {
@@ -581,12 +583,12 @@ const auto deep = sine (kBar, 45);        auto t = s;
         const double shut = toneDb (through (sine (kBar, 50), s), 60000, 24000, 50) - toneDb (sine (kBar, 50), 60000, 24000, 50);
         const double mid = toneDb (through (sine (kBar, 1000), s), 60000, 24000, 1000) - toneDb (sine (kBar, 1000), 60000, 24000, 1000);
         Setup d;
-        d.points[1] = { { 0, 1, CurveShape::hold, 0 } };
+        d.points[mDistortion] = { { 0, 1, CurveShape::hold, 0 } };
         d.params = { { "distortionBands", 3 } };
         const auto lows = through (sine (kBar, 100), d), highs = through (sine (kBar, 6000), d);
         const double under = toneDb (lows, 60000, 24000, 300) - toneDb (lows, 60000, 24000, 100), over = toneDb (highs, 60000, 24000, 18000) - toneDb (highs, 60000, 24000, 6000);
         Setup t;
-        t.points[3] = { { 0, 0.2, CurveShape::hold, 0 } };
+        t.points[mVolume] = { { 0, 0.2, CurveShape::hold, 0 } };
         t.moves = { { 30000, "volumeBands", 1 }, { 50000, "volumeBands", 5 }, { 70000, "volumeBands", 0 } };
         const auto tone = sine (kBar, 110);
         const double step = steepest (through (tone, t), 20000, kBar), itself = steepest (tone, 0, kBar);
@@ -594,13 +596,166 @@ const auto deep = sine (kBar, 45);        auto t = s;
         if (flattest > 0.1 || shut > -40 || std::abs (mid) > 0.3 || under > -60 || over < -30 || step > 3 * itself)
             return fail (141, "the bands");
 
-        // What all four cost with their bands apart.
+        // What all eight cost with their bands apart.
         Setup all;
-        all.points = { kRepeat4, d.points[1], { { 0, 0 }, { 1, 1 } }, kGate };
-        all.params = { { "timeBands", 4 }, { "distortionBands", 6 }, { "filterBands", 5 }, { "volumeBands", 1 } };
+        const std::vector<CurvePoint> ramp { { 0, 0 }, { 1, 1 } };
+        all.points = { kRepeat4, ramp, d.points[mDistortion], ramp, ramp, kGate, ramp, ramp };
+        all.params = { { "timeBands", 4 }, { "bitsBands", 3 }, { "distortionBands", 6 }, { "filterBands", 5 }, { "volumeBands", 1 }, { "panBands", 6 } };
         const auto began = juce::Time::getMillisecondCounterHiRes();
         through (in, all);
-        std::cout << "curves, all four in bands: " << (juce::Time::getMillisecondCounterHiRes() - began) / (4000.0 * kBar / kRate) * 100 << " % of a core" << std::endl;
+        std::cout << "curves, all eight in bands: " << (juce::Time::getMillisecondCounterHiRes() - began) / (4000.0 * kBar / kRate) * 100 << " % of a core" << std::endl;
+    }
+
+    const auto usualLow = [] (int seed) {
+        juce::Random random (seed);
+        Signal x ((size_t) kBar * 2);
+        for (auto& v : x)
+            v = random.nextFloat() - 0.5f;
+        Biquad dull;
+        dull.highCut (kRate, 2000);
+        dull.process (x.data(), 0, (int) x.size());
+        return x;
+    };
+    const auto mixed = [] (const Signal& a, const Signal& b, float ka, float kb) {
+        Signal x (a.size());
+        for (size_t i = 0; i < x.size(); ++i)
+            x[i] = a[i] * ka + b[i] * kb;
+        return x;
+    };
+    const int size2 = kBar * 2;
+
+    // FX5, the bits: exactly as it came at the bottom of its curve, broken at the top at any level,
+    // and as loud.
+    {
+        Setup s;
+        s.points[mBits] = { { 0, 0, CurveShape::hold, 0 }, { 0.5, 1, CurveShape::hold, 0 } };
+        const auto x = usualLow (5);
+        const auto y = through (x, s);
+        const double clean = furthest (y, 0, x, 0, kBar / 2 - kAhead);
+        double off = 0, least = 100, most = -100;
+        Setup top;
+        top.points[mBits] = { { 0, 1, CurveShape::hold, 0 } };
+        for (const double db : { -60.0, -40.0, -18.0, 0.0 })
+        {
+            const auto quiet = mixed (x, x, (float) std::pow (10.0, db / 20), 0);
+            const auto z = through (quiet, top);
+            off = juce::jmax (off, std::abs (rmsDb (z, kBar, size2) - rmsDb (quiet, kBar, size2)));
+            const double broken = rmsDb (mixed (z, quiet, 1, -1), kBar, size2) - rmsDb (quiet, kBar, size2);
+            least = juce::jmin (least, broken);
+            most = juce::jmax (most, broken);
+        }
+        auto other = s;
+        other.block = 131;
+        const double apart = furthest (y, 0, through (x, other), 0, size2);
+        const Signal nothing ((size_t) kBar, 0.0f);
+        const double silent = steepest (through (nothing, top), 0, kBar);
+        std::cout << "curves, bits: clean differs by " << clean << "; at the top it changes " << least << " to " << most << " dB of the sound, " << off << " dB at most from its level; other blocks " << apart << ", silence " << silent << std::endl;
+        if (clean > 0 || off > 0.5 || least < -8 || most - least > 1 || apart > 1e-6 || silent > 0)
+            return fail (143, "the bits");
+    }
+
+    // FX5, the noise: as loud as the sound says at any level, of the colour asked, silent with
+    // silence, gone soon after a hit, and the same every time.
+    {
+        Setup s;
+        s.points[mNoise] = { { 0, 0, CurveShape::hold, 0 }, { 0.5, 1, CurveShape::hold, 0 } };
+        s.params = { { "noiseBands", 0 }, { "noiseAmount", 100 } };
+        const auto x = usualLow (6);
+        const auto [l, r] = throughBoth (x, x, s);
+        const double clean = furthest (l, 0, x, 0, kBar / 2 - kAhead);
+        double off = 0, below = -200, apart = 0;
+        for (const double db : { -50.0, -18.0, 0.0 })
+            for (const double follows : { 0.0, 1.0 })
+                for (const double from : { 300.0, 1500.0, 6000.0 })
+                {
+                    Setup top;
+                    top.points[mNoise] = { { 0, 1, CurveShape::hold, 0 } };
+                    top.params = { { "noiseBands", 0 }, { "noiseAmount", 100 }, { "noiseFollows", follows }, { "noiseFrom", from } };
+                    const auto tone = mixed (sine (size2, 100), x, (float) std::pow (10.0, db / 20), 0);
+                    const auto [tl, tr] = throughBoth (tone, tone, top);
+                    const auto hiss = mixed (tl, tone, 1, -1), hissRight = mixed (tr, tone, 1, -1);
+                    // At the top, 3.5 dB over the sound (its level is counted a little high between hits).
+                    off = juce::jmax (off, std::abs (rmsDb (hiss, kBar, size2) - rmsDb (tone, kBar, size2) - 3.5));
+                    double both = 0;
+                    for (int i = kBar; i < size2; ++i)
+                        both += (double) hiss[(size_t) i] * hissRight[(size_t) i];
+                    apart = juce::jmax (apart, std::abs (both / kBar) / std::pow (10.0, rmsDb (hiss, kBar, size2) / 10));
+                    Biquad under;
+                    under.highCut (kRate, 100);
+                    auto low = hiss;
+                    under.process (low.data(), 0, size2);
+                    if (from > 1000)
+                        below = juce::jmax (below, rmsDb (low, kBar, size2) - rmsDb (hiss, kBar, size2));
+                }
+        const Signal nothing ((size_t) kBar, 0.0f);
+        Setup top;
+        top.points[mNoise] = { { 0, 1, CurveShape::hold, 0 } };
+        const double silent = steepest (through (nothing, top), 0, kBar);
+        Signal hit ((size_t) kBar, 0.0f);
+        for (int i = 24000; i < 26400; ++i)
+            hit[(size_t) i] = 0.5f * (float) std::sin (0.2 * i);
+        const auto struck = through (hit, top);
+        const double during = rmsDb (struck, 24000, 26400), later = rmsDb (struck, 24000 + 24000, 24000 + 26400);
+        auto other = s;
+        other.block = 131;
+        const double again = furthest (l, 0, through (x, other), 0, size2);
+        std::cout << "curves, noise: clean differs by " << clean << "; at the top within " << off << " dB of where the sound puts it, " << below << " dB of it under 100 Hz, the sides alike " << apart << "; silence " << silent << "; half a second after a hit, " << later - during << " dB; other blocks " << again << std::endl;
+        if (clean > 0 || off > 1 || below > -30 || apart > 0.1 || silent > 0 || later - during > -30 || again > 1e-6)
+            return fail (144, "the noise");
+    }
+
+    // FX5, the width: one sound at the bottom, as it came in the middle, wide at the top, even
+    // between the sides, and in mono always what it was.
+    {
+        Setup s;
+        s.points[mWidth] = { { 0, 0, CurveShape::hold, 0 }, { 0.25, 0.5, CurveShape::hold, 0 }, { 0.5, 1, CurveShape::hold, 0 } };
+        s.params = { { "widthEvery", 12 }, { "widthBands", 0 } };
+        const auto a = usualLow (8), b = mixed (a, usualLow (9), 0.8f, 0.6f);
+        const auto [l, r] = throughBoth (a, b, s);
+        const auto side = mixed (l, r, 0.5f, -0.5f), centre = mixed (l, r, 0.5f, 0.5f);
+        const double one = furthest (l, 1000, r, 1000, kBar / 2 - 2000), same = juce::jmax (furthest (l, kBar / 2 + 1000, a, kBar / 2 + 1000, kBar / 2 - 2000), furthest (r, kBar / 2 + 1000, b, kBar / 2 + 1000, kBar / 2 - 2000));
+        const double mono = furthest (centre, 0, mixed (a, b, 0.5f, 0.5f), 0, size2);
+        // A chord, the same on both sides: what leans most, as each note goes its own way.
+        double lean = 0, wide = 100;
+        Setup top;
+        top.points[mWidth] = { { 0, 1, CurveShape::hold, 0 } };
+        for (const double root : { 185.0, 220.0, 246.9, 293.7, 440.0 })
+            for (const double third : { 1.2, 1.26 })
+            {
+                const auto chord = mixed (mixed (sine (size2, root), sine (size2, root * third), 0.5f, 0.5f), sine (size2, root * 1.5), 1, 0.4f);
+                const auto [cl, cr] = throughBoth (chord, chord, top);
+                lean = juce::jmax (lean, std::abs (rmsDb (cl, kBar, size2) - rmsDb (cr, kBar, size2)));
+                wide = juce::jmin (wide, rmsDb (mixed (cl, cr, 0.5f, -0.5f), kBar, size2) - rmsDb (mixed (cl, cr, 0.5f, 0.5f), kBar, size2));
+            }
+        auto other = s;
+        other.block = 131;
+        const double apart = furthest (l, 0, throughBoth (a, b, other).first, 0, size2);
+        std::cout << "curves, width: at the bottom the sides differ by " << one << ", in the middle it differs by " << same << ", in mono by " << mono << "; at the top the sides are " << rmsDb (side, kBar + 2000, size2) - rmsDb (centre, kBar + 2000, size2) << " dB from the centre, " << wide << " in the narrowest chord; it leans " << lean << " dB at most; other blocks " << apart << std::endl;
+        if (one > 1e-6 || same > 0 || mono > 1e-6 || wide < -10 || lean > 1.0 || apart > 1e-6)
+            return fail (145, "the width");
+    }
+
+    // FX5, the pan: all of it on one side, on the other, and in the middle exactly as it came;
+    // always the same power, and no step.
+    {
+        Setup s;
+        s.points[mPan] = { { 0, 0, CurveShape::hold, 0 }, { 0.25, 1, CurveShape::hold, 0 }, { 0.5, 0.5, CurveShape::hold, 0 }, { 0.75, 0.25, CurveShape::hold, 0 } };
+        const auto x = usualLow (10);
+        const auto [l, r] = throughBoth (x, x, s);
+        const int q = kBar / 4;
+        const double left = rmsDb (r, 1000, q - 1000), right = rmsDb (l, q + 1000, 2 * q - 1000), middle = juce::jmax (furthest (l, 2 * q + 1000, x, 2 * q + 1000, q - 2000), furthest (r, 2 * q + 1000, x, 2 * q + 1000, q - 2000));
+        double power = 0;
+        for (int k = 0; k < 4; ++k)
+        {
+            const int from = k * q + 1000, to = (k + 1) * q - 1000;
+            const double now = 10 * std::log10 ((std::pow (10.0, rmsDb (l, from, to) / 10) + std::pow (10.0, rmsDb (r, from, to) / 10)) / 2);
+            power = juce::jmax (power, std::abs (now - rmsDb (x, from, to)));
+        }
+        const auto tone = sine (size2, 110);
+        const double step = steepest (through (tone, s), 1000, size2);
+        std::cout << "curves, pan: the other side at " << juce::jmax (left, right) << " dB, the middle differs by " << middle << ", its power by " << power << " dB; largest step " << step << std::endl;
+        if (left > -100 || right > -100 || middle > 0 || power > 0.01 || step > 0.03)
+            return fail (146, "the pan");
     }
     return 0;
 }

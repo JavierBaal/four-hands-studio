@@ -55,10 +55,12 @@ A static mix is a still photograph. With `automate`, a volume, a balance, a send
 
 ## Movement: curves
 
-For electronic music, and for any part that should breathe with the beat, the `curves` effect draws movement: pumping, gates, filter sweeps, repeats, half-time, tape stops. The curve is text you write and read (`add_effect` explains it), and it repeats on the grid by itself: never build a gate or a pump out of automation points.
+For electronic music, and for any part that should breathe with the beat, the `curves` effect draws movement: pumping, gates, filter sweeps, auto-pan, sounds that open up, broken hits, repeats, half-time, tape stops. The curve is text you write and read (`add_effect` explains it), and it repeats on the grid by itself: never build a gate or a pump out of automation points.
 
 - **Pumping** on the bass and the pads, not on the drums: `Volume curve: pump`, `Volume every: 1/4`, amount 40 to 70 % for something felt, 100 % for something heard. If the kick does not fall on every beat, `Listen to: Drums, note 36` follows the real kick. `Volume bands: low` pumps only the lows and leaves the top of a pad still.
 - **Dirt that moves** instead of a distortion that is always there: `Distortion curve: hit` on the off-beats of a bass, `Distortion bands: mid, high` so its low end stays clean and in the centre. Start at `Distortion drive: 12 dB`. Its level is kept, so listen for harshness, not loudness, and measure the 2 to 6 kHz band after.
+- **Room that moves:** `Pan curve: sway` (every 2 bars) on a high arpeggio, `side to side` (every 1/2) for something plucked and clearly heard; never on the bass, the kick or the lead. `Width curve: open` over eight bars makes a pad grow into the chorus without getting louder in the centre. The width starts without the lows: leave it so. One or two things moving at a time; if everything moves, nothing does.
+- **Bits and noise are colour, in small doses.** `Bits curve: hit` on a fill or the last beat of a phrase; `Noise curve: breath` on claps and hats gives them air, `rising hits` on a pad pushes towards the next section. The noise follows the sound: on something silent there is none. Both add highs: check the 4 to 16 kHz band after.
 - **Two scales make it alive.** The curve moves fast; automation moves the curve: a gate whose amount grows over eight bars, then `Volume every` from 1/8 to 1/16 to 1/32 in the last two.
 - **Transitions in one place:** a tape stop or a repeat goes on the group or the Master with its amount at 0, automated to 100 only in its bar (`'16 100'`). Once in a while: every eight or sixteen bars, not every four.
 - **Silence is a transition too.** An eighth or a quarter of nothing before the drop often does more than an effect.

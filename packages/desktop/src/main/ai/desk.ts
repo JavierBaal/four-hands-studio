@@ -24,7 +24,7 @@ import { type LoudnessTarget, TARGETS } from "../../shared/analysis.js";
 import { TRANSITIONS_PLUGIN, isTransitions, CLIP_BPM_MAX, CLIP_BPM_MIN, CLIP_GAIN_MAX, CLIP_GAIN_MIN, CLIP_SEMITONES, type ClipFit, type ClipShaping, SILENCE_DB, clipWarp, setClipFit, setClipShape, automationOwners, bpmAt, kindName, laneLabel, laneText, lanesOf, shiftAutomation, writeAutomation, setAutomation } from "@fourhands/core";
 import { staticValue } from "../../shared/automation.js";
 import { parsePan } from "../../shared/mix.js";
-import { type ChainTarget, type CurveModule, type CurvePoint, parseCurve, type Insert, type InsertKind, type InsertSpec, DYNAMIC_BANDS, OWN_EFFECTS, OWN_KINDS, SIDECHAIN_KINDS, type Sidechain, addInsert, allInserts, chainOf, findInsert, insertName, moveInsert, paramDefs, paramText, removeInsert, updateInsert, parseParamValue, NOTE_VALUES } from "@fourhands/core";
+import { type ChainTarget, type CurveModule, type CurvePoint, CURVE_MODULES, parseCurve, type Insert, type InsertKind, type InsertSpec, DYNAMIC_BANDS, OWN_EFFECTS, OWN_KINDS, SIDECHAIN_KINDS, type Sidechain, addInsert, allInserts, chainOf, findInsert, insertName, moveInsert, paramDefs, paramText, removeInsert, updateInsert, parseParamValue, NOTE_VALUES } from "@fourhands/core";
 import { TRACK_PALETTE, trackColorByName, trackColorId } from "../../shared/track-colors.js";
 import {
   type Authorship,
@@ -2477,10 +2477,10 @@ export class AiDesk {
         continue;
       }
       // FX3: "Volume curve: pump", "Time curve: 0 0%, 1 50%", "Filter curve: none".
-      const drawn = kind === "curves" ? /^(time|distortion|filter|volume)( curve)?$/.exec(key) : null;
+      const drawn = kind === "curves" ? CURVE_MODULES.find((m) => key === m || key === `${m} curve`) : undefined;
       if (drawn) {
-        const points = parseCurve(drawn[1] as CurveModule, value);
-        (curves ??= {})[drawn[1] as CurveModule] = points.length ? points : null;
+        const points = parseCurve(drawn, value);
+        (curves ??= {})[drawn] = points.length ? points : null;
         continue;
       }
       if (key === "name" || key === "nombre") {
@@ -2549,7 +2549,7 @@ function onOff(value: string, n: number): boolean {
 /** "-24 dB", "2,5 kHz", "4:1", "5 ms", "90" → a number in the parameter's unit (Hz, dB, ms…). */
 function readValue(text: string, unit: string): number | null {
   const t = text.trim().toLowerCase().replace("−", "-").replace(",", ".");
-  const m = /^([-+]?\d+(?:\.\d+)?)\s*(khz|hz|dbtp|db|ms|s|:1)?$/.exec(t);
+  const m = /^([-+]?\d+(?:\.\d+)?)\s*(khz|hz|dbtp|db|ms|s|:1|bits?)?$/.exec(t);
   if (!m) return null;
   let v = Number(m[1]);
   if (m[2] === "khz") v *= 1000;

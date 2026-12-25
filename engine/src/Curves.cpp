@@ -1,7 +1,8 @@
 // Four Hands Engine: the «Curves» effect (FX3, 24/12/2026; docs/audio-engine.md, 19).
 //
-// Four curves move the time, a distortion, a filter and the volume of what goes through it, in that
-// order, each on the whole sound or only on some of its bands (FX5). How
+// Eight curves move the time, the bits, a distortion, a filter, a noise, the volume, the width and the
+// pan of what goes through it, in that order, each on the whole sound or only on some of its bands
+// (FX5). The width goes before the pan: after it, closing the width would undo the pan. How
 // the sound is read back in time comes from Delay.cpp and PluginProcessor.cpp, Copyright (C)
 // tiagolr (Tilr), in TIME-12 1.2.3 (https://github.com/tiagolr/time12), GPL-3.0: the interpolated
 // read and the crossfade when the curve jumps. Rewritten for this engine on 24/12/2026; that part
@@ -10,6 +11,7 @@
 // Everything looks a little ahead (kAheadMs): the curve is known, so a gate is open when the hit
 // arrives, a drop has dropped, and a repeat fades in before its first sample.
 #include "Bands.h"
+#include "CurveModules.h"
 #include "Curves.h"
 #include "Distortion.h"
 #include "Ms20Filter.h"
@@ -29,8 +31,7 @@ constexpr double kJump = 64.0;
 /** The filter's circuit bends what is loud: it works at this level, and «drive» pushes into it. */
 constexpr double kFilterLevel = 0.25;
 
-enum { pTimeEvery, pTimeAmount, pTimeBands, pDistortionEvery, pDistortionAmount, pDistortionBands, pDistortionType, pDistortionDrive, pDistortionTone, pFilterEvery, pFilterAmount, pFilterBands, pFilterType, pFilterFrom, pFilterTo, pFilterResonance, pFilterDrive, pVolumeEvery, pVolumeAmount, pVolumeBands, pCross1, pCross2, pRepeat, pCount };
-enum { mTime, mDistortion, mFilter, mVolume };
+enum { pTimeEvery, pTimeAmount, pTimeBands, pBitsEvery, pBitsAmount, pBitsBands, pBitsRate, pBitsDepth, pDistortionEvery, pDistortionAmount, pDistortionBands, pDistortionType, pDistortionDrive, pDistortionTone, pFilterEvery, pFilterAmount, pFilterBands, pFilterType, pFilterFrom, pFilterTo, pFilterResonance, pFilterDrive, pNoiseEvery, pNoiseAmount, pNoiseBands, pNoiseFrom, pNoiseTo, pNoiseFollows, pVolumeEvery, pVolumeAmount, pVolumeBands, pWidthEvery, pWidthAmount, pWidthBands, pPanEvery, pPanAmount, pPanBands, pCross1, pCross2, pRepeat, pCount };
 /** The choices of «… bands» (CURVE_BANDS, packages/core/src/effects.ts): 1 the lows, 2 the mids, 4 the highs. */
 constexpr int kBands[] = { 7, 1, 2, 4, 3, 5, 6 };
 
@@ -72,6 +73,9 @@ public:
         cross1 = cross2 = 0;
         distortion.prepare (rate, piece);
         distorting = false;
+        crush.prepare (rate);
+        hiss.prepare (rate);
+        widen.prepare (rate);
         ahead = juce::jmax (1, (int) std::lround (kAheadMs / 1000.0 * rate));
         speed = 1.0 - std::exp (-3.0 / ahead);
         if (! set.curves[mTime].empty())
@@ -80,7 +84,7 @@ public:
         fade = 0;
         for (auto& f : filters)
             f.reset();
-        for (auto* g : { &timeMix, &drive, &distortionMix, &filterMix, &filterAt, &gain })
+        for (auto* g : { &timeMix, &drive, &distortionMix, &filterMix, &filterAt, &gain, &bitsMix, &bitsAt, &noiseAt, &widthAt, &panAt })
             *g = {};
         hasLast = false;
         wasPlaying = false;
@@ -103,6 +107,14 @@ public:
     void swapCurveSet (CurveSet& next) override
     {
         std::swap (set.curves, next.curves);
+        // One that starts now does not go on with what it heard the last time it was here.
+        const auto starts = [&] (int m) { return ! set.curves[(size_t) m].empty() && next.curves[(size_t) m].empty(); };
+        if (starts (mBits))
+            crush.again();
+        if (starts (mNoise))
+            hiss.again();
+        if (starts (mWidth))
+            widen.again();
         // The tape it has goes on with what it holds; the old one leaves when no curve needs it.
         if (set.curves[mTime].empty() || set.tape[0].empty())
         {
@@ -121,12 +133,15 @@ public:
             filled = 0; // the tape starts empty with the song, as in an export
             fade = 0;
             hasLast = false;
+            crush.again();
+            hiss.again();
+            widen.again();
         }
         const double ppq = clock.playing ? clock.ppq : idle;
         wasPlaying = clock.playing;
         idle = ppq + n * step;
 
-        static constexpr int every[] = { pTimeEvery, pDistortionEvery, pFilterEvery, pVolumeEvery };
+        static constexpr int every[] = { pTimeEvery, pBitsEvery, pDistortionEvery, pFilterEvery, pNoiseEvery, pVolumeEvery, pWidthEvery, pPanEvery };
         for (size_t m = 0; m < lengths.size(); ++m)
         {
             // An automated length jumps in one tick; what is read on the way is no length.
@@ -198,7 +213,7 @@ private:
         ++m.sample;
     }
 
-    /** One piece of sound through the four modules, one after another. */
+    /** One piece of sound through the modules, one after another. */
     void run (float* L, float* R, int n, bool bypass, bool shows, Moment& now, Moment& soon, double step)
     {
         std::copy (L, L + n, came[0].begin());
@@ -208,14 +223,23 @@ private:
         const bool time = ! set.curves[mTime].empty() && ! set.tape[0].empty();
         if (time)
             through (mTime, pTimeBands, n, [&] (float* const* x) { moveTime (x, n, now, soon, step); });
+        if (! set.curves[mBits].empty())
+            through (mBits, pBitsBands, n, [&] (float* const* x) { moveBits (x, n, soon, step); });
         if (! set.curves[mDistortion].empty())
             distort (n, soon, step);
         else
             distorting = false;
         if (! set.curves[mFilter].empty())
             through (mFilter, pFilterBands, n, [&] (float* const* x) { moveFilter (x, n, soon, step); });
+        // The noise listens to the bands it is told, and comes whole.
+        if (! set.curves[mNoise].empty())
+            through (mNoise, pNoiseBands, n, [&] (float* const* x) { moveNoise (x, n, soon, step); });
         if (! set.curves[mVolume].empty())
             through (mVolume, pVolumeBands, n, [&] (float* const* x) { moveVolume (x, n, soon, step); });
+        if (! set.curves[mWidth].empty())
+            through (mWidth, pWidthBands, n, [&] (float* const* x) { moveWidth (x, n, soon, step); });
+        if (! set.curves[mPan].empty())
+            through (mPan, pPanBands, n, [&] (float* const* x) { movePan (x, n, soon, step); });
         for (int i = 0; i < n; ++i)
         {
             follow (now);
@@ -232,7 +256,7 @@ private:
                 R[i] = i < Distortion::kLate ? before[1][(size_t) i] : came[1][(size_t) (i - Distortion::kLate)];
             }
             if (shows)
-                show (now, step, juce::jmax (std::abs (came[0][(size_t) i]), std::abs (came[1][(size_t) i])), juce::jmax (std::abs (L[i]), std::abs (R[i])));
+                show (now, step, juce::jmax (std::abs (came[0][(size_t) i]), std::abs (came[1][(size_t) i])), std::abs (L[i]), std::abs (R[i]), std::abs (L[i] - R[i]) / 2);
             advance (now, step);
             advance (soon, step);
         }
@@ -392,6 +416,64 @@ private:
         }
     }
 
+    void moveBits (float* const* x, int n, Moment soon, double step)
+    {
+        const double amount = p[pBitsAmount] / 100.0, lowest = p[pBitsRate], depth = p[pBitsDepth];
+        for (int i = 0; i < n; ++i)
+        {
+            follow (soon);
+            const auto place = placeIn (mBits, soon, step);
+            const double mix = bitsMix.to (place.state == Place::none ? 0.0 : amount, speed);
+            crush.process (x[0][i], x[1][i], bitsAt.to (heightAt (mBits, place), speed), mix, lowest, depth);
+            advance (soon, step);
+        }
+    }
+
+    void moveNoise (float* const* x, int n, Moment soon, double step)
+    {
+        const double amount = p[pNoiseAmount] / 100.0;
+        const bool eachHit = p[pNoiseFollows] < 0.5;
+        hiss.setColour (p[pNoiseFrom], p[pNoiseTo]);
+        for (int i = 0; i < n; ++i)
+        {
+            follow (soon);
+            const auto place = placeIn (mNoise, soon, step);
+            hiss.process (x[0][i], x[1][i], noiseAt.to (place.state == Place::none ? 0.0 : amount * heightAt (mNoise, place), speed), eachHit);
+            advance (soon, step);
+        }
+    }
+
+    void moveWidth (float* const* x, int n, Moment soon, double step)
+    {
+        const double amount = p[pWidthAmount] / 100.0;
+        for (int i = 0; i < n; ++i)
+        {
+            follow (soon);
+            const auto place = placeIn (mWidth, soon, step);
+            widen.process (x[0][i], x[1][i], widthAt.to (place.state == Place::none ? 0.5 : 0.5 + (heightAt (mWidth, place) - 0.5) * amount, speed));
+            advance (soon, step);
+        }
+    }
+
+    /** From side to side with the same power: in the middle, exactly as it came. */
+    void movePan (float* const* x, int n, Moment soon, double step)
+    {
+        const double amount = p[pPanAmount] / 100.0;
+        for (int i = 0; i < n; ++i)
+        {
+            follow (soon);
+            const auto place = placeIn (mPan, soon, step);
+            const double at = panAt.to (place.state == Place::none ? 0.5 : 0.5 + (heightAt (mPan, place) - 0.5) * amount, speed);
+            if (std::abs (at - 0.5) > 1e-9)
+            {
+                const double a = at * juce::MathConstants<double>::halfPi;
+                x[0][i] = (float) (x[0][i] * std::cos (a) * juce::MathConstants<double>::sqrt2);
+                x[1][i] = (float) (x[1][i] * std::sin (a) * juce::MathConstants<double>::sqrt2);
+            }
+            advance (soon, step);
+        }
+    }
+
     double heightAt (int module, const Place& place) const
     {
         const auto& c = set.curves[(size_t) module];
@@ -399,7 +481,7 @@ private:
     }
 
     /** One sample more of the slice being made; a whole one goes to the ring the window reads. */
-    void show (const Moment& m, double step, double in, double out)
+    void show (const Moment& m, double step, float in, float left, float right, float sides)
     {
         if (sliced == 0)
         {
@@ -409,8 +491,11 @@ private:
                     if (const auto place = placeIn (k, m, step); place.state == Place::running)
                         slice.at[(size_t) k] = (float) place.x;
         }
-        slice.in = juce::jmax (slice.in, (float) in);
-        slice.out = juce::jmax (slice.out, (float) out);
+        slice.in = juce::jmax (slice.in, in);
+        slice.left = juce::jmax (slice.left, left);
+        slice.right = juce::jmax (slice.right, right);
+        slice.sides = juce::jmax (slice.sides, sides);
+        slice.out = juce::jmax (slice.left, slice.right);
         if (++sliced < CurveSlice::kSamples)
             return;
         sliced = 0;
@@ -551,7 +636,7 @@ private:
     SongClock clock;
     CurveSet set;
     /** Of each curve, as kLengths has them. */
-    std::array<double, kCurveModules> lengths { -1, -1, -1, 1 };
+    std::array<double, kCurveModules> lengths { -1, -1, -1, -1, -1, 1, -2, -1 };
     std::array<juce::int64, 64> hits {};
     int hitCount = 0;
     /** Where the song was when it stopped. */
@@ -572,7 +657,10 @@ private:
 
     std::array<Ms20Filter, 2> filters;
     int filterStep = 0;
-    Glide timeMix, drive, distortionMix, filterMix, filterAt, gain;
+    Glide timeMix, drive, distortionMix, filterMix, filterAt, gain, bitsMix, bitsAt, noiseAt, widthAt, panAt;
+    Crush crush;
+    Hiss hiss;
+    Widen widen;
 
     /** Room for a piece: what came, what is being made, and what goes in a module and past it. */
     int piece = 512;
@@ -586,8 +674,8 @@ private:
     mutable std::atomic<int> late { 0 };
     std::array<std::array<float, Distortion::kLate>, 2> before {};
 
-    Params<pCount> p { { "timeEvery", "timeAmount", "timeBands", "distortionEvery", "distortionAmount", "distortionBands", "distortionType", "distortionDrive", "distortionTone", "filterEvery", "filterAmount", "filterBands", "filterType", "filterFrom", "filterTo", "filterResonance", "filterDrive", "volumeEvery", "volumeAmount", "volumeBands", "cross1", "cross2", "repeat" },
-                       { 11, 100, 0, 11, 100, 0, 0, 24, 0, 11, 100, 0, 0, 80, 16000, 20, 0, 8, 100, 0, 200, 3000, 0 } };
+    Params<pCount> p { { "timeEvery", "timeAmount", "timeBands", "bitsEvery", "bitsAmount", "bitsBands", "bitsRate", "bitsDepth", "distortionEvery", "distortionAmount", "distortionBands", "distortionType", "distortionDrive", "distortionTone", "filterEvery", "filterAmount", "filterBands", "filterType", "filterFrom", "filterTo", "filterResonance", "filterDrive", "noiseEvery", "noiseAmount", "noiseBands", "noiseFrom", "noiseTo", "noiseFollows", "volumeEvery", "volumeAmount", "volumeBands", "widthEvery", "widthAmount", "widthBands", "panEvery", "panAmount", "panBands", "cross1", "cross2", "repeat" },
+                       { 11, 100, 0, 11, 100, 0, 2200, 3, 11, 100, 0, 0, 24, 0, 11, 100, 0, 0, 80, 16000, 20, 0, 12, 70, 6, 1500, 12000, 0, 8, 100, 0, 12, 100, 6, 11, 100, 0, 200, 3000, 0 } };
 };
 } // namespace
 

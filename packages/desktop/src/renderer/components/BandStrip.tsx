@@ -1,7 +1,7 @@
 /**
  * The bands a curve acts on (FX5; docs/design.md, "Curves window"): the lows, the mids and the highs
  * along the frequencies, lit in the track's colour where the curve acts. A click turns one on or
- * off; the two cuts are dragged, or typed with a click.
+ * off; the two cuts are dragged, or typed with a click. For the noise they are the bands it listens to.
  */
 import { useRef, useState } from "react";
 import { paramDefs, paramText, parseParamValue } from "@fourhands/core";
@@ -21,7 +21,7 @@ function cutAt(i: 0 | 1, hz: number, cuts: readonly [number, number]): number {
   return inside < 1000 ? Math.round(inside) : Math.round(inside / 10) * 10;
 }
 
-export function BandStrip({ on, cuts, onToggle, onPreview, onCommit }: { on: readonly boolean[]; cuts: readonly [number, number]; onToggle(on: boolean[]): void; onPreview(p: Record<string, number>): void; onCommit(p: Record<string, number>): void }) {
+export function BandStrip({ hears = false, on, cuts, onToggle, onPreview, onCommit }: { hears?: boolean; on: readonly boolean[]; cuts: readonly [number, number]; onToggle(on: boolean[]): void; onPreview(p: Record<string, number>): void; onCommit(p: Record<string, number>): void }) {
   const { t, lang } = useApp();
   const strip = useRef<HTMLDivElement>(null);
   const drag = useRef<{ x: number; from: number; moved: boolean; hz: number } | null>(null);
@@ -35,8 +35,8 @@ export function BandStrip({ on, cuts, onToggle, onPreview, onCommit }: { on: rea
   };
   return (
     <div className="cvbands">
-      <span className="fxlabel">{t("fxCurvesActs")}</span>
-      <div className="cvzones" ref={strip} title={t("fxCurvesActsHint")}>
+      <span className="fxlabel">{t(hears ? "fxCurvesHears" : "fxCurvesActs")}</span>
+      <div className="cvzones" ref={strip} title={t(hears ? "fxCurvesHearsHint" : "fxCurvesActsHint")}>
         {names.map((name, i) => (
           <button key={name} className={`cvzone${on[i] ? " on" : ""}${i === 2 ? " last" : ""}`} aria-pressed={!!on[i]} style={{ left: `${edges[i]! * 100}%`, width: `${(edges[i + 1]! - edges[i]!) * 100}%` }} onClick={() => toggle(i)}>
             {name}

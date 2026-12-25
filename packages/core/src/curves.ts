@@ -1,7 +1,7 @@
 /**
- * Curves (FX3, 24/12/2026; docs/architecture.md, the model): the «Curves» effect moves the volume,
- * a filter, a distortion (FX5) and the time of what goes through it with drawn curves that repeat with the bars. Here
- * they are data and text; the engine makes the sound (engine/src/Curves.cpp).
+ * Curves (FX3, 24/12/2026; docs/architecture.md, the model): the «Curves» effect moves the time, the
+ * bits, a distortion, a filter, a noise, the volume, the width and the pan (FX5) of what goes through
+ * it with drawn curves that repeat with the bars. Here they are data and text; the engine makes the sound (engine/src/Curves.cpp).
  *
  * A curve is a list of points. Each has its place inside the curve (`x`, 0 to 1), its height (`y`)
  * and the shape of the way to the next point. How long the curve lasts is a parameter of the effect
@@ -43,8 +43,11 @@ export function parseBands(text: string): number | null {
   return on.some(Boolean) ? bandsIndex(on) : null;
 }
 
-/** What a curve moves, in the order the sound goes through them. */
-export const CURVE_MODULES = ["time", "distortion", "filter", "volume"] as const;
+/**
+ * What a curve moves, in the order the sound goes through them. The width goes before the pan: after
+ * it, closing the width would undo the pan.
+ */
+export const CURVE_MODULES = ["time", "bits", "distortion", "filter", "noise", "volume", "width", "pan"] as const;
 export type CurveModule = (typeof CURVE_MODULES)[number];
 
 /**
@@ -70,7 +73,9 @@ export type Curves = Partial<Record<CurveModule, CurvePoint[]>>;
 export const MAX_CURVE_POINTS = 64;
 export const MAX_CURVE_TIMES = 32;
 /** The highest value of each curve (1 is 100 %). */
-export const CURVE_TOP: Record<CurveModule, number> = { time: 2, distortion: 1, filter: 1, volume: 1 };
+export const CURVE_TOP: Record<CurveModule, number> = { time: 2, bits: 1, distortion: 1, filter: 1, noise: 1, volume: 1, width: 1, pan: 1 };
+/** Curves whose middle is the sound as it came: 0 % is all left or mono, 100 % all right or very wide. */
+export const isCentred = (module: CurveModule): boolean => module === "pan" || module === "width";
 
 const BENT = (s: CurveShape) => s === "curve" || s === "s";
 const COUNTED = (s: CurveShape) => s === "pulse" || s === "wave" || s === "stairs";
@@ -109,12 +114,31 @@ export const curveLength = (id: string) => CURVE_LENGTHS.findIndex((l) => l.id =
 
 const steps = (n: number): CurvePoint[] => Array.from({ length: n }, (_, i) => ({ x: i / n, y: i / n, shape: "hold" as const }));
 
+/** `n` hits, each louder than the last and dying away before the next. */
+const risingHits = (n: number): CurvePoint[] => Array.from({ length: n }, (_, i): CurvePoint[] => [{ x: i / n, y: (i + 1) / n, shape: "curve", amount: -9 }, { x: (i + 1) / n, y: 0 }]).flat();
+
 /** Curves with a name, to start from: they are written as points, which can be changed afterwards. */
 export const CURVE_PRESETS: ReadonlyArray<{ module: CurveModule; name: string; es: string; what: string; points: CurvePoint[] }> = [
   { module: "volume", name: "pump", es: "bombeo", what: "drops on the beat and comes back", points: [{ x: 0, y: 0, shape: "curve", amount: 5 }, { x: 0.75, y: 1 }, { x: 1, y: 1 }] },
   { module: "volume", name: "gate", es: "puerta", what: "sounds the first half, silent the second", points: [{ x: 0, y: 1, shape: "hold" }, { x: 0.5, y: 0, shape: "hold" }] },
   { module: "volume", name: "rise", es: "sube", what: "from silence up", points: [{ x: 0, y: 0 }, { x: 1, y: 1 }] },
   { module: "volume", name: "fall", es: "baja", what: "down to silence", points: [{ x: 0, y: 1 }, { x: 1, y: 0 }] },
+  { module: "bits", name: "hit", es: "golpe", what: "broken on the beat, clean before the next", points: [{ x: 0, y: 1, shape: "curve", amount: -9 }, { x: 1, y: 0 }] },
+  { module: "bits", name: "break down", es: "se rompe", what: "more and more broken", points: [{ x: 0, y: 0 }, { x: 1, y: 1 }] },
+  { module: "bits", name: "on and off", es: "alterna", what: "broken the first half, clean the second", points: [{ x: 0, y: 1, shape: "hold" }, { x: 0.5, y: 0, shape: "hold" }] },
+  { module: "bits", name: "steady", es: "fija", what: "always all of it", points: [{ x: 0, y: 1, shape: "hold" }] },
+  { module: "noise", name: "breath", es: "soplo", what: "a puff on the beat", points: [{ x: 0, y: 1, shape: "curve", amount: -9 }, { x: 1, y: 0 }] },
+  { module: "noise", name: "rise", es: "sube", what: "from nothing up", points: [{ x: 0, y: 0 }, { x: 1, y: 1 }] },
+  { module: "noise", name: "rising hits", es: "sube a golpes", what: "eight puffs, each louder", points: risingHits(8) },
+  { module: "noise", name: "steady", es: "fija", what: "always all of it", points: [{ x: 0, y: 1, shape: "hold" }] },
+  { module: "width", name: "open", es: "se abre", what: "from mono to very wide", points: [{ x: 0, y: 0, shape: "sine" }, { x: 0.75, y: 1, shape: "hold" }] },
+  { module: "width", name: "close", es: "se cierra", what: "from very wide to mono", points: [{ x: 0, y: 1 }, { x: 1, y: 0 }] },
+  { module: "width", name: "breathe", es: "respira", what: "opens and comes back to how it was", points: [{ x: 0, y: 0.5, shape: "sine" }, { x: 0.5, y: 1, shape: "sine" }, { x: 1, y: 0.5 }] },
+  { module: "width", name: "wide", es: "ancha", what: "always very wide", points: [{ x: 0, y: 1, shape: "hold" }] },
+  { module: "pan", name: "sway", es: "paseo", what: "left, right and back", points: [{ x: 0, y: 0, shape: "sine" }, { x: 0.5, y: 1, shape: "sine" }, { x: 1, y: 0 }] },
+  { module: "pan", name: "side to side", es: "lado a lado", what: "right the first half, left the second", points: [{ x: 0, y: 1, shape: "hold" }, { x: 0.5, y: 0, shape: "hold" }] },
+  { module: "pan", name: "cross", es: "cruza", what: "from left to right", points: [{ x: 0, y: 0 }, { x: 1, y: 1 }] },
+  { module: "pan", name: "drift away", es: "se va a un lado", what: "from the centre to the right", points: [{ x: 0, y: 0.5 }, { x: 1, y: 1 }] },
   { module: "distortion", name: "hit", es: "golpe", what: "dirty on the beat, clean before the next", points: [{ x: 0, y: 1, shape: "curve", amount: -9 }, { x: 1, y: 0 }] },
   { module: "distortion", name: "rise", es: "sube", what: "dirtier and dirtier", points: [{ x: 0, y: 0 }, { x: 1, y: 1 }] },
   { module: "distortion", name: "on and off", es: "alterna", what: "dirty the first half, clean the second", points: [{ x: 0, y: 1, shape: "hold" }, { x: 0.5, y: 0, shape: "hold" }] },

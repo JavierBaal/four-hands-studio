@@ -1464,7 +1464,7 @@ export class SongActions {
   setEffectCurve(id: string, module: CurveModule, points: readonly CurvePoint[] | null): void {
     const found = findInsert(this.song, id);
     if (!found || JSON.stringify(found.insert.curves?.[module] ?? null) === JSON.stringify(points)) return;
-    const names = { time: "hCurveTime", distortion: "hCurveDistortion", filter: "hCurveFilter", volume: "hCurveVolume" } as const;
+    const names = { time: "hCurveTime", bits: "hCurveBits", distortion: "hCurveDistortion", filter: "hCurveFilter", noise: "hCurveNoise", volume: "hCurveVolume", width: "hCurveWidth", pan: "hCurvePan" } as const;
     void this.run(this.h(points ? "hCurve" : "hCurveOff", { effect: insertName(found.insert, this.lang), curve: this.h(names[module], {}) }), [{ type: "updateInsert", id, changes: { curves: { [module]: points } } }]);
   }
 
