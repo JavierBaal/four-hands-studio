@@ -8,15 +8,15 @@
  */
 import type { CurveModule } from "@fourhands/core";
 
-/** [in, out, time, filter, volume]: levels 0 to 1 and places 0 to 1 (-1: that curve is not running). */
-export type CurveSlice = readonly [number, number, number, number, number];
+/** [in, out, time, distortion, filter, volume]: levels 0 to 1 and places 0 to 1 (-1: that curve is not running). */
+export type CurveSlice = readonly [number, number, number, number, number, number];
 export interface CurveSlices {
   /** How long each one lasts. */
   seconds: number;
   slices: CurveSlice[];
 }
 
-const COLUMN: Record<CurveModule, 2 | 3 | 4> = { time: 2, filter: 3, volume: 4 };
+const COLUMN: Record<CurveModule, 2 | 3 | 4 | 5> = { time: 2, distortion: 3, filter: 4, volume: 5 };
 /** What waits before the picture starts to move, and the most it can lag behind, in seconds. */
 const LEAD = 0.05;
 const LATE = 0.2;
@@ -76,7 +76,8 @@ export class CurveScope {
 
   private draw(s: CurveSlice, module: CurveModule): void {
     const x = s[COLUMN[module]];
-    if (x < 0) {
+    // An engine from before the distortion sends one less: nothing rather than a wrong place.
+    if (!(x >= 0)) {
       this.place = -1;
       this.bin = -1;
       return;

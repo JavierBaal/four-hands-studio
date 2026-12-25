@@ -6,7 +6,7 @@
  * undoable. A plugin (VST3) keeps only which plugin it is here; what it has inside is a closed state
  * kept with the song by the app, like an instrument's (F2.1). The engine only makes the sound.
  */
-import { CURVE_LENGTHS, CURVE_MODULES, type Curves, type CurveModule, type CurvePoint, TIME_LENGTHS, cleanCurve, curveLength } from "./curves.js";
+import { CURVE_BANDS, parseBands, CURVE_LENGTHS, CURVE_MODULES, type Curves, type CurveModule, type CurvePoint, TIME_LENGTHS, cleanCurve, curveLength } from "./curves.js";
 import { CommandError, type Transaction } from "./document.js";
 import type { Insert, InsertKind, Sidechain, Song, TrackPlugin } from "./model.js";
 import { dropLanes, moveEffectLanes } from "./automation.js";
@@ -235,13 +235,37 @@ export const OWN_EFFECTS: Record<Exclude<InsertKind, "plugin">, { name: { es: st
   // (curves.ts). A part without a curve does nothing. «Amount» is how much of it is heard: at 0 % the
   // sound goes through untouched, so automating it puts a tape stop in one bar. With «Listen to» the
   // curves start at each note of another track and are drawn once, or keep repeating from it.
+  // FX5 (25/12/2026): the distortion, and the bands each curve acts on; the two cuts are the same for
+  // the four curves.
   curves: {
     name: { es: "Curvas", en: "Curves" },
     params: [
       { id: "timeEvery", name: "Time every", unit: "choice", min: 0, max: TIME_LENGTHS.length - 1, default: curveLength("1b"), choices: TIME_LENGTHS },
       pct("timeAmount", "Time amount", 100),
+      { id: "timeBands", name: "Time bands", unit: "choice", min: 0, max: CURVE_BANDS.length - 1, default: 0, choices: CURVE_BANDS },
+      { id: "distortionEvery", name: "Distortion every", unit: "choice", min: 0, max: CURVE_LENGTHS.length - 1, default: curveLength("1b"), choices: CURVE_LENGTHS },
+      pct("distortionAmount", "Distortion amount", 100),
+      { id: "distortionBands", name: "Distortion bands", unit: "choice", min: 0, max: CURVE_BANDS.length - 1, default: 0, choices: CURVE_BANDS },
+      {
+        id: "distortionType",
+        name: "Distortion type",
+        unit: "choice",
+        min: 0,
+        max: 3,
+        default: 0,
+        choices: [
+          { id: "soft", es: "Suave", en: "Soft" },
+          { id: "hard", es: "Dura", en: "Hard" },
+          { id: "fold", es: "Pliegue", en: "Fold" },
+          { id: "rectify", es: "Rectificada", en: "Rectify" },
+        ],
+      },
+      // How hard it pushes with the curve at 100 %.
+      db("distortionDrive", "Distortion drive", 0, 36, 24),
+      { id: "distortionTone", name: "Distortion tone", unit: "%", min: -100, max: 100, default: 0 },
       { id: "filterEvery", name: "Filter every", unit: "choice", min: 0, max: CURVE_LENGTHS.length - 1, default: curveLength("1b"), choices: CURVE_LENGTHS },
       pct("filterAmount", "Filter amount", 100),
+      { id: "filterBands", name: "Filter bands", unit: "choice", min: 0, max: CURVE_BANDS.length - 1, default: 0, choices: CURVE_BANDS },
       {
         id: "filterType",
         name: "Filter type",
@@ -262,6 +286,9 @@ export const OWN_EFFECTS: Record<Exclude<InsertKind, "plugin">, { name: { es: st
       db("filterDrive", "Filter drive", 0, 24, 0),
       { id: "volumeEvery", name: "Volume every", unit: "choice", min: 0, max: CURVE_LENGTHS.length - 1, default: curveLength("1/4"), choices: CURVE_LENGTHS },
       pct("volumeAmount", "Volume amount", 100),
+      { id: "volumeBands", name: "Volume bands", unit: "choice", min: 0, max: CURVE_BANDS.length - 1, default: 0, choices: CURVE_BANDS },
+      hz("cross1", "Low/Mid crossover", 40, 1000, 200),
+      hz("cross2", "Mid/High crossover", 500, 12000, 3000),
       on("repeat", "Repeat after a note", 0),
     ],
   },
@@ -545,6 +572,7 @@ export function unitToParam(def: ParamDef, unit: number): number {
 export function parseParamValue(def: ParamDef, text: string): number | null {
   const t = text.trim().toLowerCase().replace("−", "-").replace(",", ".");
   if (def.unit === "note") return parseNote(t);
+  if (def.choices === CURVE_BANDS) return parseBands(text);
   if (def.unit === "choice") {
     const plain = (x: string) => x.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
     const i = (def.choices ?? []).findIndex((c) => [c.id, c.es, c.en].some((n) => plain(n) === plain(t)));

@@ -1777,6 +1777,29 @@ await settle();
   await page.keyboard.press("Delete");
   await settle();
   check("Supr takes the chosen point away, not notes", (await curve()).length === 2, JSON.stringify(await curve()));
+  // FX5: the bands it acts on, and the distortion.
+  const params = async () => (await song()).tracks[winTrack].inserts.at(-1).params;
+  await page.locator(".cvzone", { hasText: "Medios" }).click();
+  await settle();
+  check("a click on a band turns it off", (await params()).volumeBands === 5 && (await page.locator(".cvzone.on").count()) === 2, String((await params()).volumeBands));
+  const cut = await page.locator(".cvcut button").first().boundingBox();
+  await page.mouse.move(cut.x + 10, cut.y + 8);
+  await page.mouse.down();
+  await page.mouse.move(cut.x + 80, cut.y + 8, { steps: 5 });
+  await page.mouse.up();
+  await settle();
+  check("a cut is dragged", (await params()).cross1 > 350 && (await params()).cross1 < 450, String((await params()).cross1));
+  await page.locator(".cvcut button").last().click();
+  await page.keyboard.type("2,5 kHz");
+  await page.keyboard.press("Enter");
+  await settle();
+  check("…or typed with a click", (await params()).cross2 === 2500, String((await params()).cross2));
+  await page.locator(".cvmod", { hasText: "Distorsión" }).click();
+  await page.locator(".cvnone .cvtool", { hasText: "Golpe" }).click();
+  await settle();
+  await page.locator(".cvpars .tgl", { hasText: "Pliegue" }).click();
+  await settle();
+  check("the distortion has its curve and its character, on all the bands", (await song()).tracks[winTrack].inserts.at(-1).curves.distortion.length === 2 && (await params()).distortionType === 2 && (await params()).distortionBands === 0);
   await page.keyboard.press("Escape");
 }
 

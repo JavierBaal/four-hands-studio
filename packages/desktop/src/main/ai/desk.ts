@@ -2477,7 +2477,7 @@ export class AiDesk {
         continue;
       }
       // FX3: "Volume curve: pump", "Time curve: 0 0%, 1 50%", "Filter curve: none".
-      const drawn = kind === "curves" ? /^(time|filter|volume)( curve)?$/.exec(key) : null;
+      const drawn = kind === "curves" ? /^(time|distortion|filter|volume)( curve)?$/.exec(key) : null;
       if (drawn) {
         const points = parseCurve(drawn[1] as CurveModule, value);
         (curves ??= {})[drawn[1] as CurveModule] = points.length ? points : null;

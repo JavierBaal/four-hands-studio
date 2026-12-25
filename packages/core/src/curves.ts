@@ -1,6 +1,6 @@
 /**
  * Curves (FX3, 24/12/2026; docs/architecture.md, the model): the «Curves» effect moves the volume,
- * a filter and the time of what goes through it with drawn curves that repeat with the bars. Here
+ * a filter, a distortion (FX5) and the time of what goes through it with drawn curves that repeat with the bars. Here
  * they are data and text; the engine makes the sound (engine/src/Curves.cpp).
  *
  * A curve is a list of points. Each has its place inside the curve (`x`, 0 to 1), its height (`y`)
@@ -11,8 +11,40 @@
  */
 import { CommandError } from "./document.js";
 
+/**
+ * FX5: the bands a curve acts on; the rest of the sound goes past it untouched. The engine keeps the
+ * same order (engine/src/Curves.cpp, kBands).
+ */
+export const CURVE_BANDS = [
+  { id: "all", es: "Todo", en: "All" },
+  { id: "low", es: "Graves", en: "Low" },
+  { id: "mid", es: "Medios", en: "Mid" },
+  { id: "high", es: "Agudos", en: "High" },
+  { id: "low + mid", es: "Graves + medios", en: "Low + mid" },
+  { id: "low + high", es: "Graves + agudos", en: "Low + high" },
+  { id: "mid + high", es: "Medios + agudos", en: "Mid + high" },
+];
+/** For each of CURVE_BANDS, whether it takes the lows, the mids and the highs. */
+const TAKES = CURVE_BANDS.map((b) => ["low", "mid", "high"].map((x) => b.id === "all" || b.id.split(" + ").includes(x)));
+export const bandsOf = (index: number): boolean[] => TAKES[Math.round(index)] ?? TAKES[0]!;
+/** The choice that takes just these; none is all of them (a curve that acts nowhere is no use). */
+export const bandsIndex = (on: readonly boolean[]): number => Math.max(0, TAKES.findIndex((t) => t.every((x, i) => x === on[i])));
+
+/** "low", "mid, high", "graves y medios", "all": a choice of bands as people write it. */
+export function parseBands(text: string): number | null {
+  const names: Record<string, number> = { low: 0, lows: 0, graves: 0, grave: 0, mid: 1, mids: 1, medios: 1, medio: 1, high: 2, highs: 2, agudos: 2, agudo: 2 };
+  const t = text.trim().toLowerCase();
+  if (["all", "todo", "todas", "full"].includes(t)) return 0;
+  const on = [false, false, false];
+  for (const part of t.split(/\s*(?:,|\+|&|\band\b|\by\b)\s*/).filter(Boolean)) {
+    if (!(part in names)) return null;
+    on[names[part]!] = true;
+  }
+  return on.some(Boolean) ? bandsIndex(on) : null;
+}
+
 /** What a curve moves, in the order the sound goes through them. */
-export const CURVE_MODULES = ["time", "filter", "volume"] as const;
+export const CURVE_MODULES = ["time", "distortion", "filter", "volume"] as const;
 export type CurveModule = (typeof CURVE_MODULES)[number];
 
 /**
@@ -38,7 +70,7 @@ export type Curves = Partial<Record<CurveModule, CurvePoint[]>>;
 export const MAX_CURVE_POINTS = 64;
 export const MAX_CURVE_TIMES = 32;
 /** The highest value of each curve (1 is 100 %). */
-export const CURVE_TOP: Record<CurveModule, number> = { time: 2, filter: 1, volume: 1 };
+export const CURVE_TOP: Record<CurveModule, number> = { time: 2, distortion: 1, filter: 1, volume: 1 };
 
 const BENT = (s: CurveShape) => s === "curve" || s === "s";
 const COUNTED = (s: CurveShape) => s === "pulse" || s === "wave" || s === "stairs";
@@ -83,6 +115,10 @@ export const CURVE_PRESETS: ReadonlyArray<{ module: CurveModule; name: string; e
   { module: "volume", name: "gate", es: "puerta", what: "sounds the first half, silent the second", points: [{ x: 0, y: 1, shape: "hold" }, { x: 0.5, y: 0, shape: "hold" }] },
   { module: "volume", name: "rise", es: "sube", what: "from silence up", points: [{ x: 0, y: 0 }, { x: 1, y: 1 }] },
   { module: "volume", name: "fall", es: "baja", what: "down to silence", points: [{ x: 0, y: 1 }, { x: 1, y: 0 }] },
+  { module: "distortion", name: "hit", es: "golpe", what: "dirty on the beat, clean before the next", points: [{ x: 0, y: 1, shape: "curve", amount: -9 }, { x: 1, y: 0 }] },
+  { module: "distortion", name: "rise", es: "sube", what: "dirtier and dirtier", points: [{ x: 0, y: 0 }, { x: 1, y: 1 }] },
+  { module: "distortion", name: "on and off", es: "alterna", what: "dirty the first half, clean the second", points: [{ x: 0, y: 1, shape: "hold" }, { x: 0.5, y: 0, shape: "hold" }] },
+  { module: "distortion", name: "steady", es: "fija", what: "always all of it", points: [{ x: 0, y: 1, shape: "hold" }] },
   { module: "filter", name: "open", es: "se abre", what: "from closed to open", points: [{ x: 0, y: 0 }, { x: 1, y: 1 }] },
   { module: "filter", name: "close", es: "se cierra", what: "from open to closed", points: [{ x: 0, y: 1 }, { x: 1, y: 0 }] },
   { module: "filter", name: "open and close", es: "se abre y se cierra", what: "opens and closes again", points: [{ x: 0, y: 0, shape: "sine" }, { x: 0.5, y: 1, shape: "sine" }, { x: 1, y: 0 }] },

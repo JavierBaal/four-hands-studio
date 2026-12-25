@@ -1,6 +1,7 @@
 /**
  * The inside of the window of «Curves» (FX4, sketch approved on 25/12/2026; docs/design.md, "The
- * Curves window"): the three curves, the one being drawn with its tools, and its parameters.
+ * Curves window"): the four curves, the one being drawn with its tools, the bands it acts on (FX5, sketch approved
+ * on 25/12/2026) and its parameters.
  *
  * What each gesture does to the points is in roll/curve-edit.ts; the sound behind the curve comes
  * from the engine while the window is open (roll/curve-scope.ts). Every gesture is heard as it goes
@@ -12,6 +13,8 @@ import {
   CURVE_MODULES,
   CURVE_SHAPES,
   CURVE_TOP,
+  bandsIndex,
+  bandsOf,
   curveAt,
   curveEase,
   curvePlace,
@@ -37,6 +40,7 @@ import { T } from "../theme.js";
 import { ParamRow } from "./EffectWindow.js";
 import { ArrowToolIcon, EraserIcon, FlipHorizontalIcon, FlipVerticalIcon, PencilIcon } from "./Icons.js";
 import { InlineEdit } from "./InlineEdit.js";
+import { BandStrip } from "./BandStrip.js";
 
 const W = 760;
 const H = 248;
@@ -51,7 +55,7 @@ const BINS = Math.floor((W - LEFT - RIGHT) / 2);
 
 type UiKey = keyof Strings;
 type Tool = "arrow" | "pencil" | "eraser";
-const NAMES: Record<CurveModule, UiKey> = { time: "fxCurvesTime", filter: "fxCurvesFilter", volume: "fxCurvesVolume" };
+const NAMES: Record<CurveModule, UiKey> = { time: "fxCurvesTime", distortion: "fxCurvesDistortion", filter: "fxCurvesFilter", volume: "fxCurvesVolume" };
 const SHAPE_NAMES: Record<CurveShape, UiKey> = { line: "shapeLine", curve: "shapeCurve", s: "shapeS", sine: "shapeSine", hold: "shapeHold", pulse: "shapePulse", wave: "shapeWave", stairs: "shapeStairs" };
 
 type Drag = { kind: "point" } | { kind: "bend"; index: number; y: number; start: number } | { kind: "paint" } | { kind: "erase" };
@@ -95,6 +99,18 @@ function ShapeIcon({ shape }: { shape: CurveShape }) {
   return (
     <svg width="22" height="16" viewBox="0 0 22 16" aria-hidden="true">
       <path d={d} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+/** How each character bends a wave: what comes in across, what leaves up. */
+function BendIcon({ type }: { type: number }) {
+  const bend = [(u: number) => Math.tanh(u * 2.4), (u: number) => Math.max(-1, Math.min(1, u * 1.9)), (u: number) => Math.sin(u * 2.6 * (Math.PI / 2)), (u: number) => Math.tanh(Math.abs(u) * 3)][type]!;
+  let d = "";
+  for (let i = 0; i <= 36; i++) d += `${i ? "L" : "M"}${(1 + i * 0.5).toFixed(1)} ${(7 - bend(i / 18 - 1) * 5.2).toFixed(1)}`;
+  return (
+    <svg width="20" height="14" viewBox="0 0 20 14" aria-hidden="true">
+      <path d={d} fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
     </svg>
   );
 }
@@ -175,7 +191,7 @@ export function CurvesView({
   // --- Values as text -------------------------------------------------------------------------
 
   const hz = (y: number) => value("filterFrom") * (value("filterTo") / value("filterFrom")) ** y;
-  const valueText = (y: number) => (module === "filter" ? paramText(def("filterFrom"), hz(y), lang) : `${Math.round(y * 100)} %`);
+  const valueText = (y: number) => (module === "filter" ? paramText(def("filterFrom"), hz(y), lang) : module === "distortion" ? paramText(def("distortionDrive"), y * value("distortionDrive"), lang) : `${Math.round(y * 100)} %`);
   const placeText = (x: number) => (lang === "es" ? curvePlace(Math.round(x * 1e6) / 1e6).replace(".", ",") : curvePlace(Math.round(x * 1e6) / 1e6));
   const typeValue = (text: string) => {
     if (!points || !point) return;
@@ -185,6 +201,10 @@ export function CurvesView({
       const reach = Math.log(value("filterTo") / value("filterFrom"));
       if (f === null || !reach) return;
       y = Math.log(f / value("filterFrom")) / reach;
+    } else if (module === "distortion") {
+      const push = parseParamValue(def("distortionDrive"), text);
+      if (push === null || !value("distortionDrive")) return;
+      y = push / value("distortionDrive");
     } else {
       const m = /^\s*(\d+(?:[.,]\d+)?)\s*%?\s*$/.exec(text);
       if (!m) return;
@@ -259,7 +279,9 @@ export function CurvesView({
     g.font = "10px 'IBM Plex Mono', monospace";
     g.fillStyle = T.text2;
     g.textAlign = "right";
-    const axis = module === "time" ? [t("fxCurvesNow"), t("fxCurvesBack", { n: "1" }), t("fxCurvesBack", { n: "2" })] : [0, 0.5, 1].map((v) => valueText(v));
+    // On the axis, no more digits than it needs: "+24 dB", "3,8 kHz".
+    const short = (text: string) => text.replace(/([.,]\d)\d+(?= kHz)/, "$1").replace(/[.,]0(?= )/, "");
+    const axis = module === "time" ? [t("fxCurvesNow"), t("fxCurvesBack", { n: "1" }), t("fxCurvesBack", { n: "2" })] : [0, 0.5, 1].map((v) => (module === "distortion" && v === 0 ? t("fxCurvesClean") : short(valueText(v))));
     axis.forEach((text, i) => g.fillText(text, x0 - 10, py((i / 2) * top) + 3.5));
     g.textAlign = "left";
     for (const [x, text] of beats()) g.fillText(text, px(x) + 3, H - 8);
@@ -512,14 +534,14 @@ export function CurvesView({
   const goes = !!points && !!point && (index < points.length - 1 || point.x < 1);
   const shape: CurveShape = point?.shape ?? "line";
   return (
-    <div className="fxcurves" ref={body}>
+    <div className="fxcurves" ref={body} style={{ ["--strip" as string]: color }}>
       <div className="cvmods">
         {CURVE_MODULES.map((m) => {
           const drawn = m === module ? points : insert.curves?.[m];
           return (
             <button key={m} className={`cvmod${m === module ? " on" : ""}${drawn ? "" : " none"}`} aria-pressed={m === module} onClick={() => (setDraft(null), setModule(m), setSelected(0), setMenu(false))}>
               <b>{t(NAMES[m])}</b>
-              <span>{drawn ? `${t("fxCurvesEvery")} ${lengthName(value(`${m}Every`), lang)}` : t("fxCurvesAdd")}</span>
+              <span>{drawn ? lengthName(value(`${m}Every`), lang) : t("fxCurvesAdd")}</span>
               {drawn ? <MiniCurve points={drawn} module={m} w={200} h={24} /> : <i />}
             </button>
           );
@@ -621,7 +643,7 @@ export function CurvesView({
                 if (x !== null) commit(movePoint(points, index, x, point.y));
               }}
             />
-            <Typed key={`y${index}`} text={valueText(point.y)} edit={valueText(point.y).replace(/ (%|Hz)$/, "")} title={t("fxCurvesValue")} onText={typeValue} />
+            <Typed key={`y${index}`} text={valueText(point.y)} edit={valueText(point.y).replace(/ (%|Hz|dB)$/, "")} title={t("fxCurvesValue")} onText={typeValue} />
             <span className="fxlabel cvnext">{t("fxCurvesNext")}</span>
             {CURVE_SHAPES.map((s) => (
               <button key={s} className={goes && shape === s ? "tgl on" : "tgl"} aria-pressed={goes && shape === s} aria-label={t(SHAPE_NAMES[s])} title={t(SHAPE_NAMES[s])} disabled={!goes} onClick={() => commit(setShape(points, index, s))}>
@@ -646,8 +668,26 @@ export function CurvesView({
           </>
         )}
       </div>
+      {points ? <BandStrip on={bandsOf(value(`${module}Bands`))} cuts={[value("cross1"), value("cross2")]} onToggle={(on) => onCommit({ [`${module}Bands`]: bandsIndex(on) })} onPreview={onPreview} onCommit={onCommit} /> : <div className="cvbands" />}
       <div className="cvpars">
         {points && row(`${module}Amount`, "fxCurvesAmount")}
+        {points && module === "distortion" && (
+          <>
+            {row("distortionDrive", "fxCurvesDrive")}
+            {row("distortionTone", "fxCurvesTone")}
+            <div className="fxrow kind wide">
+              <span className="fxlabel">{t("fxCurvesCharacter")}</span>
+              <span className="fxseg">
+                {(["fxCurvesSoft", "fxCurvesHard", "fxCurvesFold", "fxCurvesRectify"] as const).map((k, i) => (
+                  <button key={k} className={Math.round(value("distortionType")) === i ? "tgl on" : "tgl"} aria-pressed={Math.round(value("distortionType")) === i} onClick={() => onCommit({ distortionType: i })}>
+                    <BendIcon type={i} />
+                    {t(k)}
+                  </button>
+                ))}
+              </span>
+            </div>
+          </>
+        )}
         {points && module === "filter" && (
           <>
             {row("filterFrom", "fxCurvesLow")}

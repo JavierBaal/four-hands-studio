@@ -6,7 +6,7 @@ const MS = 0.001;
 const gate = (from: number, n: number, length: number): CurveSlice[] =>
   Array.from({ length: n }, (_, i) => {
     const x = ((from + i) % length) / length;
-    return [0.5, x < 0.5 ? 0.5 : 0, -1, -1, x];
+    return [0.5, x < 0.5 ? 0.5 : 0, -1, -1, -1, x];
   });
 
 describe("the sound behind the curve", () => {
@@ -25,7 +25,7 @@ describe("the sound behind the curve", () => {
     s.take({ seconds: MS, slices: gate(0, 100, 20) });
     s.advance(1, "volume");
     expect([...s.came].every((v) => v > 0)).toBe(true);
-    s.take({ seconds: MS, slices: gate(0, 100, 20).map((x) => [0.1, 0.1, -1, -1, x[4]]) });
+    s.take({ seconds: MS, slices: gate(0, 100, 20).map((x) => [0.1, 0.1, -1, -1, -1, x[5]]) });
     s.advance(1, "volume");
     expect(Math.max(...s.came)).toBeCloseTo(0.1);
   });
