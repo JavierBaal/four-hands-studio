@@ -1,6 +1,7 @@
 // Four Hands Engine: the distortion of «Curves» (FX5, 25/12/2026; docs/audio-engine.md, 19).
 //
-// Four ways to bend a wave, pushed by as many dB as the curve says at each sample. It works at four
+// Four ways to bend a wave, pushed by as many dB as the curve says at each sample, from the level the
+// sound has by itself: quiet or loud, it gets as dirty, and leaves as loud as it came. It works at four
 // times the rate, and what is not to be distorted goes through the same up and down, so mixing one
 // with the other cancels nothing.
 #pragma once
@@ -25,7 +26,12 @@ public:
         rate = r;
         up = std::make_unique<juce::dsp::Oversampling<float>> (4, kOrder, juce::dsp::Oversampling<float>::filterHalfBandPolyphaseIIR, true, false);
         up->initProcessing ((size_t) block);
-        wet.assign ((size_t) (block << kOrder), 0.0f);
+        for (auto& w : wet)
+            w.assign ((size_t) (block << kOrder), 0.0f);
+        own.assign ((size_t) block, 0.0);
+        quick = 1 - std::exp (-1 / (0.005 * rate));
+        keep = std::exp (-1 / rate);
+        slow = 1 - std::exp (-1 / (0.4 * rate));
         level();
         again();
     }
@@ -36,6 +42,7 @@ public:
         from = type;
         fade = 0;
         tilt = 1e9;
+        power = held = came = left = 0;
         tone = {};
         dc = {};
     }
@@ -56,6 +63,7 @@ public:
         setTone (tone100);
         float* io[4] = { act[0], act[1], pass != nullptr ? pass[0] : nullptr, pass != nullptr ? pass[1] : nullptr };
         auto high = up->processSamplesUp (juce::dsp::AudioBlock<float> (io, pass != nullptr ? 4 : 2, (size_t) n));
+        listen (act, n);
         const int fades = fade;
         for (size_t c = 0; c < 2; ++c)
         {
@@ -64,26 +72,33 @@ public:
             for (int i = 0; i < n; ++i)
             {
                 const double db = juce::jlimit (0.0, kMostDb, (double) drive[i]), g = std::pow (10.0, db / 20.0);
-                const double a = back (type, db), b = fade > 0 ? back (from, db) : 0, k = (double) fade / kFade;
+                // From its own level to the usual one, bent, and back to its own.
+                const double size = own[(size_t) i] / kUsual, in = g / size;
+                const double a = back (type, db) * size, b = fade > 0 ? back (from, db) * size : 0, k = (double) fade / kFade;
                 for (int o = i << kOrder; o < (i + 1) << kOrder; ++o)
                 {
-                    double y = shape (type, g * x[o]) * a;
+                    double y = shape (type, in * x[o]) * a;
                     if (fade > 0)
-                        y += (shape (from, g * x[o]) * b - y) * k;
-                    wet[(size_t) o] = (float) block (y, c);
+                        y += (shape (from, in * x[o]) * b - y) * k;
+                    wet[c][(size_t) o] = (float) block (y, c);
                 }
                 if (fade > 0)
                     --fade;
             }
+        }
+        match (high.getChannelPointer (0), high.getChannelPointer (1), n);
+        for (size_t c = 0; c < 2; ++c)
+        {
+            float* x = high.getChannelPointer (c);
             for (auto& t : tone)
-                t.process (wet.data(), (int) c, n << kOrder);
+                t.process (wet[c].data(), (int) c, n << kOrder);
             const float* rest = pass != nullptr ? high.getChannelPointer (c + 2) : nullptr;
             for (int i = 0; i < n; ++i)
             {
                 // At 0 dB it is clean, and over the first ones it comes in.
                 const double t = juce::jlimit (0.0, 1.0, drive[i] / 6.0), m = mix[i] * t * t * (3 - 2 * t);
                 for (int o = i << kOrder; o < (i + 1) << kOrder; ++o)
-                    x[o] = (float) (x[o] + (wet[(size_t) o] - x[o]) * m) + (rest != nullptr ? rest[o] : 0.0f);
+                    x[o] = (float) (x[o] + (wet[c][(size_t) o] - x[o]) * m) + (rest != nullptr ? rest[o] : 0.0f);
             }
         }
         juce::dsp::AudioBlock<float> out (io, pass != nullptr ? 4 : 2, (size_t) n);
@@ -104,7 +119,7 @@ public:
 
 private:
     static constexpr int kOrder = 2, kFade = 256;
-    /** What a track usually is at (-18 dBFS): a sound of this level leaves as loud as it came. */
+    /** The level the bends are measured at. Any other sound is brought to it first (`listen`). */
     static constexpr double kUsual = 0.125;
 
     /** How much louder or softer each bend leaves a usual sound, every dB of push. */
@@ -131,6 +146,48 @@ private:
         const int i = juce::jmin ((int) db, (int) kMostDb - 1);
         const auto& b = backs[(size_t) k];
         return b[(size_t) i] + (b[(size_t) i + 1] - b[(size_t) i]) * (db - i);
+    }
+
+    /**
+     * How loud the sound is by itself, sample by sample: its power over 5 ms, held for about a
+     * second, so the same push dirties a quiet pad as much as a loud bass, and the louder notes of a
+     * phrase more than the soft ones. A peak out of nowhere counts at once: a hit after a silence
+     * keeps its attack. Both sides together, so the image stays where it was.
+     */
+    void listen (const float* const* x, int n)
+    {
+        for (int i = 0; i < n; ++i)
+        {
+            const double l = (double) x[0][i] * x[0][i], r = (double) x[1][i] * x[1][i];
+            power += (0.5 * (l + r) - power) * quick;
+            held = juce::jmax (power, held * keep, 0.2 * juce::jmax (l, r));
+            own[(size_t) i] = juce::jmax (1e-5, std::sqrt (held));
+        }
+    }
+
+    /**
+     * What the table of each bend misses, as a noisy sound is not a tone: what came and what is left
+     * of it, both over 0.4 s, are kept even. Slow, so the moves of the curve are not undone.
+     */
+    void match (const float* l, const float* r, int n)
+    {
+        for (int i = 0; i < n; ++i)
+        {
+            double a = 0, b = 0;
+            for (int o = i << kOrder; o < (i + 1) << kOrder; ++o)
+            {
+                a += (double) l[o] * l[o] + (double) r[o] * r[o];
+                b += (double) wet[0][(size_t) o] * wet[0][(size_t) o] + (double) wet[1][(size_t) o] * wet[1][(size_t) o];
+            }
+            came += (a - came) * slow;
+            left += (b - left) * slow;
+            const float gain = (float) juce::jlimit (0.5, 2.0, std::sqrt ((came + 1e-12) / (left + 1e-12)));
+            for (int o = i << kOrder; o < (i + 1) << kOrder; ++o)
+            {
+                wet[0][(size_t) o] *= gain;
+                wet[1][(size_t) o] *= gain;
+            }
+        }
     }
 
     /** Out with what the rectifier adds at 0 Hz (a 10 Hz high-pass). */
@@ -162,10 +219,12 @@ private:
     };
     double rate = 48000;
     std::unique_ptr<juce::dsp::Oversampling<float>> up;
-    std::vector<float> wet;
+    std::array<std::vector<float>, 2> wet;
     std::array<std::array<double, (size_t) kMostDb + 1>, kTypes> backs {};
     std::array<Biquad, 2> tone;
     std::array<Dc, 2> dc;
+    std::vector<double> own;
+    double power = 0, held = 0, quick = 0, keep = 0, came = 0, left = 0, slow = 0;
     double tilt = 1e9;
     int type = 0, from = 0, fade = 0;
 };

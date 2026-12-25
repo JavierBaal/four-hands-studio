@@ -1,5 +1,5 @@
 // Four Hands Engine: tests of the «Curves» effect (FX3; docs/audio-engine.md, 19). Codes 120 to 129,
-// and 140 to 141 (FX5: the distortion and the bands),
+// and 140 to 142 (FX5: the distortion and the bands),
 // part of --selftest; alone, --curves-test.
 #include "Bands.h"
 #include "Curves.h"
@@ -470,6 +470,43 @@ int curvesSelfTest()
             if (furthest (y, 0, through (usual, other), 0, kBar) > 1e-6)
                 return fail (140, "the distortion with other blocks");
         }
+        // Quiet or loud, a tone or a hit after silence: as loud as it came, and as dirty.
+        double off = 0, least3 = 0, most3 = -200, attack = 0;
+        for (int type = 0; type < 4; ++type)
+            for (const double drive : { 12.0, 24.0, 36.0 })
+                for (const double db : { -60.0, -40.0, -18.0, -3.0 })
+                {
+                    auto t = s;
+                    t.points[1] = { { 0, 1, CurveShape::hold, 0 } };
+                    t.params = { { "distortionType", type }, { "distortionDrive", drive } };
+                    auto x = sine (kBar, 500);
+                    const double whole = toneDb (x, 0, 48000, 500);
+                    for (auto& v : x)
+                        v *= (float) std::pow (10.0, (db + 20 * std::log10 (std::sqrt (2.0)) - whole) / 20);
+                    const auto y = through (x, t);
+                    off = juce::jmax (off, std::abs (rmsDb (y, 48000, 96000) - rmsDb (x, 48000, 96000)));
+                    if (type == 0 && drive > 20 && drive < 30)
+                    {
+                        const double third = toneDb (y, 48000, 24000, 1500) - toneDb (y, 48000, 24000, 500);
+                        least3 = juce::jmin (least3, third);
+                        most3 = juce::jmax (most3, third);
+                    }
+                    Signal hit (x.size(), 0.0f);
+                    for (int i = 24000; i < 26400; ++i)
+                        hit[(size_t) i] = x[(size_t) i];
+                    const auto struck = through (hit, t);
+                    if (type != 3)
+                        attack = juce::jmin (attack, rmsDb (struck, 24004, 24100) - rmsDb (hit, 24000, 24096));
+                }
+        std::cout << "curves, distortion: from -60 to -3 dBFS, " << off << " dB at most from the level it came with, third harmonic from " << least3 << " to " << most3 << " dB; the attack of a hit loses " << -attack << " dB at most" << std::endl;
+        const auto deep = sine (kBar, 45);
+        auto t = s;
+        t.points[1] = { { 0, 1, CurveShape::hold, 0 } };
+        t.params = { { "distortionDrive", 24 } };
+        const double sub = rmsDb (through (deep, t), 48000, 96000) - rmsDb (deep, 48000, 96000);
+        std::cout << "curves, distortion: 45 Hz leaves " << sub << " dB from the level it came with" << std::endl;
+        if (off > 1 || most3 - least3 > 1 || attack < -6 || std::abs (sub) > 1)
+            return fail (142, "the distortion at other levels");
         // What folds back under 20 kHz from 5 kHz pushed 24 dB: nothing should be at 1, 2, 3 kHz.
         s.params = { { "distortionDrive", 24 } };
         const auto high = through (sine (kBar, 5000), s);
