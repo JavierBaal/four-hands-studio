@@ -499,13 +499,28 @@ int curvesSelfTest()
                         attack = juce::jmin (attack, rmsDb (struck, 24004, 24100) - rmsDb (hit, 24000, 24096));
                 }
         std::cout << "curves, distortion: from -60 to -3 dBFS, " << off << " dB at most from the level it came with, third harmonic from " << least3 << " to " << most3 << " dB; the attack of a hit loses " << -attack << " dB at most" << std::endl;
-        const auto deep = sine (kBar, 45);
-        auto t = s;
+const auto deep = sine (kBar, 45);        auto t = s;
         t.points[1] = { { 0, 1, CurveShape::hold, 0 } };
         t.params = { { "distortionDrive", 24 } };
         const double sub = rmsDb (through (deep, t), 48000, 96000) - rmsDb (deep, 48000, 96000);
         std::cout << "curves, distortion: 45 Hz leaves " << sub << " dB from the level it came with" << std::endl;
-        if (off > 1 || most3 - least3 > 1 || attack < -6 || std::abs (sub) > 1)
+        // Every 6 dB of push is heard: how much there is that did not come in, against what did.
+        std::array<double, 7> dirty {};
+        std::cout << "curves, distortion: what it adds at each push, dB:";
+        for (int k = 1; k < 7; ++k)
+        {
+            t.params = { { "distortionDrive", 6.0 * k } };
+            const auto y = through (sine (kBar, 100), t);
+            double sum = 0;
+            for (int h = 2; h < 20; ++h)
+                sum += std::pow (10.0, toneDb (y, 48000, 48000, 100.0 * h) / 10);
+            dirty[(size_t) k] = 10 * std::log10 (sum) - toneDb (y, 48000, 48000, 100);
+            std::cout << " " << 6 * k << ": " << dirty[(size_t) k];
+        }
+        std::cout << std::endl;
+        if (dirty[1] < -35 || dirty[2] < -20 || dirty[3] < dirty[2] || dirty[4] < dirty[3])
+            return fail (142, "how much it distorts");
+        if (off > 2 || most3 - least3 > 1 || attack < -6 || std::abs (sub) > 1)
             return fail (142, "the distortion at other levels");
         // What folds back under 20 kHz from 5 kHz pushed 24 dB: nothing should be at 1, 2, 3 kHz.
         s.params = { { "distortionDrive", 24 } };

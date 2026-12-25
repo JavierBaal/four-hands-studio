@@ -1800,6 +1800,13 @@ await settle();
   await page.locator(".cvpars .tgl", { hasText: "Pliegue" }).click();
   await settle();
   check("the distortion has its curve and its character, on all the bands", (await song()).tracks[winTrack].inserts.at(-1).curves.distortion.length === 2 && (await params()).distortionType === 2 && (await params()).distortionBands === 0);
+  // What automation moves says so, and can be taken away from there.
+  await page.evaluate((o) => window.fhTest.replica.run("x", [{ type: "setAutomation", owner: o.t, key: `fx:${o.id}:distortionAmount`, points: [{ tick: 0, value: 0 }, { tick: 96000, value: 0 }] }]), { t: winTrack, id: (await song()).tracks[winTrack].inserts.at(-1).id });
+  await settle();
+  check("an automated parameter says so in the window, with its value here", /Cantidad de distorsión: lo mueve la automatización. Aquí está en 0 %/.test(await page.locator(".fxauto").innerText()));
+  await page.locator(".fxauto .tgl", { hasText: "Quitar" }).click();
+  await settle();
+  check("…and its automation can be removed there", (await page.locator(".fxauto").count()) === 0 && !Object.keys((await song()).tracks[winTrack].automation ?? {}).some((k) => k.includes("distortionAmount")));
   await page.keyboard.press("Escape");
 }
 

@@ -11,7 +11,7 @@
  * - Curves: its three curves, drawn (CurvesView.tsx).
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { DYNAMIC_BANDS, pitchName, type Insert, type ParamDef, SIDECHAIN_KINDS, busList, findInsert, insertName, kindName, paramDefs, paramText, paramToUnit, parseParamValue, unitToParam } from "@fourhands/core";
+import { DYNAMIC_BANDS, pitchName, type Insert, type ParamDef, SIDECHAIN_KINDS, busList, findInsert, insertName, kindName, paramDefs, paramText, paramToUnit, parseParamValue, unitToParam, lanesOf, laneValueAt} from "@fourhands/core";
 import { compressorOut, eqResponse, logFreqs } from "../../shared/effect-curves.js";
 import type { AudioLayer } from "../audio-layer.js";
 import { useActions, useApp, useSong } from "../context.js";
@@ -109,6 +109,7 @@ function Window({ audio, insert, target }: { audio: AudioLayer; insert: Insert; 
           <CloseIcon />
         </button>
       </div>
+      <AutoStrip audio={audio} insert={insert} owner={target} />
       <div className="fxbody">
         {SIDECHAIN_KINDS.includes(insert.kind) && (insert.kind !== "eq" || DYNAMIC_BANDS.some(([b]) => (params[`${b}Dyn`] ?? 0) >= 0.5) || insert.sidechain) && <DetectorBar insert={insert} />}
         {insert.kind === "eq" && <EqView audio={audio} id={insert.id} params={params} onPreview={preview} onCommit={commit} />}
@@ -121,6 +122,49 @@ function Window({ audio, insert, target }: { audio: AudioLayer; insert: Insert; 
         {insert.kind === "curves" && <CurvesView audio={audio} insert={insert} params={params} color={target === "master" ? T.text : color} onPreview={preview} onCommit={commit} />}
         {insert.kind === "saturation" && <SaturationView params={params} onPreview={preview} onCommit={commit} />}
       </div>
+    </div>
+  );
+}
+
+/**
+ * What the song's automation moves in this effect. Its control does nothing while the lane exists,
+ * and the window did not say so (Fran spent ten minutes on one that was at 0 %, 25/12/2026): which
+ * one it is, where it is now, and how to see it or take it away.
+ */
+function AutoStrip({ audio, insert, owner }: { audio: AudioLayer; insert: Insert; owner: string }) {
+  const { t, lang } = useApp();
+  const actions = useActions();
+  const song = useSong();
+  const [, tick] = useState(0);
+  const prefix = `fx:${insert.id}:`;
+  const lanes = Object.entries(lanesOf(song, owner)).filter(([key]) => key.startsWith(prefix));
+  const any = lanes.length > 0;
+  useEffect(() => {
+    if (!any) return;
+    const timer = setInterval(() => audio.player.playing && tick((n) => n + 1), 200);
+    return () => clearInterval(timer);
+  }, [any, audio]);
+  if (!any || insert.kind === "plugin") return null;
+  const at = (audio.player.playing ? audio.player.position() : null) ?? song.context.cursor;
+  return (
+    <div className="fxauto">
+      {lanes.map(([key, lane]) => {
+        const def = paramDefs(insert.kind as Exclude<Insert["kind"], "plugin">).find((d) => d.id === key.slice(prefix.length));
+        if (!def) return null;
+        const now = paramText(def, laneValueAt(lane.points, at, insert.params?.[def.id] ?? def.default), lang);
+        return (
+          <div key={key}>
+            <span className="cauto">A</span>
+            <span className="fxautotext">{t("fxAutomated", { param: paramLabel(def, lang), value: now })}</span>
+            <button className="tgl" onClick={() => actions.openLanes(owner)}>
+              {t("fxAutoShow")}
+            </button>
+            <button className="tgl" onClick={() => actions.setLane(owner, key, [], "hAutoClear")}>
+              {t("fxAutoClear")}
+            </button>
+          </div>
+        );
+      })}
     </div>
   );
 }
@@ -221,6 +265,30 @@ const ES_LABELS: Record<string, string> = {
   hold: "Retención",
   detector: "Medida",
   band4: "4 bandas",
+  // Curves (the window has its own shorter names; these say which curve).
+  timeEvery: "Largo de la curva de tiempo",
+  timeAmount: "Cantidad de tiempo",
+  timeBands: "Bandas del tiempo",
+  distortionEvery: "Largo de la curva de distorsión",
+  distortionAmount: "Cantidad de distorsión",
+  distortionBands: "Bandas de la distorsión",
+  distortionType: "Carácter de la distorsión",
+  distortionDrive: "Impulso de la distorsión",
+  distortionTone: "Tono de la distorsión",
+  filterEvery: "Largo de la curva de filtro",
+  filterAmount: "Cantidad de filtro",
+  filterBands: "Bandas del filtro",
+  filterType: "Lo que deja pasar el filtro",
+  filterFrom: "Filtro, abajo",
+  filterTo: "Filtro, arriba",
+  filterResonance: "Resonancia del filtro",
+  filterDrive: "Impulso del filtro",
+  volumeEvery: "Largo de la curva de volumen",
+  volumeAmount: "Cantidad de volumen",
+  volumeBands: "Bandas del volumen",
+  cross1: "Corte entre graves y medios",
+  cross2: "Corte entre medios y agudos",
+  repeat: "Se repite",
 };
 function paramLabel(def: ParamDef, lang: "es" | "en"): string {
   return lang === "es" ? (ES_LABELS[def.id] ?? def.name) : def.name;

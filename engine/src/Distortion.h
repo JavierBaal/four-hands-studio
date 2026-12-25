@@ -73,13 +73,13 @@ public:
             {
                 const double db = juce::jlimit (0.0, kMostDb, (double) drive[i]), g = std::pow (10.0, db / 20.0);
                 // From its own level to the usual one, bent, and back to its own.
-                const double size = own[(size_t) i] / kUsual, in = g / size;
-                const double a = back (type, db) * size, b = fade > 0 ? back (from, db) * size : 0, k = (double) fade / kFade;
+                const double size = own[(size_t) i] / kStart[type], was = own[(size_t) i] / kStart[from];
+                const double a = back (type, db) * size, b = fade > 0 ? back (from, db) * was : 0, k = (double) fade / kFade;
                 for (int o = i << kOrder; o < (i + 1) << kOrder; ++o)
                 {
-                    double y = shape (type, in * x[o]) * a;
+                    double y = shape (type, g / size * x[o]) * a;
                     if (fade > 0)
-                        y += (shape (from, in * x[o]) * b - y) * k;
+                        y += (shape (from, g / was * x[o]) * b - y) * k;
                     wet[c][(size_t) o] = (float) block (y, c);
                 }
                 if (fade > 0)
@@ -119,8 +119,12 @@ public:
 
 private:
     static constexpr int kOrder = 2, kFade = 256;
-    /** The level the bends are measured at. Any other sound is brought to it first (`listen`). */
-    static constexpr double kUsual = 0.125;
+    /**
+     * The level any sound is brought to before it is pushed (`listen`), for each bend: near where it
+     * starts to bend, so every dB of push from the first is heard. At -18 dBFS, as it was at first,
+     * the lower half of the push did nothing (Fran, 25/12/2026).
+     */
+    static constexpr double kStart[] = { 0.4, 0.4, 0.25, 0.4 };
 
     /** How much louder or softer each bend leaves a usual sound, every dB of push. */
     void level()
@@ -133,12 +137,12 @@ private:
                 double sum = 0, mean = 0, square = 0;
                 for (int i = -600; i <= 600; ++i)
                 {
-                    const double z = i / 100.0, w = std::exp (-z * z / 2), y = shape (k, g * kUsual * z);
+                    const double z = i / 100.0, w = std::exp (-z * z / 2), y = shape (k, g * kStart[k] * z);
                     sum += w;
                     mean += w * y;
                     square += w * y * y;
                 }
-                backs[(size_t) k][(size_t) db] = kUsual / std::sqrt (square / sum - (mean / sum) * (mean / sum));
+                backs[(size_t) k][(size_t) db] = kStart[k] / std::sqrt (square / sum - (mean / sum) * (mean / sum));
             }
     }
     double back (int k, double db) const
@@ -181,7 +185,7 @@ private:
             }
             came += (a - came) * slow;
             left += (b - left) * slow;
-            const float gain = (float) juce::jlimit (0.5, 2.0, std::sqrt ((came + 1e-12) / (left + 1e-12)));
+            const float gain = (float) juce::jlimit (0.25, 4.0, std::sqrt ((came + 1e-12) / (left + 1e-12)));
             for (int o = i << kOrder; o < (i + 1) << kOrder; ++o)
             {
                 wet[0][(size_t) o] *= gain;

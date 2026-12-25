@@ -897,6 +897,13 @@ input.inline.fxval.bad { border-color: var(--clip); }
 .fxseg .tgl { height: 24px; padding: 0 10px; font-size: 12px; }
 .fxdyn.sat .fxrows { min-width: 360px; }
 .fxdyn.sat .fxrow { grid-template-columns: 128px 1fr 76px; }
+/* What automation moves in this effect (25/12/2026): under the title, before any control. */
+.fxauto { border-bottom: 1px solid var(--line-soft); background: var(--bg-app); padding: 6px 12px; display: flex; flex-direction: column; gap: 4px; }
+.fxauto > div { display: flex; align-items: center; gap: 8px; }
+.fxauto .cauto { margin-top: 0; }
+.fxauto .tgl { height: 24px; font-size: 12px; }
+.fxautotext { flex: 1; font-size: 12px; color: var(--text); }
+
 /* The Curves window (FX4; sketch approved 25/12/2026: sketches/propuestas/editor_curvas_*.png). Its
    height does not change with the curve chosen, so nothing jumps under the mouse. */
 .fxcurves { display: flex; flex-direction: column; gap: 10px; width: 762px; }
