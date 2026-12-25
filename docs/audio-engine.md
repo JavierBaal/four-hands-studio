@@ -284,7 +284,7 @@ The engine's half of audio tracks (`ESTUDIO_PISTAS_AUDIO.md`, decision 7: the en
 
 ## 19. Curves: movement drawn in the song (phase FX3, 24/12/2026)
 
-One of Four Hands' own effects, `curves`: three curves move the **time**, a **filter** and the **volume** of what goes through it, in that order. It is for rhythmic gates, pumping, filter sweeps, repeats, half-time and tape stops, and it exists because the AI cannot draw the curves of a closed plugin: here they are data in the song.
+One of Four Hands' own effects, `curves`: four curves move the **time**, a **distortion** (FX5, 25/12/2026), a **filter** and the **volume** of what goes through it, in that order. It is for rhythmic gates, pumping, filter sweeps, repeats, half-time and tape stops, and it exists because the AI cannot draw the curves of a closed plugin: here they are data in the song.
 
 **The curve** (`packages/core/src/curves.ts`, `engine/src/Curve.h`). Points with a place inside the curve (0 to 1), a height and the shape of the way to the next (line, curve and s with a bend, sine, hold, pulse, wave, stairs). How long it lasts is a parameter (`Volume every`), so the same drawing works at any length and its length can be automated. The song keeps the points in `Insert.curves`; the engine gets them as rows of `[x, y, shape, amount]` in the `inserts` message and makes an immutable copy off the audio thread, swapped in under the lock with the chain.
 
@@ -298,15 +298,19 @@ One of Four Hands' own effects, `curves`: three curves move the **time**, a **fi
 
 **The filter** is an MS-20 style low-pass, high-pass or band-pass, run twice per sample. With a lot of resonance at high cutoffs the solver it comes from could lose its way and shout (peaks of 26 from noise of 0.5); here its steps are kept to what the circuit can move in one sample, and `--selftest` checks its limits.
 
+**The distortion** (`engine/src/Distortion.h`, FX5). The curve is how many dB push into the bend, from 0 (clean, exactly) to `distortionDrive`: soft (tanh) and hard, both leaning to one side, fold (a sine that folds back) or rectify, with a tilt of ±6 dB around 800 Hz. It works at four times the rate. **It starts from the level the sound has by itself** (its power over 5 ms, held for about a second): the first version was set for −18 dBFS, and in a real bass, whose mids are far quieter, it hardly distorted and only made it louder. **The bite:** the soft and the hard one are pushed 10 and 14 dB harder over 600 Hz; a synth bass is already full of harmonics and, at the same level, an even bend hardly changed it (Fran chose it by ear). **Its level is kept:** a table per bend compensates each dB of push at once, and what came and what is left are kept even over 0.4 s, so what is heard is dirt, not volume, from −60 to −3 dBFS. What is not distorted goes through the same up and down as what is, so mixing them cancels nothing. With a distortion curve the effect is 4 samples late, and says so.
+
+**The bands** (FX5). Each curve acts on the whole sound or only on the lows, the mids or the highs (`timeBands`, `distortionBands`, `filterBands`, `volumeBands`); the rest goes past it. The two cuts (`cross1`, `cross2`) are the same for the four, with the crossovers of the multiband (`engine/src/Bands.h`, section 10.5): together they are flat. On all the bands, nothing is split. Turning one on or off glides in 3 ms.
+
 **Where the code comes from.** The shapes, the interpolated read with its crossfade, and the filter are modified versions of GATE-12, TIME-12 and FILT-R by tiagolr (GPL-3.0 and AGPL-3.0; `engine/third_party/tiagolr`).
 
-Checks: `--selftest` codes 120 to 129 (alone, `--curves-test`): the shapes; the gate, the same with any block size; automated amount and length; repeats, half speed, backwards and tape stop against the exact answer; steps of a low tone; the filter; the notes; and its place in the song after a late instrument, after a limiter, on a bus, on the Master and with a kick; and the picture for its window.
+Checks: `--selftest` codes 120 to 129 and 140 to 142 (alone, `--curves-test`): the shapes; the gate, the same with any block size; automated amount and length; repeats, half speed, backwards and tape stop against the exact answer; steps of a low tone; the filter; the notes; and its place in the song after a late instrument, after a limiter, on a bus, on the Master and with a kick; the picture for its window; the distortion (clean at the bottom, as loud and as dirty at any level, what folds back, any block size, turned off) and the bands (flat together, untouched where they are off, no step).
 
-**The picture behind the curve** (FX4, 25/12/2026). While the window of a Curves is open, the app asks `curveSlices` some thirty times a second and gets what went through the effect since the last time, in moments of 64 samples: `[in, out, time, filter, volume]`, the peak that came in, the peak that left and where each curve was (0 to 1; −1 if it was not running). The audio thread writes them in a ring and never waits; two seconds without being asked and it stops writing. Only with the song playing.
+**The picture behind the curve** (FX4, 25/12/2026). While the window of a Curves is open, the app asks `curveSlices` some thirty times a second and gets what went through the effect since the last time, in moments of 64 samples: `[in, out, time, distortion, filter, volume]`, the peak that came in, the peak that left and where each curve was (0 to 1; −1 if it was not running). The audio thread writes them in a ring and never waits; two seconds without being asked and it stops writing. Only with the song playing.
 
 **Drawing it.** The app has its own reading of a curve, `curveAt` in `packages/core/src/curves.ts` (the engine's comes from GPL code and stays in `engine/`): both give the same heights for every shape, and like the engine's it goes on from the last point to the first of the next time. The gestures are in `packages/desktop/src/renderer/roll/curve-edit.ts`; how it looks, in docs/design.md, section 7.
 
-**Still to come:** more modules (FX5).
+**Still to come:** bits, pan, width and noise (FX5, second part).
 
 ## 20. Transitions: Four Hands' own instrument (phases FX1 and FX2, 24/12/2026)
 

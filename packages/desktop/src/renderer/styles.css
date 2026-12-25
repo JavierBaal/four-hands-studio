@@ -897,11 +897,18 @@ input.inline.fxval.bad { border-color: var(--clip); }
 .fxseg .tgl { height: 24px; padding: 0 10px; font-size: 12px; }
 .fxdyn.sat .fxrows { min-width: 360px; }
 .fxdyn.sat .fxrow { grid-template-columns: 128px 1fr 76px; }
+/* What automation moves in this effect (25/12/2026): under the title, before any control. */
+.fxauto { border-bottom: 1px solid var(--line-soft); background: var(--bg-app); padding: 6px 12px; display: flex; flex-direction: column; gap: 4px; }
+.fxauto > div { display: flex; align-items: center; gap: 8px; }
+.fxauto .cauto { margin-top: 0; }
+.fxauto .tgl { height: 24px; font-size: 12px; }
+.fxautotext { flex: 1; font-size: 12px; color: var(--text); }
+
 /* The Curves window (FX4; sketch approved 25/12/2026: sketches/propuestas/editor_curvas_*.png). Its
    height does not change with the curve chosen, so nothing jumps under the mouse. */
 .fxcurves { display: flex; flex-direction: column; gap: 10px; width: 762px; }
 .fxdetector .tgl { height: 26px; font-size: 12px; }
-.cvmods { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.cvmods { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
 .cvmod { text-align: left; display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; padding: 7px 9px; background: var(--bg-app); border: 1px solid var(--line-soft); border-radius: 8px; cursor: pointer; color: var(--text-2); font: inherit; }
 .cvmod.on { border-color: var(--line-on); background: var(--bg-control-on); color: var(--text); }
 .cvmod.none { border-style: dashed; border-color: var(--line-on); background: transparent; }
@@ -933,9 +940,23 @@ input.inline.fxval.bad { border-color: var(--clip); }
 .cvrow.point .fxval { font-size: 12px; padding: 3px 5px; min-height: 22px; }
 .cvrow.point .tgl { width: 34px; height: 28px; padding: 0; justify-content: center; }
 .cvnext { margin-left: 8px; }
+.cvbands { display: grid; grid-template-columns: 50px 1fr; gap: 8px; align-items: center; height: 30px; }
+.cvzones { position: relative; height: 30px; box-sizing: border-box; border: 1px solid var(--line-soft); border-radius: 7px; background: var(--bg-lane); }
+.cvzone { position: absolute; top: 0; bottom: 0; border: 0; padding: 0; background: none; color: var(--text-2); cursor: pointer; font: inherit; font-size: 12px; }
+.cvzone.on { background: color-mix(in srgb, var(--strip) 26%, transparent); color: var(--text); }
+.cvzone:hover { color: var(--text); }
+.cvzone:first-child { border-radius: 6px 0 0 6px; }
+.cvzone.last { border-radius: 0 6px 6px 0; }
+.cvcut { position: absolute; top: 0; bottom: 0; width: 68px; margin-left: -34px; display: flex; align-items: center; justify-content: center; pointer-events: none; }
+.cvcut::before { content: ""; position: absolute; left: 33px; top: 0; bottom: 0; width: 2px; background: var(--line-on); }
+.cvcut > * { position: relative; pointer-events: auto; touch-action: none; }
+.cvcut button { font: 11px 'IBM Plex Mono', monospace; color: var(--text); background: var(--bg-control); border: 1px solid var(--line-strong); border-radius: 5px; padding: 1px 5px; white-space: nowrap; cursor: ew-resize; }
+.cvcut input.inline.fxval { width: 58px; }
 .cvpars { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px 22px; min-height: 56px; align-content: start; }
 .cvpars .fxrow { grid-template-columns: 70px 1fr 58px; gap: 8px; min-height: 24px; }
 .cvpars .fxrow.kind { grid-template-columns: 70px 1fr; }
+.cvpars .fxrow.wide { grid-column: 1 / -1; }
+.cvpars .fxrow.wide .tgl { flex: none; gap: 6px; padding: 0 9px; }
 .cvpars .fxseg { gap: 3px; }
 .cvpars .fxseg .tgl { flex: 1; padding: 0 5px; justify-content: center; }
 

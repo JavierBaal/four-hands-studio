@@ -15,7 +15,7 @@
 import { z } from "zod";
 
 /** Bumped whenever a tool, its parameters or its meaning changes. The app refuses other bridges. */
-export const TOOLS_VERSION = 39;
+export const TOOLS_VERSION = 40;
 
 /**
  * Track colours by name (H3.2). The app's palette (desktop/src/shared/track-colors.ts) has the same
@@ -777,10 +777,12 @@ export const TOOLS: readonly ToolDefinition[] = [
       "'width' (stereo width per band, 0 % mono to 200 %, and 'Mono below: on' with its frequency, for the lows in the centre), " +
       "A compressor or an EQ with dynamic bands can listen to another track's notes instead of its own sound: 'Listen to: Melody' (or 'Listen to: own'); it acts a little before each note, as the score is known, and follows the notes' velocity and expression (CC11), and CC1 where the library card says it makes the dynamics, so a crescendo written with CC11 moves it too. The way to make the accompaniment step aside when the melody plays: a compressor with 'Range: 3 dB'. " +
       "'saturation' ('Character: Tape' or 'Tube', drive, tone -100 dark to +100 bright, mix, output, 'Auto gain' on by default so With / Without is not louder). " +
-      "'curves' (movement for electronic music: the volume, a filter and the time drawn by curves that repeat with the bars: sidechain-style pumping, rhythmic gates, filter sweeps, repeats, half-time, tape stops). It does nothing until you draw one, as a ready-made shape or as points: " +
-      "'Volume curve: pump' (also gate, rise, fall), 'Filter curve: open' (close, open and close), 'Time curve: tape stop' (half-time, reverse, repeat 4), or 'Volume curve: 0 0% curve 5, 3/4 100%, 1 100%': each point is its place inside the curve (0 to 1, as a fraction), its height in % and the shape of the way to the next " +
+      "'curves' (movement for electronic music: the volume, a filter, a distortion and the time drawn by curves that repeat with the bars: sidechain-style pumping, rhythmic gates, filter sweeps, distorted hits, repeats, half-time, tape stops). It does nothing until you draw one, as a ready-made shape or as points: " +
+      "'Volume curve: pump' (also gate, rise, fall), 'Filter curve: open' (close, open and close), 'Distortion curve: hit' (rise, on and off, steady), 'Time curve: tape stop' (half-time, reverse, repeat 4), or 'Volume curve: 0 0% curve 5, 3/4 100%, 1 100%': each point is its place inside the curve (0 to 1, as a fraction), its height in % and the shape of the way to the next " +
       "(line if left out, curve 30 slow then fast, curve -30 fast then slow, s 30, sine, hold, pulse 4, wave 4, stairs 4). 'none' takes a curve away. How long it lasts is 'Volume every: 1/4' (1/64 to 8 bars, with triplets and dotted), always on the grid. " +
       "The time curve's height is how far back it listens, in lengths of the curve: 0% to 50% in a straight line is half speed, 0% to 200% is backwards, a hold repeats. The filter goes from 'Filter from' (at 0%) to 'Filter to' (at 100%), Low-pass, High-pass or Band-pass, with resonance and drive. " +
+      "The distortion's height is how hard it pushes, up to 'Distortion drive: 24 dB' at 100%, clean at 0%: 'Distortion type: Soft', Hard, Fold or Rectify, with tone; its level is kept, so more is dirtier, not louder. They go in the order time, distortion, filter, volume. " +
+      "Each curve can act on some bands only, and the rest goes past it untouched: 'Volume bands: low' pumps only the lows, 'Distortion bands: mid, high' keeps the bass clean (low, mid, high or all); the cuts, 'Low/Mid crossover: 200 Hz' and 'Mid/High crossover: 3 kHz', are the same for all of them. " +
       "'Listen to: Drums, note 36' starts the curves with each note of another track (or any note of it, without the pitch), drawn once, or 'Repeat after a note: on'. " +
       "For a curve in only some bars, set its amount to 0 and automate it: 'Time amount: 0', then automate 'x5: Time amount' with '12 100'. Automate 'Volume every' to speed a gate up, one value per span ('9-12 1/8', '13-14 1/16'). " +
       "Several at once (a tape stop in one bar and a repeat in another) are several 'curves' effects. " +

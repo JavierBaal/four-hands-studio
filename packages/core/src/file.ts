@@ -5,7 +5,7 @@
  * Pure: text in, text out. Autosave, temporary files and renaming are the app's job.
  */
 import { busList, processingOrder, withDefaultBuses } from "./buses.js";
-import { MAX_CURVE_POINTS } from "./curves.js";
+import { CURVE_MODULES, CURVE_TOP, type CurveModule, MAX_CURVE_POINTS } from "./curves.js";
 import { allInsertIds, allInserts } from "./effects.js";
 import { z } from "zod";
 import type { HistoryEntry } from "./document.js";
@@ -73,7 +73,8 @@ const insert = z.object({
   pluginParams: z.record(z.string().regex(/^\d+$/), z.number().min(0).max(1)).optional(),
   pluginBase: z.record(z.string().regex(/^\d+$/), z.number().min(0).max(1)).optional(),
   sidechain: z.object({ from: z.string().regex(/^[tb]\d+$/), by: z.enum(["notes", "audio"]), note: int.min(0).max(127).optional() }).optional(),
-  curves: z.object({ time: curve(2).optional(), filter: curve(1).optional(), volume: curve(1).optional() }).optional(),
+  // One per module, whatever they are: a module left out here would be lost on saving.
+  curves: z.object(Object.fromEntries(CURVE_MODULES.map((m) => [m, curve(CURVE_TOP[m]).optional()])) as Record<CurveModule, z.ZodOptional<ReturnType<typeof curve>>>).optional(),
 });
 
 // F2.4: mix automation lanes (automation.ts), by parameter key.

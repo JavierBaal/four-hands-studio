@@ -820,7 +820,7 @@ juce::var Link::handle (const juce::var& m, Connection& from)
                 spec.keyFlags = c.hasProperty ("keyFlags") ? (int) c["keyFlags"] : 3;
                 // FX3: { keyNote: 36 }, and the curves as rows of [x, y, shape, amount].
                 spec.keyNote = c.hasProperty ("keyNote") ? (int) c["keyNote"] : -1;
-                static const char* modules[] = { "time", "filter", "volume" };
+                static const char* modules[] = { "time", "distortion", "filter", "volume" };
                 for (size_t i = 0; i < spec.curves.size(); ++i)
                     if (auto* rows = c["curves"][modules[i]].getArray())
                         for (const auto& row : *rows)
@@ -872,11 +872,16 @@ juce::var Link::handle (const juce::var& m, Connection& from)
 
     if (type == "curveSlices")
     {
-        // FX4: the sound behind the curve while its window is open: [in, out, time, filter, volume] each.
+        // FX4: the sound behind the curve while its window is open: [in, out, then where each curve is, as CURVE_MODULES] each.
         juce::Array<juce::var> rows;
         const auto short4 = [] (float v) { return std::round (v * 10000.0) / 10000.0; };
         for (const auto& s : engine.insertCurveSlices (m["id"].toString()))
-            rows.add (juce::Array<juce::var> { short4 (s.in), short4 (s.out), short4 (s.at[0]), short4 (s.at[1]), short4 (s.at[2]) });
+            {
+            juce::Array<juce::var> row { short4 (s.in), short4 (s.out) };
+            for (const float at : s.at)
+                row.add (short4 (at));
+            rows.add (row);
+        }
         return obj ({ { "type", "curveSlices" }, { "seconds", CurveSlice::kSamples / engine.getSampleRate() }, { "slices", rows } });
     }
 

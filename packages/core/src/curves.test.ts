@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { writeAutomation } from "./automation.js";
 import { changesText } from "./changes.js";
 import { addTrack, removeTrack } from "./commands.js";
-import { CURVE_PRESETS, CURVE_TOP, cleanCurve, curveAt, curveLength, curvePreset, curveRows, curvePointsText, parseCurve } from "./curves.js";
+import { CURVE_BANDS, bandsIndex, bandsOf, parseBands, CURVE_PRESETS, CURVE_TOP, cleanCurve, curveAt, curveLength, curvePreset, curveRows, curvePointsText, parseCurve } from "./curves.js";
 import { SongDocument } from "./document.js";
 import { OWN_EFFECTS, addInsert, chainOf, findInsert, paramText, parseParamValue, updateInsert } from "./effects.js";
 import { parseSongFile, serializeSong } from "./file.js";
@@ -138,5 +138,30 @@ describe("reading a curve at any place (FX4: to draw it)", () => {
     // From the last point (3/4) to the first of the next time (1/4), half of the way at the seam.
     expect([at("1/4 0%, 3/4 100%", 1, true), at("1/4 0%, 3/4 100%", 0), at("1/4 0%, 3/4 100%", 0.125)]).toEqual([0.5, 0.5, 0.25]);
     expect([at("0 100% hold, 1/2 0% hold", 1, true), at("0 0%, 1 100%", 1, true)]).toEqual([0, 1]);
+  });
+});
+
+describe("the distortion and the bands (FX5)", () => {
+  it("reads the bands as people write them, in any order", () => {
+    const id = (text: string) => { const i = parseBands(text); return i === null ? null : CURVE_BANDS[i]!.id; };
+    expect(["low", "high, mid", "Low + Mid", "graves y agudos", "mids and highs", "all", "low, mid, high", "treble", ""].map(id)).toEqual(["low", "mid + high", "low + mid", "low + high", "mid + high", "all", "all", null, null]);
+    const def = OWN_EFFECTS.curves.params.find((p) => p.id === "volumeBands")!;
+    expect(CURVE_BANDS.map((b) => parseParamValue(def, b.en))).toEqual(CURVE_BANDS.map((_, i) => i));
+    expect(CURVE_BANDS.map((b) => parseParamValue(def, b.es))).toEqual(CURVE_BANDS.map((_, i) => i));
+  });
+
+  it("goes from bands to their choice and back; none is all of them", () => {
+    CURVE_BANDS.forEach((_, i) => expect(bandsIndex(bandsOf(i))).toBe(i));
+    expect(bandsIndex([false, false, false])).toBe(0);
+  });
+
+  it("keeps a distortion curve in the song, with its params, and in the file", () => {
+    const d = doc();
+    const id = chainOf(d.song, "t1")[0]!.id;
+    d.transact({ actor: CLAUDE, label: "distorsión" }, (tx) => updateInsert(tx, id, { curves: { distortion: parseCurve("distortion", "hit") }, params: { distortionBands: 6, distortionType: 2 } }));
+    const back = parseSongFile(serializeSong({ song: d.song, history: [], proposals: [] })).song;
+    const x = findInsert(back, id)!.insert;
+    expect(x.curves!.distortion).toEqual(CURVE_PRESETS.find((p) => p.module === "distortion" && p.name === "hit")!.points);
+    expect([x.params!.distortionBands, x.params!.distortionType]).toEqual([6, 2]);
   });
 });

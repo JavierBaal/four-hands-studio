@@ -1150,6 +1150,13 @@ describe("insert effects for the AI (F2.2 part C)", () => {
     const drums = Object.values(session.song.tracks).find((t) => t.name === "Percusión")!;
     expect(await aok("set_effect", { intervention_id: id, effect: "x1", settings: "Listen to: notes of Percusión, note 36" })).toMatch(new RegExp(`its curves start with the C\\d notes of ${drums.id}`));
     expect(fx().sidechain).toEqual({ from: drums.id, by: "notes", note: 36 });
+    // FX5: a distortion, and only some of the bands.
+    expect(await aok("set_effect", { intervention_id: id, effect: "x1", settings: "Distortion curve: hit\nDistortion type: Fold\nDistortion drive: 12 dB\nDistortion bands: high, mid\nVolume bands: low\nLow/Mid crossover: 150 Hz" })).toMatch(
+      /time every 1 bar: tape stop, distortion every 1 bar: hit, volume every.*distortion bands mid \+ high, distortion type fold, distortion drive \+?12.*volume bands low, low\/mid crossover 150 Hz/i,
+    );
+    expect(fx().params).toMatchObject({ distortionBands: 6, distortionType: 2, volumeBands: 1, cross1: 150 });
+    expect(await aok("list_effect_parameters", { effect: "x1" })).toMatch(/Distortion curve: hit = 0 100% curve -9, 1 0% \(ready-made: 'hit'/);
+    expect(await afail("set_effect", { intervention_id: id, effect: "x1", settings: "Volume bands: treble" })).toMatch(/Volume bands is one of: All, Low, Mid, High/);
     // What is wrong says how it goes.
     expect(await afail("set_effect", { intervention_id: id, effect: "x1", settings: "Volume curve: tape stop" })).toMatch(/'pump' \(drops on the beat/);
     expect(await afail("set_effect", { intervention_id: id, effect: "x1", settings: "Time every: 8 bars" })).toMatch(/Time every is one of: 1\/64/);

@@ -226,7 +226,7 @@ public:
         int keyFlags = 3;
         /** FX3: only the notes of this pitch (-1: any), and the curves it draws (time, filter, volume). */
         int keyNote = -1;
-        std::array<std::vector<CurvePoint>, 3> curves {};
+        std::array<std::vector<CurvePoint>, kCurveModules> curves {};
     };
     /** Strip -1 (or kStrips) is the master; kBusChain + n, bus n (F2.2 part D). */
     static constexpr int kMasterChain = kStrips;
