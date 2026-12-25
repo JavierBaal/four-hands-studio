@@ -436,7 +436,7 @@ function EqView({ audio, id, params, onPreview, onCommit }: ViewProps & { audio:
 
   return (
     <div className="fxeq">
-      <div className="fxdrawn" title={t("fxEqHint")}>
+      <div className="fxcurve" title={t("fxEqHint")}>
         <canvas
           ref={canvas}
           style={{ width: EQ_W, height: EQ_H }}
