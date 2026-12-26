@@ -42,6 +42,7 @@ The goal is to finish a piece without leaving Four Hands: your own instruments (
 ```
 
 - **The app starts the engine** when it opens and starts it again if it falls, saying which plugin brought it down. On Windows a crash leaves a dump that the app keeps and logs.
+- **Some plugins stay in memory after they leave a track** (`engine/src/KeptPlugins.h`, 26/12/2026). The Captain and Pilot plugins of Mixed In Key have their interface in .NET, on a clock of its own that goes on asking the plugin for the beat after the plugin is destroyed; the engine fell within 13 seconds four of the five times one was replaced (in the log, from 16 to 26/12/2026), and once when changing songs. The engine now stops playing them, closes their window and never destroys them: they go with its process. The cost is their memory until the engine closes, and the app logs how many there are (`kept` in `engine_loaded`). They are known by their maker's name. Self-test: code 114.
 - **They talk over a local connection:** one TCP connection on 127.0.0.1 with JSON messages framed the JUCE way (a 4-byte magic number, a 4-byte size, then the message). The first message must be `hello` with the token the app passed on the command line. Orders and state travel over it, never audio.
 - **Plugin windows** (Kontakt's interface, for example) are opened by the engine as the system's own windows.
 - **Each plugin's state** (preset, loaded library) is returned by the engine and saved inside the `.fourhands` file, so the song opens with the same sound.

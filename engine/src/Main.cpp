@@ -22,6 +22,7 @@
 #include "ClipTest.h"
 #include "Curves.h"
 #include "TransitionTest.h"
+#include "KeptPlugins.h"
 #include "ParamText.h"
 #include "ParallelTest.h"
 #include "TruePeak.h"
@@ -1466,6 +1467,8 @@ int selfTest (const juce::String& folder)
         return clips;
     if (const auto text = fh::paramTextSelfTest(); text != 0)
         return text;
+    if (const auto kept = fh::keptPluginsSelfTest(); kept != 0)
+        return kept;
     if (const auto curves = fh::curvesSelfTest(); curves != 0)
         return curves;
     if (const auto transitions = fh::transitionsSelfTest(); transitions != 0)

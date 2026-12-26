@@ -6,6 +6,7 @@
 #pragma once
 
 #include "AudioWorkers.h"
+#include "KeptPlugins.h"
 #include <map>
 
 #include "Analyzer.h"
@@ -140,6 +141,8 @@ public:
     /** Puts a made instrument into a slot (what `load` does once the plugin exists; tests use it too). */
     juce::String loadInstance (int slot, std::unique_ptr<juce::AudioPluginInstance> instance);
     void unload (int slot);
+    /** How many plugins are out of the song but still in memory, because destroying them crashes (KeptPlugins.h). */
+    int keptPlugins() const noexcept { return keptAlive.count(); }
     juce::String nameOf (int slot) const;
     /** The clip player in a slot (an audio track's, A1), or null (message thread). */
     ClipPlayer* clipPlayer (int slot) const { return slot >= 0 && slot < kSlots ? clipPlayers[(size_t) slot] : nullptr; }
@@ -518,6 +521,8 @@ private:
 
     // Owned on the message thread; the audio thread sees `live` under `lock`.
     std::array<std::unique_ptr<juce::AudioPluginInstance>, kAllSlots> slots;
+    /** The ones out of their slot that cannot be destroyed (KeptPlugins.h). */
+    KeptPlugins keptAlive;
     std::array<juce::AudioPluginInstance*, kAllSlots> live {};
     // The slots that hold an audio track's clips: they hear of every start as soon as it is placed,
     // to read its first seconds from disk before it sounds (ClipPlayer.h).
