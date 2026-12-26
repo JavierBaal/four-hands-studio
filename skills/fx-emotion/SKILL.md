@@ -28,7 +28,7 @@ description: Decide which effect, texture or sound treatment a feeling asks for,
 
 1. **Write what is felt before and what is felt after.** The effect amplifies a direction; it does not choose it.
 2. **Ask whether the music can do it alone:** a melody that rises, a chord held back, a note that goes missing.
-3. **Take away before adding**, and let what you will take away sound for a long time first. Nobody misses what has just arrived.
+3. **Take away before adding**, and let what you will take away sound for a long time first. Nobody misses what has just arrived. Two exceptions: do not take away the melody people should recognise, and what must feel bigger has to *be* bigger.
 4. **Size it by the border.** A big one on a small change spends the next.
 5. **One job each:** announce, mark, let go, hold.
 6. **To build tension: level and pitch first.** Roughness when you want danger and not just expectation.

@@ -2,7 +2,7 @@
 
 ## Writing it
 
-- **Small intervals sound contained.** Tunes written to be sad move about 2 semitones on average; happy and angry ones, more than 3.
+- **Small intervals sound contained.** Tunes written to be sad move about 2 semitones on average; happy and angry ones, more than 3. That is an average, not a ceiling: steps make the tone of voice, and one leap among them (a 5th, a 6th, a 7th, then falling back) is what is remembered.
 - **Rising sounds bright, falling sounds dim.** Loudness beats contour: a line that rises while its expression falls sounds fragile.
 - **The falling semitone recalls crying.** Two or three times and then silence; at every phrase end it becomes a tic.
 - **Simple motifs are the ones recognised.** Fix one of two to four notes early: its rhythm and its contour are its face.
@@ -26,7 +26,7 @@ An unchanged theme brings almost the same response. If it must mean something el
 |---|---|---|
 | **Alone** | Same notes, no drums or bass, 20 to 30 points softer | Loss after euphoria |
 | **Slower** | Lengths × 1.5 or × 2 | Dejection |
-| **Worn out** | One to three notes missing, late entries | Deterioration |
+| **Worn out** | One to three notes missing, late entries | Deterioration. The listener must have heard it whole just before, or it is only a melody with holes |
 | **Somewhere else** | An octave up, slower, a minor surrounding | Unease |
 | **In minor** | Same drawing, lowered 3rd | Love turned into reproach |
 | **Covered** | The line does not change; what is behind grows | Madness, being swallowed |

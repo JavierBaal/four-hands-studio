@@ -4,7 +4,7 @@ A change is felt against something that does not move. **Leave one thing still a
 
 | From → to | What stays still | What changes, in order | How long | The mistake next door |
 |---|---|---|---|---|
-| **Melancholy → hope** | Tempo and motif | The top voice rises; more notes per second; Am gives way to C; the motif reaches its ceiling | A bridge of 4–12 s; count about 9 s more until it settles | The epic build |
+| **Melancholy → hope** | Tempo and motif | The bass that went down goes up; the top voice rises; more notes per second; Am gives way to C; the motif goes past the point where it always fell and reaches its ceiling | A bridge of 4–12 s; count about 9 s more until it settles | The epic build |
 | **Calm → threat** | The kind melody | A foreign low note enters; the centre empties; the chord yields to a distant minor; the melody falls silent | 8 bars or more | Announcing it with a riser |
 | **Tension → release** | The pulse | The bass goes; a phrase is cut open; the simplest chord arrives with the bass | Arrival in one beat; then 3–5 bars with nothing new | Resolving every 8 bars |
 | **Euphoria → melancholy** | The melody | Drums and bass out; half the notes; another octave; the last chord unclosed | A cut, or 2–4 bars | Adding sad strings |

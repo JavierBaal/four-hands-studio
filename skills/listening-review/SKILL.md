@@ -59,6 +59,7 @@ Small, surgical edits (one note, one velocity) don't need a full review, but sti
 - Ask: does this sound like the style the user asked for, or like its neighbour? Check the neighbours listed in `feelings-to-music`, section 5 (spy theme, creepy circus, romantic sadness, Spanish colour from a flat 2nd over a major triad, trailer). Each style in the `styles` skill lists the clichés that pull it towards the wrong genre (Latin percussion and octave-jumping bass turn an unsettling title into a 70s spy theme). Check yours against that list.
 - If you used a sound for its name, check that its nature fits the gesture (a slow-attack choir cannot do short hits; an electric piano is not a piano).
 
+- **Is it too careful?** For a warm state (melancholy, nostalgia, tenderness, hope, awe), look at the melody: range under an octave, no interval over a 4th and no note clearly higher than the rest means a grey line. Look at what is under it: if nothing moves between its notes, it stands still. And if the request was "more", measure that it is more: 1 dB is not heard as bigger, 2 to 3 is.
 - **Name the neighbouring emotion.** Say in one word what you wanted and what it could be mistaken for (melancholy or grief, unease or terror, hope or trailer), then find the lever that separates them in `feelings-to-music`, `references/states.md`.
 - **Effects: turn each one off in your mind.** If nothing is lost without a riser, an impact or a texture, remove it. Every section change marked is no change marked.
 

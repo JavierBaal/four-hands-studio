@@ -22,14 +22,15 @@ Write it in one or two lines, in the user's language, as an annotation or in you
 1. **Mode and notes first**; density, lengths and velocities after. The notes give the sign, the rest gives the energy.
 2. **Notes per second for each section.** Write the number down. It is what is heard as fast or slow, more than the BPM.
 3. **A motif of two to four notes in the first 10 seconds.** Simple ones are remembered, and without memory no return can move anyone.
-4. **Decide the note where each phrase stops and how long it is silent afterwards.** That is where the question is. A melody that wanders has no stopping note.
-5. **The base may repeat; something above it changes.** A loop with no drift at all loses people; a loop with one moving thing holds them.
-6. **Change one thing at a time**: register, then density, then harmony, then melody.
-7. **Give each state 25 seconds.** Listeners need 8 to 10 just to decide what they feel. Under that it is a gesture.
-8. **Give every accent and every deviation a fixed place.** Repeated, it is intention; at random, it is noise.
-9. **Write what comes after the peak.** The emotion is still there: one voice, space, time.
-10. **Write the ending.** It weighs in the memory more than it lasts.
-11. **A last pass in which you may only delete.** You write without hearing, so you fill. Take out whatever nobody would miss.
+4. **Give the line a face.** One interval or turn nobody would mistake for another tune: a leap, a long high note, a delayed arrival. Steps all the way, inside a fifth, are correct and forgettable. In a warm state the melody needs about an octave and one note clearly above the rest.
+5. **Decide the note where each phrase stops and how long it is silent afterwards.** That is where the question is. A melody that wanders has no stopping note.
+6. **The base may repeat; something above it changes.** A loop with no drift at all loses people; a loop with one moving thing holds them. In a slow piece the accompaniment is what walks: a bass by step, a figure that turns.
+7. **Change one thing at a time**: register, then density, then harmony, then melody.
+8. **Give each state 25 seconds.** Listeners need 8 to 10 just to decide what they feel. Under that it is a gesture.
+9. **Give every accent and every deviation a fixed place.** Repeated, it is intention; at random, it is noise.
+10. **Write what comes after the peak.** The emotion is still there: one voice, space, time.
+11. **Write the ending.** It weighs in the memory more than it lasts.
+12. **A last pass in two directions.** First, is it too timid? If the melody has no leap, no high point and nothing moving under it, open it. Then delete what nobody would miss: fillers and doublings, never the thing that sings.
 
 ## References: load only what the task needs
 
@@ -47,6 +48,7 @@ For a small edit none is needed. For a whole piece, `form.md` first, then the on
 - **Copying the motif instead of developing it**, over a rhythm with no direction.
 - **Too many ideas used once.** Every idea appears twice or goes.
 - **The energy is right and the mood is not.** Loud and fast is easy; dark, sick or tender is in the notes. Check the levers again.
+- **Good manners.** Everything soft, close and sparse, with every risk explained away in the annotations. It breaks no rule and moves nobody.
 - **The tune that walks**: no arrival, no rests, everything on the beat.
 - **The sad piano**: broken chords round and round, chords that soothe, nothing that rubs. One semitone against the bass, in a chosen place, separates what disturbs from pleasant wallpaper.
 

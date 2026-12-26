@@ -17,7 +17,7 @@ On one layer (a piano, a pad), not on the Master: with the whole mix floating th
 
 ## Memory
 
-EQ or a low-pass (`Filter curve: 0 40%, 1 40%`: a steady height is a fixed filter, moved with `Filter to`), tape that floats, more send to the reverb, and the motif as it was heard before. Bring them in over 4 to 8 bars. If the present never sounds, there is no memory: keep one element clean.
+EQ or a low-pass (`Filter curve: 0 40%, 1 40%`: a steady height is a fixed filter, moved with `Filter to`), tape that floats, more send to the reverb, and the motif as it was heard before. Bring them in over 4 to 8 bars. If the present never sounds, there is no memory: keep one element clean. A memory that arrives (far, then clearer and nearer) moves more than one that only wears away; keep the tune complete, and share its last notes with another instrument rather than leaving them out.
 
 ## Distance
 
