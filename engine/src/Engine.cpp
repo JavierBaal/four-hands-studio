@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <limits>
+#include <utility>
 
 namespace fh
 {
@@ -94,7 +95,7 @@ Engine::~Engine()
     for (auto& c : chains)
         c.reset();
     for (auto& s : slots)
-        s.reset();
+        keptAlive.retire (std::move (s));
 }
 
 // -----------------------------------------------------------------------------
@@ -417,8 +418,8 @@ juce::String Engine::loadInstance (int slot, std::unique_ptr<juce::AudioPluginIn
         const auto channels = juce::jmax (2, instance->getTotalNumInputChannels(), instance->getTotalNumOutputChannels());
         ensureScratch (channels, blockSize);
     }
-    // The old instance (if any) is released here, after the audio thread stopped seeing it.
-    slots[(size_t) slot] = std::move (instance);
+    // The old instance (if any) goes here, after the audio thread stopped seeing it.
+    keptAlive.retire (std::exchange (slots[(size_t) slot], std::move (instance)));
     checkLatencies(); // P4: an instrument with latency moves the others
     return {};
 }
@@ -433,7 +434,7 @@ void Engine::unload (int slot)
         live[(size_t) slot] = nullptr;
         clipPlayers[(size_t) slot] = nullptr;
     }
-    slots[(size_t) slot].reset();
+    keptAlive.retire (std::move (slots[(size_t) slot]));
     checkLatencies();
 }
 

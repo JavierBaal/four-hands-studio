@@ -1275,7 +1275,8 @@ function registerIpc(): void {
     try {
       const generation = engineHost().current.generation;
       const reply = await engineHost().request({ type: "load", slot: Number(slot), id: String(id) });
-      appendLog({ type: "engine_loaded", slot, plugin: reply.name, ms: Date.now() - started });
+      // `kept`: plugins out of the song still in memory, because destroying them crashes (docs/audio-engine.md, 3).
+      appendLog({ type: "engine_loaded", slot, plugin: reply.name, ms: Date.now() - started, ...(reply.kept ? { kept: reply.kept } : {}) });
       // F2.1: what the plugin had loaded in this song comes back (Kontakt's instrument).
       const state = typeof trackId === "string" ? songs?.pluginState(trackId, String(id)) : null;
       if (state) {

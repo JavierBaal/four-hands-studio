@@ -313,7 +313,7 @@ juce::var Link::handle (const juce::var& m, Connection& from)
                 const auto problem = engine.load (slot, d);
                 if (problem.isNotEmpty())
                     return error ("load", problem);
-                return obj ({ { "type", "loaded" }, { "slot", slot }, { "name", engine.nameOf (slot) } });
+                return obj ({ { "type", "loaded" }, { "slot", slot }, { "name", engine.nameOf (slot) }, { "kept", engine.keptPlugins() } });
             }
         return error ("load", "Unknown plugin: " + id);
     }
