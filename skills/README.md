@@ -9,13 +9,15 @@ They are written in English, the language models follow best, with examples in S
 | Skill | What for |
 |---|---|
 | [`four-hands-basics`](four-hands-basics/SKILL.md) | How to work in Four Hands: the working loop, the song's concept and its limits, short sketches before whole pieces, small interventions, iterating instead of rewriting, respecting what the user played, reviewing and reporting honestly |
-| [`feelings-to-music`](feelings-to-music/SKILL.md) | Understanding any user, whatever their vocabulary: reflecting the request in one sentence, asking by contrast, a translation table from sensations to musical decisions, from references to technique |
+| [`feelings-to-music`](feelings-to-music/SKILL.md) | Understanding any user, whatever their vocabulary: reflecting the request in one sentence, asking by contrast, which levers carry each emotion, maps of 18 states and 10 changes, from references to technique |
+| [`composition-craft`](composition-craft/SKILL.md) | From the chosen emotion to the notes: what to decide before the first one, the order of writing, and references for harmony, melody and repetition, rhythm and performance, and form |
 | [`listening-review`](listening-review/SKILL.md) | Reviewing what was written before handing it back, with `analyze`: mud in the bass, a crowded midrange, copied blocks, ramp dynamics, clichés, the song's limits |
 | [`orchestration-register`](orchestration-register/SKILL.md) | Layers and registers, low-interval limits, voice spacing, doubling and the comfortable range of each instrument |
-| [`styles`](styles/SKILL.md) | An atlas of styles (experimental title sequences, cinematic and hybrid, dark synth…): what defines each, typical moves and the clichés that pull it towards a neighbouring genre |
+| [`styles`](styles/SKILL.md) | An atlas of styles (experimental title sequences, cinematic and hybrid, dark synth, minimal, techno and trip-hop, ambient…): what defines each, typical moves and the clichés that pull it towards a neighbouring genre |
 | [`mixing`](mixing/SKILL.md) | Mixing by measuring, not guessing, with `analyze_mix` and Four Hands' own effects or the user's plugins |
 | [`mastering`](mastering/SKILL.md) | Mastering four-handed: the Master's chain in order (EQ, multiband, saturation, width, true-peak limiter), each step measured against the destination and the reference |
 | [`sample-libraries`](sample-libraries/SKILL.md) | Working with sampled instruments in plugins (Kontakt and similar): velocity, CC11, CC1, range and keyswitches, and the library card |
+| [`fx-emotion`](fx-emotion/SKILL.md) | Which effect or texture a feeling asks for, or none: maps of states and of changes, and the exact settings in Four Hands (tape, distance, dirt, a drone, a hole) |
 | [`transitions`](transitions/SKILL.md) | Risers, impacts, sweeps and drops with Four Hands' own Transitions instrument and the Curves effect: what announces a change, what marks it and what lets go, where silence does more, and when to write nothing |
 | [`jury`](jury/SKILL.md) | Three judges (craft, brief, destination) assess a finished piece with scores, a verdict and the three changes that matter most. Only on request ("call the jury") |
 
