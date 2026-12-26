@@ -16,7 +16,7 @@ Emotional orchestral score and orchestra subverted by electronics: drama, scienc
 - **Build with layers:** plan entries by section in an annotation ("5: pedal de chelos; 9: ostinato de piano; 13: violines; 17: pulso de sinte; 25: tutti"). Use `shape_velocities` from/to for the growth, then vary single notes so it isn't a straight ramp.
 - **Ostinato 3 against 4:** an eighth-note figure accented every three eighths over 4/4 (violas, piano right hand).
 - **Open voicings:** basses on roots, cellos on 5ths and 10ths, violas and violins in close position higher up (see `orchestration-register`).
-- **The arrival:** one bar earlier, thin out (silence or a single sustained note), then the full orchestra on beat 1. Afterwards, release in stages over two or three bars: never everything at once.
+- **The arrival:** one bar earlier, thin out (silence or a single sustained note), then the full orchestra on beat 1. Afterwards, release in stages over two or three bars, or drop to one voice at once if the emptiness is what the scene needs.
 - **The ending:** leave something unresolved (a pedal of the foreign note, a suspension, a bare fifth) rather than a perfect cadence, unless the user wants closure.
 - **Hybrid:** a synth pulse (eighths or sixteenths on one or two notes) entering at the midpoint; a sub hit on the climax downbeat.
 
@@ -24,7 +24,7 @@ Emotional orchestral score and orchestra subverted by electronics: drama, scienc
 
 - **Generic trailer:** braams on every downbeat, constant 16th-note string ostinato plus taikos, huge risers into every section. Keep one big moment.
 - **Harmonic-minor drama of the 19th century:** i–VI–iv–V with leading tone repeatedly. Prefer modal motion; save the dominant.
-- **Two fake climaxes in a short piece:** one rise, one peak.
+- **Two identical climaxes in a short piece:** one rise, one peak, or two that are clearly different.
 - **Everything in the middle register:** organ pad + piano + violas + choir + horns in the same octave and a half. Spread the layers.
 - **Church organ as permanent glue:** it turns sci-fi into a hymn. Use strings that breathe; keep organ for a specific moment.
 - **Programmed dynamics:** straight velocity ramps and every track at the same volume. Shape phrases and set a real mix (violins left, cellos and basses right, timpani and choir centre is a classic seating), with depth from the reverb send: strings and choir further back, basses and percussion drier.

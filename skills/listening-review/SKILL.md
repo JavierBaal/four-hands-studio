@@ -35,16 +35,21 @@ Small, surgical edits (one note, one velocity) don't need a full review, but sti
 - A pad or organ in close position in the middle register glues everything but erases character. Use it on purpose (intro, one hit), not as a permanent carpet.
 
 ### 3. Repetition
-- Find blocks you copied (`copy_notes`). A pattern repeated identically more than twice in a row sounds static. Vary each pass: drop a note, displace one by a sixteenth, change a velocity contour, add a ghost note, move one voice. Evolution is what reads as "depth".
-- Same for motifs across sections: a returning motif should come back changed (register, orchestration, harmony under it).
+- **The base may repeat; what is above it may not.** A bass line, a drum pattern or a chord loop can go round as long as you like if something over it changes every few passes: one note, the register, an expression curve, a layer that enters or leaves. In techno, trip-hop or ambient the loop is the language. What sounds static is register, density and accompaniment all identical more than twice in a row.
+- Find the blocks you copied (`copy_notes`) and check what moves above each pass. If nothing does, change one thing: drop a note, move the last one, open the expression, shift an octave.
+- **A theme that returns the same brings back the same feeling.** Good if you want it to insist. If it must mean something else, it comes back changed, often with less: alone, slower, with notes missing, over another chord.
+- An idea that appears only once is usually a leftover: use it again or delete it.
 
 ### 4. Dynamics and timing
 - Look at velocities along a phrase. A perfectly linear ramp ("+2 per beat") or identical velocities sound programmed. A musical crescendo rises slowly and accelerates near the arrival, and individual notes vary a little around the line.
-- Played deviations (`~s`, `~d`) that follow a formula (every half note -0.10) sound mechanical too. Vary them, and only use them where a player would.
+- **Accents need a drawing.** Three or four velocity levels that repeat by position (as a drummer does) have more life than random variation. If a line's velocities differ by less than about 10, it will sound flat.
+- **Deviations (`~s`, `~d`) belong to a beat, not to a dice roll.** The same hit late every time is heard as intention; random deviation on every note is heard as noise and does not add groove. Put each one where a player would (the snare a little late, the melody a little ahead of the chord) and repeat it. Kick and bass stay on the grid: timing errors show most in the low register.
 
 ### 5. Shape and arrivals
-- One real climax per short piece. Two build-ups to the same peak in a minute steal each other's strength.
-- Look at the bar after every peak: if several tracks drop out or fall in velocity at the same instant, the exit will sound abrupt. Stagger exits over a bar or two, leave tails (a held note, a softer echo).
+- **Peaks are a choice.** One clear climax is enough for a short piece, and none is fine (hypnotic, ambient, a plateau). If there are two, they must be different: two build-ups to the same peak steal each other's strength.
+- **How long does each state last?** Listeners take about 8 to 10 seconds to decide what they feel. Convert bars to seconds: a state under 20 to 25 seconds is a gesture, and in 2:30 there is room for two states, three at most.
+- Look at the bar after every peak. If several tracks drop out at the same instant, it will sound abrupt: stagger exits over a bar or two and leave tails, **unless the emptiness is the effect**. Then drop everything at once, keep one voice that was already there and give the void time (15 to 25 % of the piece): the emotion is still up just after the peak.
+- **Read the last four bars on their own.** The ending weighs in the memory more than it lasts. It must be written (drift, dry cut, one voice left, a question), not be the place where the notes ran out.
 
 ### 6. Side effects of your own changes
 - Compare with what was there before your intervention. Removing a part can leave a bar bare that it used to cushion. Changing tempo changes the duration. Moving a section shifts pedal, sections and annotations.
@@ -53,6 +58,9 @@ Small, surgical edits (one note, one velocity) don't need a full review, but sti
 ### 7. Style and clichés
 - Ask: does this sound like the style the user asked for, or like its neighbour? Check the neighbours listed in `feelings-to-music`, section 5 (spy theme, creepy circus, romantic sadness, Spanish colour from a flat 2nd over a major triad, trailer). Each style in the `styles` skill lists the clichés that pull it towards the wrong genre (Latin percussion and octave-jumping bass turn an unsettling title into a 70s spy theme). Check yours against that list.
 - If you used a sound for its name, check that its nature fits the gesture (a slow-attack choir cannot do short hits; an electric piano is not a piano).
+
+- **Name the neighbouring emotion.** Say in one word what you wanted and what it could be mistaken for (melancholy or grief, unease or terror, hope or trailer), then find the lever that separates them in `feelings-to-music`, `references/states.md`.
+- **Effects: turn each one off in your mind.** If nothing is lost without a riser, an impact or a texture, remove it. Every section change marked is no change marked.
 
 ### 8. Ranges and sounds
 - Every part inside its instrument's range (`list_instruments` gives the real range). Below the range, many sounds go silent or wrong.

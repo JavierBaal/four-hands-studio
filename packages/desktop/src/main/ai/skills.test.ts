@@ -30,11 +30,25 @@ describe("SKILL.md front matter", () => {
   // The app serves exactly what the repo ships: every built-in skill must have a name and a description.
   it("every built-in skill has a name matching its folder and a description", () => {
     const skills = new SkillLibrary({ builtIn: REPO_SKILLS }).list();
-    expect(skills.map((s) => s.name)).toEqual(["four-hands-basics", "feelings-to-music", "jury", "listening-review", "mastering", "mixing", "orchestration-register", "sample-libraries", "styles", "transitions"]);
+    expect(skills.map((s) => s.name)).toEqual(["four-hands-basics", "composition-craft", "feelings-to-music", "fx-emotion", "jury", "listening-review", "mastering", "mixing", "orchestration-register", "sample-libraries", "styles", "transitions"]);
     for (const s of skills) {
       expect(path.basename(s.dir)).toBe(s.name);
       expect(s.description.length, s.name).toBeGreaterThan(80);
       expect(s.description, s.name).not.toMatch(/^[>|]/);
+    }
+  });
+
+  // The skills send the AI from one file to another: a renamed file would leave it reading nothing.
+  it("every reference file is announced by its skill, and every one mentioned exists", () => {
+    const lib = new SkillLibrary({ builtIn: REPO_SKILLS });
+    const skills = lib.list();
+    const all = new Set(skills.flatMap((s) => s.files));
+    for (const s of skills) {
+      const main = lib.load(s.name).text;
+      for (const f of s.files) expect(main, `${s.name} never mentions ${f}`).toContain(f);
+      for (const text of [main, ...s.files.map((f) => lib.load(s.name, f).text)]) {
+        for (const [f] of text.matchAll(/references\/[\w-]+\.md/g)) expect(all.has(f!), `${s.name} mentions ${f}`).toBe(true);
+      }
     }
   });
 });
