@@ -23,6 +23,7 @@
 #include "Curves.h"
 #include "TransitionTest.h"
 #include "KeptPlugins.h"
+#include "OutputFollow.h"
 #include "ParamText.h"
 #include "ParallelTest.h"
 #include "TruePeak.h"
@@ -1463,6 +1464,8 @@ int selfTest (const juce::String& folder)
         return pro;
     if (const auto lat = fh::latencySelfTest(); lat != 0)
         return lat;
+    if (const auto out = fh::outputFollowSelfTest(); out != 0)
+        return out;
     if (const auto clips = fh::clipSelfTest(); clips != 0)
         return clips;
     if (const auto text = fh::paramTextSelfTest(); text != 0)
@@ -1819,6 +1822,8 @@ public:
                 code = fh::protectionSelfTest();
             if (code == 0)
                 code = fh::latencySelfTest();
+            if (code == 0)
+                code = fh::outputFollowSelfTest();
             std::cout << (code == 0 ? "OK" : "FAIL") << std::endl;
             setApplicationReturnValue (code);
             quit();

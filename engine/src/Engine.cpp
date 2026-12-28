@@ -1,5 +1,6 @@
 #include "Engine.h"
 #include "ClipPlayer.h"
+#include "OutputFollow.h"
 #include "ParamText.h"
 #include "ProAudioThread.h"
 #include "SoundFontSynth.h"
@@ -137,15 +138,14 @@ void Engine::checkDefaultOutput (bool rescan)
     if (! juce::isPositiveAndBelow (index, names.size()))
         return;
     const auto wanted = names[index];
-    auto setup = device.getAudioDeviceSetup();
+    const auto setup = device.getAudioDeviceSetup();
     if (setup.outputDeviceName == wanted && device.getCurrentAudioDevice() != nullptr)
         return;
-    // Same rate and buffer as before when the new output allows it. Our callback goes first (it
+    // At its own rate and block, or the ones the user chose (OutputFollow.h). Our callback goes first (it
     // waits for the audio thread) and the plugins are released, so they are prepared again cleanly.
     device.removeAudioCallback (this);
     releasePluginResources();
-    setup.outputDeviceName = wanted;
-    const auto error = device.setAudioDeviceSetup (setup, true);
+    const auto error = device.setAudioDeviceSetup (setupForOutput (setup, wanted, wantedOutput.rate, wantedOutput.buffer), true);
     lastDeviceError = error.isNotEmpty() ? error : (device.getCurrentAudioDevice() == nullptr ? juce::String ("There is no audio output device") : juce::String());
     if (lastDeviceError.isEmpty() && device.getCurrentAudioDevice() != nullptr)
         device.addAudioCallback (this); // no-op if it is already there
