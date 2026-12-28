@@ -143,9 +143,23 @@ std::unique_ptr<OwnEffect> makeOwnEffect (const juce::String& kind);
 /** What makes the key of a strip whose notes an effect listens to (the consejo, 10/12/2026). */
 constexpr int kKeyVelocity = 1, kKeyExpression = 2, kKeyModulation = 4;
 
+/**
+ * Where the song is, for the hosted plugins (04/11/2026: Ozone's assistant listens only while
+ * the host plays; synced delays and arpeggiators follow the tempo). Four Hands sends points with the
+ * notes; between them the engine moves on at their tempo. Read by plugins on the audio thread.
+ */
+class Transport final : public juce::AudioPlayHead
+{
+public:
+    juce::Optional<PositionInfo> getPosition() const override { return info; }
+    PositionInfo info;
+};
+
 /** A link of a chain: an own effect or a plugin, with its id in the song and whether it is off. */
 struct Insert
 {
+    /** What a plugin effect is told of the song: the place of the sound that reaches it, not of the notes (docs/audio-engine.md, 14). */
+    Transport place;
     juce::String id;
     juce::String kind;
     std::unique_ptr<OwnEffect> own;
