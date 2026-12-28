@@ -15,7 +15,7 @@
 import { z } from "zod";
 
 /** Bumped whenever a tool, its parameters or its meaning changes. The app refuses other bridges. */
-export const TOOLS_VERSION = 42;
+export const TOOLS_VERSION = 43;
 
 /**
  * Track colours by name (H3.2). The app's palette (desktop/src/shared/track-colors.ts) has the same
@@ -888,6 +888,69 @@ export const TOOLS: readonly ToolDefinition[] = [
       track: z.string().optional().describe("Another track (id or name) or 'master'; its own chain if left out"),
     },
     annotations: write,
+  },
+  {
+    name: "duplicate_track",
+    title: "Duplicate a track",
+    description:
+      "The same track again, right under it: its instrument with everything loaded and set in it (the instrument inside a sampler, a synth's patch), its whole effect chain with its settings, its mix, output, sends and library card. " +
+      "By default it is empty, ready for another part with that sound; 'with_content' true brings its notes or audio clips, pedal, curves and automation too. " +
+      "Copied notes are yours. Use it instead of building the chain again with add_track and add_effect. Returns the new track.",
+    inputSchema: {
+      intervention_id: INTERVENTION,
+      track: z.string().describe("Track id or name"),
+      name: z.string().max(200).optional().describe("The new track's name; by default the same with the next number, 'Piano 2'"),
+      with_content: z.boolean().optional().describe("true: with its music; by default, empty"),
+    },
+    annotations: write,
+  },
+  {
+    name: "move_parts",
+    title: "Move or copy parts",
+    description:
+      "Move or copy parts in the arrangement: the phrases of a MIDI track or the clips of an audio track, by the ids get_song_overview gives ('p3'). Notes, sustain pedal and expression go with a phrase; a clip keeps its tempo, key, fades and volume. " +
+      "Say where with 'to' (the bar.beat where the earliest of them starts; the others keep their distance) or 'by' ('+4 bars', '-1/8'), and 'to_track' for another track (with parts of several tracks, where the topmost goes; the others keep their distance). Audio only goes to audio tracks, and phrases to MIDI ones. " +
+      "'copy' true leaves the original; without 'to', 'by' or 'to_track' the copy goes right after. 'times' repeats the copy one after another. " +
+      "It is the way to rearrange a recorded voice: split_part first, then move the pieces. " +
+      "If something is already there it is refused and says what; 'replace' true covers it, as dropping one part over another does: what is under it goes.",
+    inputSchema: {
+      intervention_id: INTERVENTION,
+      parts: z.array(z.string().max(200)).min(1).max(64).describe("Part or clip ids, or names if there is only one with it"),
+      to: z.string().max(40).optional().describe("Where the earliest one starts, e.g. '17.1' or '17.3+1/2'"),
+      by: z.string().max(40).optional().describe("How far, e.g. '+4 bars', '-1/4'"),
+      to_track: z.string().max(200).optional().describe("Track id or name"),
+      copy: z.boolean().optional().describe("true: copy; by default they move"),
+      times: z.number().int().min(1).max(99).optional().describe("With copy: how many copies, one after another"),
+      replace: z.boolean().optional().describe("true: cover what is already there"),
+      base_revision: BASE,
+    },
+    annotations: write,
+  },
+  {
+    name: "split_part",
+    title: "Split a part",
+    description:
+      "Cut a phrase or an audio clip in two or more, at one or several positions inside it. Nothing changes in what sounds: a note that crosses the cut stays whole in the part where it starts, and the audio goes on without a gap. " +
+      "Afterwards each piece can be moved, copied, removed or, in audio, given its own volume and fades (set_clip). Returns the pieces in order.",
+    inputSchema: {
+      intervention_id: INTERVENTION,
+      part: z.string().max(200).describe("Part or clip id, or its name"),
+      at: z.array(z.string().max(40)).min(1).max(64).describe("Where to cut, bar.beat: ['17.1', '19.3+1/2']"),
+    },
+    annotations: write,
+  },
+  {
+    name: "remove_parts",
+    title: "Remove parts",
+    description:
+      "Remove phrases, with their notes, pedal and expression, or audio clips. Only what the user asked to take out: say what goes. The audio file itself is not deleted. " +
+      "Refused if the user changed after the revision you read any of those notes. The user can undo it.",
+    inputSchema: {
+      intervention_id: INTERVENTION,
+      parts: z.array(z.string().max(200)).min(1).max(64).describe("Part or clip ids, or names"),
+      base_revision: BASE,
+    },
+    annotations: destructive,
   },
   {
     name: "move_track",

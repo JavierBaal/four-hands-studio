@@ -339,4 +339,48 @@ describe("plugin states (F2.1): what Kontakt had loaded comes back with the song
     expect(parseSongFile(fs.readFileSync(s.fileState().path, "utf8")).pluginStates).toBeUndefined();
     s.dispose();
   });
+
+  it("a cloned track starts with what the original's instrument and effects hold now, and is another afterwards", async () => {
+    const eq = { id: "VST3-Pro-Q 3-9", name: "Pro-Q 3" };
+    const asked: unknown[] = [];
+    let held: Record<string, string> = { t1: "violins", x1: "bands" };
+    const ids: Record<string, string> = { t1: kontakt.id, x1: eq.id };
+    const s = await SongSession.createNew(options({ collectPluginStates: async (_song, trackId) => (asked.push(trackId), Object.fromEntries(Object.entries(held).map(([k, v]) => [k, { id: ids[k]!, data: b64(v) }]))) }));
+    s.handle({ type: "run", label: "a", commands: [{ type: "updateTrack", id: "t1", changes: { output: "plugin", plugin: kontakt } }, { type: "addInsert", target: "t1", spec: { kind: "plugin", plugin: eq } }] });
+    await s.saveNow();
+    // Turned in its window since the last save.
+    held = { t1: "violas", x1: "bands 2" };
+    await s.readPluginStates("t1");
+    expect(asked.at(-1)).toBe("t1");
+    const r = s.handle({ type: "run", label: "duplicar", commands: [{ type: "cloneTrack", id: "t1" }] });
+    expect(r).toEqual({ ok: true, results: ["t2"] });
+    const copy = s.song.tracks.t2!.inserts![0]!.id;
+    expect(copy).not.toBe("x1");
+    expect([s.pluginState("t2", kontakt.id), s.pluginState(copy, eq.id)]).toEqual([b64("violas"), b64("bands 2")]);
+    held = { t1: "cellos", x1: "bands 3" };
+    await s.saveNow();
+    expect(unpackStates(parseSongFile(fs.readFileSync(s.path, "utf8")).pluginStates!)).toEqual({
+      t1: { id: kontakt.id, data: b64("cellos") },
+      x1: { id: eq.id, data: b64("bands 3") },
+      t2: { id: kontakt.id, data: b64("violas") },
+      [copy]: { id: eq.id, data: b64("bands 2") },
+    });
+    s.dispose();
+  });
+
+  it("deleting a track and undoing it brings back what its plugin had, even after saving in between", async () => {
+    let engineSays: Record<string, { id: string; data: string }> = { t2: { id: kontakt.id, data: b64("violins") } };
+    const s = await SongSession.createNew(options({ collectPluginStates: async () => engineSays }));
+    s.handle({ type: "run", label: "a", commands: [{ type: "addTrack", spec: { name: "Cuerdas" } }, { type: "updateTrack", id: "t2", changes: { output: "plugin", plugin: kontakt } }] });
+    await s.saveNow();
+    engineSays = {};
+    s.handle({ type: "run", label: "borrar", commands: [{ type: "removeTrack", id: "t2" }] });
+    await s.saveNow();
+    expect(parseSongFile(fs.readFileSync(s.path, "utf8")).pluginStates).toBeUndefined();
+    s.handle({ type: "undo" });
+    expect(s.pluginState("t2", kontakt.id)).toBe(b64("violins"));
+    await s.saveNow();
+    expect(unpackStates(parseSongFile(fs.readFileSync(s.path, "utf8")).pluginStates!)).toEqual({ t2: { id: kontakt.id, data: b64("violins") } });
+    s.dispose();
+  });
 });

@@ -10,6 +10,7 @@ export * from "./automation.js";
 export * from "./midi.js";
 export * from "./file.js";
 export * from "./compact.js";
+export * from "./clone-track.js";
 export * from "./command-data.js";
 export * from "./notation.js";
 export * from "./analysis.js";

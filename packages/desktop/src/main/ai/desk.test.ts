@@ -1644,3 +1644,89 @@ describe("get_clip_notes: the notes of an audio clip (A5b, ESTUDIO_PISTAS_AUDIO.
     expect(Object.keys(session.song.notes)).toEqual([]);
   });
 });
+
+describe("parts and clips in the AI's hands, and a track again (tools version 43)", () => {
+  const BAR = 4 * PPQ;
+  let voice = "";
+  let clip = "";
+  let iv = "";
+  beforeEach(() => {
+    voice = (session.run("voz", [{ type: "addTrack", spec: { name: "Voz", kind: "audio", clips: { at: 0, files: [{ file: "v.wav", name: "Voz.wav", length: 60 }] } } }]) as [string])[0];
+    clip = Object.values(session.song.parts!).find((p) => p.trackId === voice)!.id;
+    iv = begin("Recolocar");
+  });
+  const partsOf = (trackId: string) => Object.values(session.song.parts!).filter((p) => p.trackId === trackId).sort((a, b) => a.start - b.start);
+
+  it("cuts a voice and moves a piece, the file's place with it", () => {
+    const text = ok("split_part", { intervention_id: iv, part: clip, at: ["5.1", "3.1"] });
+    expect(text).toMatch(/Split in 3: .*1\.1–3\.1; .*3\.1–5\.1; .*What sounds is the same/);
+    const [, middle] = partsOf(voice);
+    const { offset, seconds } = middle!.audio!;
+    ok("move_parts", { intervention_id: iv, parts: [middle!.id], to: "41.1" });
+    const moved = session.song.parts![middle!.id]!;
+    expect([moved.start, moved.audio!.offset, moved.audio!.seconds]).toEqual([40 * BAR, offset, seconds]);
+    ok("remove_parts", { intervention_id: iv, parts: [middle!.id] });
+    expect(partsOf(voice)).toHaveLength(2);
+    ok("end_intervention", { intervention_id: iv });
+    session.handle({ type: "undo" });
+    expect(partsOf(voice).map((p) => p.id)).toEqual([clip]);
+    expect(fail("split_part", { intervention_id: begin(), part: clip, at: ["300.1"] })).toMatch(/300\.1 is not inside .*nothing was cut/);
+  });
+
+  it("copies a phrase to another track, or after itself several times", () => {
+    const cello = trackByName("cello");
+    const empty = (session.run("p", [{ type: "addTrack", spec: { name: "Violas" } }]) as [string])[0];
+    const phrase = partsOf(cello.id)[0]!;
+    const notes = notesOf(session.song, cello.id).filter((n) => n.start >= phrase.start && n.start < phrase.end);
+    expect(ok("move_parts", { intervention_id: iv, parts: [phrase.id], to_track: "Violas", copy: true, times: 3 })).toMatch(/Copied 1 part, 3 times/);
+    const got = notesOf(session.song, empty);
+    expect(got).toHaveLength(notes.length * 3);
+    expect(got.slice(0, notes.length).map((n) => [n.pitch, n.start])).toEqual(notes.map((n) => [n.pitch, n.start]));
+    expect(partsOf(empty).map((p) => p.start)).toEqual([0, 1, 2].map((k) => phrase.start + k * (phrase.end - phrase.start)));
+    expect(notesOf(session.song, cello.id).length).toBeGreaterThanOrEqual(notes.length);
+    expect(got.every((n) => n.createdBy.by === "ai")).toBe(true);
+    expect(ok("end_intervention", { intervention_id: iv })).toMatch(new RegExp(`${notes.length * 3} notes? added`));
+  });
+
+  it("does not cover music unless told to, says what is there, and never what the user just changed", () => {
+    const cello = trackByName("cello");
+    const [a, b] = partsOf(cello.id);
+    const where = `${Math.round(b!.start / BAR) + 1}.1`;
+    const revision = session.song.revision;
+    expect(fail("move_parts", { intervention_id: iv, parts: [a!.id], to: where })).toMatch(new RegExp(`already something there: ${b!.id} .*Nothing was changed`));
+    expect(session.song.revision).toBe(revision);
+    const under = notesOf(session.song, cello.id).find((n) => n.start >= b!.start && n.start < b!.end)!;
+    session.run("mover", [{ type: "updateNotes", changes: [{ id: under.id, velocity: 33 }] }]);
+    expect(fail("move_parts", { intervention_id: iv, parts: [a!.id], to: where, replace: true })).toMatch(/has changed since/);
+    ok("move_parts", { intervention_id: iv, parts: [a!.id], to: where, replace: true, base_revision: `r${session.song.revision}` });
+    expect(session.song.notes[under.id]).toBeUndefined();
+  });
+
+  it("says what is wrong with what it cannot do", () => {
+    const cello = partsOf(trackByName("cello").id)[0]!;
+    const move = (args: Record<string, unknown>) => fail("move_parts", { intervention_id: iv, parts: [cello.id], ...args });
+    expect(move({})).toMatch(/Say where they go/);
+    expect(move({ to: "9.1", by: "+1 bar" })).toMatch(/not both/);
+    expect(move({ to: "1.1", times: 2 })).toMatch(/copy true/);
+    expect(move({ by: "-400 bars" })).toMatch(/before the beginning/);
+    expect(move({ to: "200.1", to_track: "Voz" })).toMatch(/only audio goes there/);
+    expect(move({ parts: ["p999"] })).toMatch(/There is no part 'p999'/);
+    expect(session.history.at(-1)!.actor.by).toBe("user");
+  });
+
+  it("duplicates a track with its chain and what its plugins hold", async () => {
+    const cello = trackByName("cello").id;
+    session.run("k", [{ type: "updateTrack", id: cello, changes: { output: "plugin", plugin: { id: "VST3-Kontakt 8-1", name: "Kontakt 8" } } }, { type: "addInsert", target: cello, spec: { kind: "eq" } }]);
+    session.keepPluginState(cello, "VST3-Kontakt 8-1", "cello.nki");
+    const r = await desk.callAsync("c1", "duplicate_track", { intervention_id: iv, track: "Contramelodia (cello)", name: "Violas" });
+    if (!r.ok) throw new Error(r.error);
+    expect(r.text).toMatch(/"Violas" created under .*, empty, playing Kontakt 8 with what the original has in it · effects:/);
+    const id = trackByName("Violas").id;
+    expect(session.song.trackOrder.indexOf(id)).toBe(session.song.trackOrder.indexOf(cello) + 1);
+    expect(session.pluginState(id, "VST3-Kontakt 8-1")).toBe("cello.nki");
+    expect(notesOf(session.song, id)).toEqual([]);
+    const full = await desk.callAsync("c1", "duplicate_track", { intervention_id: iv, track: cello, with_content: true });
+    expect(full.ok && full.text).toMatch(/with its music/);
+    expect((await desk.callAsync("c1", "duplicate_track", { intervention_id: iv, track: "Nada" })).ok).toBe(false);
+  });
+});
