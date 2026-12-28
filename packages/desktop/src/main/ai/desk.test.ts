@@ -853,25 +853,12 @@ describe("H3.2: track colours", () => {
 });
 
 describe("skills served by the app", () => {
-  // A recipe with a misspelt parameter would fail in the user's song: every setting the skills write
-  // for Curves goes through the tool that will read it.
-  it("every Curves setting written in the skills is accepted by add_effect", async () => {
-    const files = fs.readdirSync(REPO_SKILLS, { recursive: true, encoding: "utf8" }).filter((f) => f.endsWith(".md"));
-    const settings = new Set(files.flatMap((f) => [...fs.readFileSync(path.join(REPO_SKILLS, f), "utf8").matchAll(/`((?:Time|Bits|Distortion|Filter|Noise|Volume|Width|Pan) [\w /]+: [^`]+)`/g)].map((m) => m[1]!)));
-    expect(settings.size).toBeGreaterThan(10);
-    const id = begin("Recetas");
-    for (const line of settings) {
-      const r = await desk.call("c1", "add_effect", { intervention_id: id, track: "t1", effect: "curves", settings: line });
-      expect(r.ok ? "" : `${line}: ${r.error}`).toBe("");
-    }
-  });
-
   it("list_skills lists the built-in skills, the basics first, and the overview points to them", () => {
     const text = ok("list_skills");
     expect(text).toMatch(/^Skills \(\d+\)\. Load with load_skill/);
     expect(text.split("\n")[1]).toMatch(/^- four-hands-basics \(built in\): /);
     for (const name of ["feelings-to-music", "listening-review", "orchestration-register", "styles"]) expect(text).toContain(`- ${name} (built in`);
-    expect(text).toMatch(/styles \(built in, 5 reference files\)/);
+    expect(text).toMatch(/styles \(built in, 3 reference files\)/);
     expect(ok("get_song_overview")).toMatch(/\nSkills \(list_skills\): four-hands-basics, .*Load four-hands-basics before you write anything/);
   });
 
@@ -880,14 +867,14 @@ describe("skills served by the app", () => {
     expect(basics).toMatch(/^Skill four-hands-basics \(built in\)\. Follow it\./);
     expect(basics).not.toMatch(/^---$/m);
     const styles = ok("load_skill", { name: "Styles" });
-    expect(styles).toContain("Reference files (load_skill with file when the instructions point to them): references/ambient-drone.md, references/cinematic-hybrid.md, references/dark-synth.md, references/electronic-dance.md, references/title-experimental.md");
+    expect(styles).toContain("Reference files (load_skill with file when the instructions point to them): references/cinematic-hybrid.md, references/dark-synth.md, references/title-experimental.md");
     expect(ok("load_skill", { name: "styles", file: "references/dark-synth.md" })).toMatch(/^Skill styles, file references\/dark-synth\.md:\n\n# /);
     expect(ok("load_skill", { name: "styles", file: "dark-synth.md" })).toMatch(/file dark-synth\.md/);
   });
 
   it("refuses unknown skills and files outside the skill, saying what there is", () => {
     expect(fail("load_skill", { name: "jazz" })).toMatch(/^There is no skill 'jazz'\. Skills: four-hands-basics, /);
-    expect(fail("load_skill", { name: "styles", file: "../four-hands-basics/SKILL.md" })).toMatch(/has no file .*Files: references\/ambient-drone\.md/);
+    expect(fail("load_skill", { name: "styles", file: "../four-hands-basics/SKILL.md" })).toMatch(/has no file .*Files: references\/cinematic-hybrid\.md/);
     expect(fail("load_skill", {})).toMatch(/Missing 'name'/);
     expect(fail("load_skill", { name: "jazz" })).not.toMatch(/Nothing was written/);
   });

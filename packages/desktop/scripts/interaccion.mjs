@@ -818,10 +818,10 @@ check("Ctrl+Z takes the concept away", (await page.evaluate(() => window.fhTest.
 
 // Skills de la IA (20/10/2026): the active list in the panel, the card, turning one off, a dropped ZIP.
 const activeNames = () => page.locator(".actskills .askill .askname").allInnerTexts();
-check("Skills activas lists the skills that are on, with their origin", (await activeNames()).length === 9 && (await page.locator(".actskills .src").allInnerTexts()).includes("mía"));
+check("Skills activas lists the skills that are on, with their origin", (await activeNames()).length === 7 && (await page.locator(".actskills .src").allInnerTexts()).includes("mía"));
 await page.locator(".askmanage").click();
 await page.waitForSelector(".skillspanel .skill");
-check("Gestionar skills opens the card with every skill", (await page.locator(".skillspanel .skill").count()) === 9);
+check("Gestionar skills opens the card with every skill", (await page.locator(".skillspanel .skill").count()) === 7);
 await page.locator('.skillspanel [data-skill="styles"] input').click();
 await settle();
 check("turning a skill off takes it out of Skills activas", !(await activeNames()).some((n) => n.includes("Atlas")) && (await page.locator('.skillspanel [data-skill="styles"].off').count()) === 1);

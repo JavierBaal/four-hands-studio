@@ -3,22 +3,33 @@
 Starting points, not recipes. Combine levers: they add up. Spanish words first because users often speak Spanish; English equivalents in brackets.
 
 ## Contents
-1. Other moods
+1. Emotions and moods
 2. Images and textures
 3. Timbre adjectives
 4. Relative adjustments
 
-## 1. Other moods
-
-The main emotional states (triste, nostálgico, íntimo, esperanza, calma, alegre, amenaza, ansiedad, terror, inquietante, raro, frío, rabia, asombro, hipnótico, onírico) are in `states.md`. These are the colours that are not there, from craft rather than from experiments.
+## 1. Emotions and moods
 
 | Sensation | Mode / harmony | Register | Density | Tempo / pulse | Dynamics | Articulation / timbre | Space |
 |---|---|---|---|---|---|---|---|
+| **Triste, melancólico** (sad, melancholic) | Minor, Aeolian; suspensions that resolve late; descending lines | Middle-low | Few voices | Slow, rubato | Soft, swelling phrases | Legato, strings, piano with pedal | Some reverb |
+| **Nostalgia** (nostalgia) | Major with borrowed minor chords (iv, bVI); added 9ths | Middle | Sparse | Slow to moderate | Soft | Warm, slightly blurred (pedal, long tails) | Wet |
+| **Esperanza** (hope) | Major or Lydian; rising bass; unresolved IV | Rising from low to high | Grows | Moderate, steady | Crescendo with arrival | Legato, brightening | Opens up |
+| **Íntimo** (intimate) | Simple, close voicings | Middle | 1–3 voices | Free, slow | Very soft | Close piano, solo string | Dry, near |
+| **Calma, paz** (calm, peace) | Consonant, pedal tones, slow harmonic rhythm | Middle-high | Sparse | Slow, regular | Soft | Long notes, soft attacks | Wide reverb |
+| **Alegre** (happy) | Major | Middle-high | Moderate | Faster | Moderate | Staccato, bright | — |
 | **Tensión** (tension) | Pedal with dissonance above, semitone clashes, unresolved dominants | Extremes (very low + very high) | Grows | Ostinato, accelerating | Crescendo | Tremolo, repeated notes | — |
+| **Miedo, amenaza** (fear, threat) | Mode matters little: clusters, tritones, chromatic lines | Low | Moves in and out | Irregular or very slow | Loud swells, sudden drops | Low brass, low strings, noise | Dark, close |
+| **Inquietante, enfermizo** (unsettling, sick) | Minimal harmony: drones, minor 2nds, Phrygian/Locrian colour | Mixed: naive high + menacing low | Mechanical layers | Limping or shifting meter, polymeter | Uneven accents | Childlike timbres (celesta, music box) against noise; breaths | Dry |
 | **Claustrofóbico** (claustrophobic) | Narrow clusters, chromatic circling | Narrow band | Dense in a small range | Insistent pulse | Constant, then pressing | Close voicings, muted sounds | Dry, no air at the top |
 | **Misterio** (mystery) | Modal (Dorian, Lydian), parallel chords, no cadences | Middle-high | Sparse | Slow, suspended | Soft | Harp, celesta, harmonics, soft pads | Wide |
 | **Épico, heroico** (epic) | Minor with bVI–bVII–i, power fifths, modal | Full range | Builds to full | Strong, steady, often 4/4 ostinato | Big arc | Brass, choir, low percussion | Large hall |
+| **Soledad, vacío** (loneliness, emptiness) | Open fifths, no third, sparse | Wide gaps between voices | Very sparse | Slow, silences | Soft | Solo line, long tails | Very wet or very dry |
+| **Frío, distante** (cold, distant) | Quartal or open harmony, no thirds | High | Sparse | Regular | Soft, even | Glass, bells, high strings senza vibrato | Far |
 | **Cálido** (warm) | Thirds and sixths, major, smooth voice leading | Middle-low | Moderate | Moderate | Soft-moderate | Strings, horns, round piano | Near |
+| **Agresivo** (aggressive) | Power chords, chromatic riffs | Low-middle | Dense | Fast, driving | Loud, accented | Distorted synths, low brass, hard attacks | Dry |
+| **Onírico** (dreamlike) | Unrelated chords by common tone, modal shifts, slow glides | High | Blurred | Floating, no strong beat | Soft | Pads, harp, reversed-feel swells | Very wet |
+| **Mecánico** (mechanical) | Static harmony | Any | Layered loops | Strict grid, repeating cells | Even | Short, percussive | Dry |
 | **Orgánico, humano** (organic, human) | Any | — | Varying | Played deviations, rubato | Uneven, phrase-shaped | Acoustic instruments | Natural room |
 | **Infantil, ingenuo** (childlike) | Major, simple, stepwise | High | Sparse | Moderate | Soft | Celesta, glockenspiel, music box, pizzicato | — |
 | **Triunfal** (triumphant) | Major, strong cadences, fanfare intervals | Full | Full | Steady | Loud arrival | Brass, timpani, full strings | Large |

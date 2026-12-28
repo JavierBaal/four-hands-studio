@@ -29,29 +29,11 @@ Not "¿qué tempo quieres?" but "¿más como un latido lento o como una máquina
 
 ## 3. Translate with levers
 
-Each emotion leans on its own two or three levers, and they add up: a weak one can be made up for with another. In listening experiments (tonal music, Western listeners) these carried most of it:
+Emotion research shows that a few features carry most of the effect and that they add up: **mode** (major/minor) matters most for happy versus sad, then **tempo** and **register**; for fear versus calm, **register** and **dynamics** dominate and mode barely matters; articulation and timbre carry less of the basic emotion but most of the *style*. So for any sensation, decide these levers explicitly:
 
-| Emotion | Decide first | Barely matters |
-|---|---|---|
-| **Happy** | Major mode, then density, then a higher register | Loudness, timbre |
-| **Sad** | Minor mode and low density, then legato | Register: pushing everything low does not make it sadder |
-| **Calm** | Few notes, soft, a dark timbre | Articulation; mode, a little |
-| **Fear** | *Which* notes: the intervals and the cell. Then a truly low register | Tempo |
+mode or harmonic colour · register · density (how many voices, how often) · tempo and pulse · dynamics and their shape · articulation · timbre · space (dry/near or wet/far) · harmonic rhythm · what stays unresolved.
 
-- **Count notes per second, not only BPM.** It is what people hear as fast or slow. Eighths are 2.3 per second at 70 BPM and 4 at 120; sixteenths, 4.7 and 8. Decide the density of the busiest layer first, the BPM second.
-- **Minor leans towards sad but is not required.** About half of the instrumental pieces people name as sad are in major.
-- **"Sad" is several musics.** Melancholy is soft, legato and moves by small steps. Grief is louder, higher, with leaps that break. Nostalgia is warm. Find out which one before writing; ask by contrast if you cannot tell.
-- **So is "scary".** Threat is low, slow and holds back; anxiety is quiet, ticking and leaves holes; terror is sudden, dense and high.
-
-Then decide the rest explicitly: harmonic colour · register · dynamics and their shape · articulation · timbre · space (dry/near or wet/far) · harmonic rhythm · what stays unresolved.
-
-Load only the reference you need; all of them are starting points, not recipes:
-
-- `references/states.md`: 18 states (melancholy, grief, nostalgia, calm, threat, unease, awe…), each with harmony, melody, density, velocities, texture and the state it gets confused with.
-- `references/changes.md`: 10 journeys from one state to another (melancholy to hope, calm to threat, full to empty…): what stays still, what moves and in which order, how long it takes.
-- `references/translation-table.md`: other moods, images, timbre adjectives and the relative adjustments ("más aire", "menos denso", "más sucio"), in Spanish and English.
-
-To write the notes of a state or a change, continue with `composition-craft`. If what the feeling needs is sound rather than notes (a drone, a hiss, a reverb that opens, a hole), use `fx-emotion`: the notes first, because an effect pushes the emotion the music already carries.
+`references/translation-table.md` has the common sensations and adjectives (in Spanish and English) with starting points for each lever, plus the relative adjustments ("más aire", "menos denso", "más sucio"). They are starting points, not recipes.
 
 ## 4. From a reference to techniques
 
@@ -66,7 +48,7 @@ When the user names a work, a series or a composer:
 Every intention has a neighbour that is easy to fall into and wrong. The ones that have actually happened:
 
 - **"Unsettling", "uncanny"** → a 70s spy theme (Latin percussion, octave-jumping bass, horn-like hits) or a **creepy circus** (celesta, music box, harpsichord, fairground waltz). Childlike timbres read as "freak show" unless the brief is grotesque on purpose.
-- **"Mysterious", "melancholic"** → **romantic sadness** (maj7 and add9 on every chord, the Neapolitan, a broken cadence, a cello with vibrato). A maj7 is one of the most nostalgic chords there is: use it once, next to something that rubs, not as the wallpaper.
+- **"Mysterious", "melancholic"** → **romantic sadness** (maj7 and add9 chords, the Neapolitan, a broken cadence, a cello with vibrato). Melancholy can be the undertone; it should rarely be the surface.
 - **A flat 2nd over a major triad** (Eb and F natural over D major) → **Spanish or Arabic colour** (Phrygian dominant). Use it only if that is the point.
 - **"Epic"** → generic trailer. **"Sad"** → a I–V–vi–IV ballad. **"Mysterious"** → a horror sting.
 

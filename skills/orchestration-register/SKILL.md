@@ -22,8 +22,6 @@ Before writing, give every part a job and a register:
 
 Write one sentence per part before you start ("chelos: pedal de Re y armonía lenta; violas: ostinato 3 contra 4 en Re4–Re5…") and keep it as an annotation. If two parts have the same job and the same register, one is redundant.
 
-**Three independent voices at most.** Listeners lose count at the fourth similar one. Everything else has to fuse with one of the three: same rhythm, or right next to it in register. The six layers above are jobs, not six melodies.
-
 ## 2. Low-interval limits
 
 Below these pitches the interval stops sounding as harmony and becomes a muddy buzz. Lowest comfortable bottom note for each interval (approximate, sounding pitch):
@@ -43,7 +41,6 @@ Below these pitches the interval stops sounding as harmony and becomes a muddy b
 | major 7th | F2 |
 
 - Below C2, write single notes or octaves only.
-- These are the limits where it stops being mud, not where it is clean. For a really clear low end (a bare piano, two voices, an intimate passage) be stricter: octaves in octave 2, fifths from C3, thirds from C4.
 - To keep a dissonance in the bass, open it: the clash survives as a 9th or a 7th an octave up, without the mud.
 - A sustained pedal and a moving bass in the same octave fight. Separate them by an octave or give the pedal to a quieter, darker sound.
 
@@ -72,8 +69,6 @@ Register and pan place a part up and down and left and right; the send to a reve
 
 - Arrangements breathe by adding and removing layers. Plan an arc: which layers enter where, which drop out before the climax so the climax has somewhere to go.
 - Never let all layers enter or leave on the same beat unless that is the effect (a cut, a hit). Stagger entrances and exits by a beat or a bar.
-- **An entrance is heard better than an exit**, and the outer voices better than the inner ones. Bring the important part in from the top or the bottom, and alone. If an exit must be felt, take away the bass or the melody: nobody misses an inner voice.
-- Fewer voices read as lonelier. Alone and high (E5–G6, nothing in the middle) is helpless; middle and legato (G3–A4), a confidence; low and single (E2–E3), a threat; both extremes without a centre, emptiness.
 - One sustained carpet (pad, organ, long strings) under the whole piece removes contrast. Let it come and go.
 
 ## 6. Instruments: comfortable ranges (sounding pitch)
