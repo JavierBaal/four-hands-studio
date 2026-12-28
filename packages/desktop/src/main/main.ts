@@ -503,6 +503,9 @@ function pluginInserts(song: Song): Array<{ id: string; plugin: string }> {
 /** The plugins this engine holds with what the song had in them: only those are saved back. */
 const loadedPlugins = new LoadedPlugins();
 
+/** Goes up with every song opened: an instrument asked for by the last one gets nothing of this one. */
+let songsOpened = 0;
+
 /** F2.2 part C: the plugin effects the engine holds and where, each with what it has in this song. */
 const insertChains = new InsertChains({
   request: (m) => engineHost().request(m),
@@ -582,6 +585,7 @@ function sessionOptions(): SessionOptions {
     },
     onReload: () => {
       insertChains.songChanged();
+      songsOpened++;
       win?.webContents.send(CH.reload);
       // As it opens, so the first tempo or key said in it counts as a change.
       if (songs) clipMemory.look(songs.document.song, songs.document);
@@ -1287,11 +1291,13 @@ function registerIpc(): void {
     const started = Date.now();
     // Until the plugin holds what the song had, its state is not read back (loaded-plugins.ts).
     loadedPlugins.slotGone(Number(slot));
+    const song = songsOpened;
     try {
       const generation = engineHost().current.generation;
       const reply = await engineHost().request({ type: "load", slot: Number(slot), id: String(id) });
       // `kept`: plugins out of the song still in memory, because destroying them crashes (docs/audio-engine.md, 3).
       appendLog({ type: "engine_loaded", slot, plugin: reply.name, ms: Date.now() - started, ...(reply.kept ? { kept: reply.kept } : {}) });
+      if (song !== songsOpened) return { ok: false, error: "Another song was opened" };
       // F2.1: what the plugin had loaded in this song comes back (Kontakt's instrument).
       const state = typeof trackId === "string" ? songs?.pluginState(trackId, String(id)) : null;
       if (state) {
@@ -1299,7 +1305,7 @@ function registerIpc(): void {
         const set = await engineHost().request({ type: "setState", slot: Number(slot), data: state });
         appendLog({ type: "engine_state_restored", slot, plugin: reply.name, bytes: Math.round((state.length * 3) / 4), ok: !!set.ok, ms: Date.now() - t0 });
         // A state that did not go back in stays the song's: never replaced by the plugin's empty one.
-        if (set.ok) loadedPlugins.slotReady(Number(slot), String(id), generation);
+        if (set.ok && song === songsOpened) loadedPlugins.slotReady(Number(slot), String(id), generation);
       } else loadedPlugins.slotReady(Number(slot), String(id), generation);
       return { ok: true, name: String(reply.name ?? "") };
     } catch (error) {
