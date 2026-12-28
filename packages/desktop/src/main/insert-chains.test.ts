@@ -6,6 +6,7 @@ import { LoadedPlugins } from "./loaded-plugins.js";
 function setup() {
   const chains = new Map<number, Map<string, string>>();
   const song = new Map<string, string>();
+  const params: Record<string, Record<string, number>> = {};
   const find = (id: string) => [...chains.values()].find((c) => c.has(id));
   let generation = 1;
   const request = async (m: { type: string; [k: string]: unknown }): Promise<Record<string, unknown>> => {
@@ -20,11 +21,16 @@ function setup() {
     const chain = find(String(m.id));
     if (m.type === "getInsertState") return { data: chain?.get(String(m.id)) ?? "" };
     if (m.type === "setInsertState") return { ok: !!chain && !!chain.set(String(m.id), String(m.data)) };
+    if (m.type === "setParam") {
+      const at = chain?.get(String(m.id));
+      if (at !== undefined) chain!.set(String(m.id), `${at} ${m.index}=${m.value}`);
+      return { ok: at !== undefined };
+    }
     throw new Error(m.type);
   };
   const loaded = new LoadedPlugins();
-  const all = new InsertChains({ request, generation: () => generation, state: (id) => song.get(id) ?? null, keep: (id, _p, data) => void song.set(id, data), log: () => {}, loaded });
-  return { all, chains, song, find, loaded, restart: () => (chains.clear(), generation++) };
+  const all = new InsertChains({ request, generation: () => generation, state: (id) => song.get(id) ?? null, params: (id) => params[id] ?? {}, keep: (id, _p, data) => void song.set(id, data), log: () => {}, loaded });
+  return { all, chains, song, params, find, loaded, restart: () => (chains.clear(), generation++) };
 }
 const fx = (id: string, plugin = "saturn"): ChainLink => ({ id, kind: "plugin", plugin });
 
@@ -72,6 +78,24 @@ describe("what a plugin effect has inside, wherever it goes", () => {
     await e.all.apply(0, [fx("x1")]);
     expect(e.song.get("x1")).toBe("of the second song");
     expect(e.chains.get(0)!.get("x1")).toBe("of the second song");
+  });
+
+  it("one with no state gets what the AI set in it, once it is loaded; one with state keeps its own", async () => {
+    const e = setup();
+    e.params.x1 = { 3: 0.5 };
+    e.params.x2 = { 3: 0.5 };
+    e.song.set("x2", "moved by hand");
+    await e.all.apply(-2, [fx("x1"), fx("x2")]);
+    expect(e.find("x1")!.get("x1")).toBe("factory 3=0.5");
+    expect(e.find("x2")!.get("x2")).toBe("moved by hand");
+  });
+
+  it("a parameter waits for the chains asked for before it", async () => {
+    const e = setup();
+    const loading = e.all.apply(-2, [fx("x1")]);
+    await e.all.setParam("x1", 3, 0.5);
+    await loading;
+    expect(e.find("x1")!.get("x1")).toBe("factory 3=0.5");
   });
 
   it("a restarted engine gets them again; one that does not load is not asked", async () => {
