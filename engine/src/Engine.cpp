@@ -914,7 +914,7 @@ void Engine::process (float* const* outputs, int numOutputs, int numSamples)
     if (auto* mc = chains[(size_t) kMasterChain].get(); mc != nullptr && ! mc->inserts.empty())
         runChain (*mc, master.getWritePointer (0), master.getWritePointer (1), numSamples, comp + (r != nullptr ? r->masterInDelay : 0));
     if (masterLane >= 0)
-        faderAt (master.getWritePointer (0), master.getWritePointer (1), numSamples, start, 1.0, 0.0, masterLane, -1);
+        faderAt (master.getWritePointer (0), master.getWritePointer (1), numSamples, start - lineReach(), 1.0, 0.0, masterLane, -1);
     else if (const auto mg = (float) masterGain.load(); mg != 1.0f)
     {
         juce::FloatVectorOperations::multiply (master.getWritePointer (0), mg, numSamples);
@@ -941,7 +941,7 @@ void Engine::process (float* const* outputs, int numOutputs, int numSamples)
     if (referenceOn.load() && ! exportActive.load())
         playReference (outputs, numOutputs, numSamples);
     if (! lanes.empty())
-        pruneLanes (end);
+        pruneLanes (end - lineReach());
     position.store (end);
 }
 
@@ -1106,7 +1106,7 @@ void Engine::mixLegacy (int inUse, int numSamples)
             meters[(size_t) ch].add (L, R, numSamples);
             continue;
         }
-        faderAt (L, R, numSamples, position.load(), p.gain, p.pan, stripGainLane[(size_t) ch], stripPanLane[(size_t) ch]);
+        faderAt (L, R, numSamples, position.load() - maxLatency.load(), p.gain, p.pan, stripGainLane[(size_t) ch], stripPanLane[(size_t) ch]);
         meters[(size_t) ch].add (L, R, numSamples);
         master.addFrom (0, 0, L, numSamples);
         master.addFrom (1, 0, R, numSamples);
@@ -1158,7 +1158,8 @@ void Engine::mixRouted (Routing& r, int inUse, int numSamples)
             meters[(size_t) ch].add (L, R, numSamples);
             continue;
         }
-        const auto start = position.load();
+        // The lines fall on the sound: every strip has waited for the slowest by now.
+        const auto start = position.load() - maxLatency.load();
         auto sendTo = [&] (int bus, float level) {
             if (const int lane = sendLanes.empty() ? -1 : sendLane (ch, bus); lane >= 0)
                 addRamped (busBuffers.getWritePointer (2 * bus), busBuffers.getWritePointer (2 * bus + 1), L, R, numSamples, start, lane);
@@ -1284,7 +1285,8 @@ void Engine::busLevelRest (Routing& r, int level, int numSamples)
             busMeters[(size_t) b].add (L, R, numSamples);
             continue;
         }
-        const auto start = position.load();
+        const auto* own = chains[(size_t) (kBusChain + b)].get();
+        const auto start = position.load() - maxLatency.load() - r.busInDelay[(size_t) b] - (own != nullptr ? own->latency : 0);
         auto edge = [&] (Edge& e) {
             float* eL = edgeBuffer.getWritePointer (0);
             float* eR = edgeBuffer.getWritePointer (1);
@@ -1547,6 +1549,12 @@ void Engine::pruneLanes (juce::int64 sample)
         if (past - lane.points.begin() > 1)
             lane.points.erase (lane.points.begin(), past - 1);
     }
+}
+
+int Engine::lineReach() const
+{
+    const auto* mc = chains[(size_t) kMasterChain].get();
+    return maxLatency.load() + (routing != nullptr ? routing->masterInDelay : 0) + (mc != nullptr ? mc->latency : 0);
 }
 
 int Engine::sendLane (int strip, int bus) const
@@ -2376,6 +2384,31 @@ void Engine::busChainJob (void* context, int index, int worker)
         e.runChain (*chain, ptrs[2 * b], ptrs[2 * b + 1], e.jobSamples, e.maxLatency.load() + e.routing->busInDelay[(size_t) b], worker);
 }
 
+namespace
+{
+/** Where the song is for a sound that comes `late` samples after what the instruments play now. */
+juce::AudioPlayHead::PositionInfo placeOf (juce::AudioPlayHead::PositionInfo info, int late, double rate)
+{
+    if (late == 0 || ! info.getIsPlaying())
+        return info;
+    const double seconds = late / rate;
+    const double ppq = info.getPpqPosition().orFallback (0.0) - seconds * info.getBpm().orFallback (120.0) / 60.0;
+    info.setPpqPosition (ppq);
+    if (const auto bar = info.getPpqPositionOfLastBarStart(); bar.hasValue())
+    {
+        const auto meter = info.getTimeSignature().orFallback (juce::AudioPlayHead::TimeSignature { 4, 4 });
+        const double length = meter.numerator * 4.0 / juce::jmax (1, meter.denominator);
+        double start = *bar;
+        while (ppq < start && length > 0)
+            start -= length;
+        info.setPpqPositionOfLastBarStart (start);
+    }
+    info.setTimeInSeconds (info.getTimeInSeconds().orFallback (0.0) - seconds);
+    info.setTimeInSamples (info.getTimeInSamples().orFallback (0) - late);
+    return info;
+}
+} // namespace
+
 void Engine::runChain (Chain& chain, float* L, float* R, int n, int before, int worker)
 {
     auto& scratch = scratches[(size_t) worker];
@@ -2421,7 +2454,7 @@ void Engine::runChain (Chain& chain, float* L, float* R, int n, int before, int 
                 x->own->process (L, R, n, off);
                 continue;
             }
-            const auto start = position.load();
+            const auto start = here.sample; // the lines fall on the sound that gets here, as the curves
             for (int i = 0; i < n; i += kAutoStep)
             {
                 const int m = juce::jmin (kAutoStep, n - i);
@@ -2452,8 +2485,9 @@ void Engine::runChain (Chain& chain, float* L, float* R, int n, int before, int 
             buffer.copyFrom (1, 0, R, n);
         }
         noMidi.clear();
+        x->place.info = placeOf (transport.info, (int) (position.load() - here.sample), sampleRate);
         if (! paramLanes.empty())
-            applyPluginLanes (*plugin, x->id, -1, position.load());
+            applyPluginLanes (*plugin, x->id, -1, here.sample);
         if (off)
             plugin->processBlockBypassed (buffer, noMidi);
         else
@@ -2495,7 +2529,7 @@ std::vector<std::pair<juce::String, juce::String>> Engine::setChain (int strip, 
             if (spec.kind == "plugin")
             {
                 juce::PluginDescription description;
-                bool found = false;
+                bool found = makePlugin != nullptr;
                 for (const auto& d : knownPlugins.getTypes())
                     if (! found && d.createIdentifierString() == spec.pluginId)
                     {
@@ -2508,14 +2542,14 @@ std::vector<std::pair<juce::String, juce::String>> Engine::setChain (int strip, 
                     continue;
                 }
                 juce::String error;
-                x->plugin = formatManager.createPluginInstance (description, sampleRate, blockSize, error);
+                x->plugin = makePlugin != nullptr ? makePlugin (spec.pluginId) : formatManager.createPluginInstance (description, sampleRate, blockSize, error);
                 if (x->plugin == nullptr)
                 {
                     problems.push_back ({ spec.id, error.isNotEmpty() ? error : "The plugin could not be created" });
                     continue;
                 }
                 x->plugin->enableAllBuses();
-                x->plugin->setPlayHead (&transport);
+                x->plugin->setPlayHead (&x->place);
                 x->plugin->prepareToPlay (sampleRate, blockSize);
             }
             else

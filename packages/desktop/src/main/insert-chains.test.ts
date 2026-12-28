@@ -98,6 +98,23 @@ describe("what a plugin effect has inside, wherever it goes", () => {
     expect(e.find("x1")!.get("x1")).toBe("factory 3=0.5");
   });
 
+  it("another song while the last one was still loading: what waited is dropped, and nothing of it reaches the new one", async () => {
+    const e = setup();
+    e.song.set("x1", "of the first song");
+    const old = [e.all.apply(0, [fx("x1")]), e.all.apply(1, [fx("x2")]), e.all.setParam("x2", 3, 0.5)];
+    await Promise.resolve();
+    await Promise.resolve();
+    e.all.songChanged();
+    e.song.set("x1", "of the second song");
+    // The window empties the last song's chains and sends the new one's.
+    await Promise.all([...old, e.all.apply(0, []), e.all.apply(1, [])]);
+    expect(e.chains.get(1)!.size).toBe(0);
+    expect(e.song.get("x1")).toBe("of the second song");
+    await e.all.apply(0, [fx("x1")]);
+    expect(e.chains.get(0)!.get("x1")).toBe("of the second song");
+    expect(e.song.has("x2")).toBe(false);
+  });
+
   it("a restarted engine gets them again; one that does not load is not asked", async () => {
     const e = setup();
     e.song.set("x1", "warm");

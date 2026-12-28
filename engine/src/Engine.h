@@ -39,19 +39,6 @@ constexpr int kBuses = 128;
 constexpr int kSoundsSlot = kSlots;
 constexpr int kAllSlots = kSlots + 1;
 
-
-/**
- * Where the song is, for the hosted plugins (04/11/2026: Ozone's assistant listens only while
- * the host plays; synced delays and arpeggiators follow the tempo). Four Hands sends points with the
- * notes; between them the engine moves on at their tempo. Read by plugins on the audio thread.
- */
-class Transport final : public juce::AudioPlayHead
-{
-public:
-    juce::Optional<PositionInfo> getPosition() const override { return info; }
-    PositionInfo info;
-};
-
 class Engine : public juce::AudioIODeviceCallback, private juce::ChangeListener, private juce::Timer
 {
 public:
@@ -240,6 +227,8 @@ public:
      * load is left out of the chain). Message thread.
      */
     std::vector<std::pair<juce::String, juce::String>> setChain (int strip, const std::vector<InsertSpec>& specs);
+    /** Tests: makes the plugin effects itself, from their plugin id, instead of loading them. */
+    std::function<std::unique_ptr<juce::AudioPluginInstance> (const juce::String& pluginId)> makePlugin;
     /** Sum of the chain's latencies, and the latency every track is delayed to (compensation). */
     int chainLatency (int strip) const;
     int compensation() const { return maxLatency.load(); }
@@ -733,6 +722,8 @@ private:
     void freezeLanes (juce::int64 sample);
     /** After a block: points behind `sample` go, but the last of them, the line's anchor. */
     void pruneLanes (juce::int64 sample);
+    /** How late the sound is, in samples, at the last place an automation line is read (the master's fader). */
+    int lineReach() const;
     int sendLane (int strip, int bus) const;
     int busSendLane (int bus, int to) const;
     /** Fader and balance from `start`, following their lanes (if any) in 32-sample steps. */

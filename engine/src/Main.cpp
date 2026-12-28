@@ -24,6 +24,7 @@
 #include "TransitionTest.h"
 #include "KeptPlugins.h"
 #include "OutputFollow.h"
+#include "SongPlaceTest.h"
 #include "ParamText.h"
 #include "ParallelTest.h"
 #include "TruePeak.h"
@@ -1466,6 +1467,8 @@ int selfTest (const juce::String& folder)
         return lat;
     if (const auto out = fh::outputFollowSelfTest(); out != 0)
         return out;
+    if (const auto place = fh::songPlaceSelfTest(); place != 0)
+        return place;
     if (const auto clips = fh::clipSelfTest(); clips != 0)
         return clips;
     if (const auto text = fh::paramTextSelfTest(); text != 0)
@@ -1834,6 +1837,14 @@ public:
             const int tracks = i + 1 < args.size() ? args[i + 1].unquoted().getIntValue() : 16;
             const double burn = i + 2 < args.size() ? args[i + 2].unquoted().getDoubleValue() : 500.0;
             setApplicationReturnValue (fh::parallelBench (tracks > 0 ? tracks : 16, burn > 0 ? burn : 500.0));
+            quit();
+            return;
+        }
+        if (args.contains ("--song-place-test"))
+        {
+            const auto code = fh::songPlaceSelfTest();
+            std::cout << (code == 0 ? "OK" : "FAIL") << std::endl;
+            setApplicationReturnValue (code);
             quit();
             return;
         }

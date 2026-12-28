@@ -38,32 +38,39 @@ export interface ChainReply {
   compensation: number;
 }
 
+const NOTHING: ChainReply = { errors: [], latency: 0, compensation: 0 };
+
 export class InsertChains {
   /** By effect: its plugin and the chain it is in (a strip, -1 the Master, -2 - n bus n). */
   private where = new Map<string, { plugin: string; chain: number }>();
   /** What each chain was last given. */
   private sent = new Map<number, ChainLink[]>();
   private seen = -1;
+  /** Goes up with every song: what was still waiting for the last one is dropped, not loaded. */
+  private song = 0;
   private last: Promise<unknown> = Promise.resolve();
 
   constructor(private readonly host: InsertChainsHost) {}
 
   /** Another song is open: the same ids are other effects, and nothing of the last one is kept in it. */
   songChanged(): void {
+    this.song++;
     this.where.clear();
     this.sent.clear();
     this.host.loaded.insertsGone();
   }
 
   apply(chain: number, links: ChainLink[]): Promise<ChainReply> {
-    const next = this.last.then(() => this.run(chain, links));
+    const song = this.song;
+    const next = this.last.then(() => (song === this.song ? this.run(chain, links) : NOTHING));
     this.last = next.catch(() => {});
     return next;
   }
 
   /** One parameter of a plugin effect, once the chains asked for before it are in the engine. */
   setParam(id: string, index: number, value: number): Promise<void> {
-    const next = this.last.then(async () => void (await this.host.request({ type: "setParam", id, index, value })));
+    const song = this.song;
+    const next = this.last.then(async () => void (song === this.song && (await this.host.request({ type: "setParam", id, index, value }))));
     this.last = next.catch(() => {});
     return next;
   }
@@ -82,6 +89,7 @@ export class InsertChains {
       this.seen = host.generation();
     }
     const generation = this.seen;
+    const song = this.song;
     const started = Date.now();
     const here = new Set(links.map((x) => x.id));
     // Those leaving this chain, and those arriving from another one: what they hold now, first.
@@ -90,7 +98,7 @@ export class InsertChains {
       if (host.loaded.insertHas(id, w.plugin, generation)) {
         try {
           const data = String((await host.request({ type: "getInsertState", id })).data ?? "");
-          if (data && this.where.get(id) === w) host.keep(id, w.plugin, data);
+          if (data && song === this.song && this.where.get(id) === w) host.keep(id, w.plugin, data);
         } catch {
           // Not answered: what the song had stays.
         }
@@ -101,9 +109,12 @@ export class InsertChains {
     // One that comes from another chain leaves it before it arrives here: the engine finds an effect
     // by its id, and with two of them it would give the settings to the one that is going.
     for (const from of new Set(going.map(([, w]) => w.chain).filter((c) => c !== chain))) await this.send(from, (this.sent.get(from) ?? []).filter((x) => !here.has(x.id)));
+    if (song !== this.song) return NOTHING;
     const reply = await this.send(chain, links);
     const errors = Array.isArray(reply.errors) ? (reply.errors as ChainReply["errors"]) : [];
     for (const x of links) {
+      // Another song was opened meanwhile: these are on their way out, and hold nothing of the new one.
+      if (song !== this.song) return NOTHING;
       if (x.kind !== "plugin" || !x.plugin || errors.some((e) => e.id === x.id)) continue;
       if (this.where.get(x.id)?.plugin === x.plugin) continue;
       this.where.set(x.id, { plugin: x.plugin, chain });
@@ -113,11 +124,12 @@ export class InsertChains {
       if (state) {
         const set = await host.request({ type: "setInsertState", id: x.id, data: state });
         host.log({ type: "engine_insert_state_restored", id: x.id, ok: !!set.ok });
+        if (song !== this.song) return NOTHING;
         if (!set.ok) await this.setParams(x.id, x.plugin);
         else host.loaded.insertReady(x.id, x.plugin, generation);
       } else {
         await this.setParams(x.id, x.plugin);
-        host.loaded.insertReady(x.id, x.plugin, generation);
+        if (song === this.song) host.loaded.insertReady(x.id, x.plugin, generation);
       }
     }
     for (const e of errors) host.log({ type: "engine_insert_failed", ...e });
