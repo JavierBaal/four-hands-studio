@@ -7,6 +7,9 @@
  * brought back opened as it comes from the factory, and was saved so. Now it says where each one is:
  * one that leaves its chain is asked for what it holds first, and one that arrives gets it back.
  * One chain at a time: moving an effect is two chains, in either order.
+ *
+ * What the AI set in a plugin (`pluginParams`) goes in here too, and in the same queue: sent on its
+ * own when a song opens, it reached the engine before the plugin was there and was lost.
  */
 import type { LoadedPlugins } from "./loaded-plugins.js";
 
@@ -21,6 +24,8 @@ export interface InsertChainsHost {
   generation: () => number;
   /** What the song keeps for an effect of that plugin. */
   state: (id: string, plugin: string) => string | null;
+  /** What the AI set in it, by parameter: for one that comes with no state (its state already has them). */
+  params: (id: string, plugin: string) => Record<string, number>;
   /** What an effect holds now, before it goes: the song keeps it. */
   keep: (id: string, plugin: string, data: string) => void;
   log: (entry: Record<string, unknown>) => void;
@@ -52,6 +57,13 @@ export class InsertChains {
 
   apply(chain: number, links: ChainLink[]): Promise<ChainReply> {
     const next = this.last.then(() => this.run(chain, links));
+    this.last = next.catch(() => {});
+    return next;
+  }
+
+  /** One parameter of a plugin effect, once the chains asked for before it are in the engine. */
+  setParam(id: string, index: number, value: number): Promise<void> {
+    const next = this.last.then(async () => void (await this.host.request({ type: "setParam", id, index, value })));
     this.last = next.catch(() => {});
     return next;
   }
@@ -101,10 +113,22 @@ export class InsertChains {
       if (state) {
         const set = await host.request({ type: "setInsertState", id: x.id, data: state });
         host.log({ type: "engine_insert_state_restored", id: x.id, ok: !!set.ok });
-        if (set.ok) host.loaded.insertReady(x.id, x.plugin, generation);
-      } else host.loaded.insertReady(x.id, x.plugin, generation);
+        if (!set.ok) await this.setParams(x.id, x.plugin);
+        else host.loaded.insertReady(x.id, x.plugin, generation);
+      } else {
+        await this.setParams(x.id, x.plugin);
+        host.loaded.insertReady(x.id, x.plugin, generation);
+      }
     }
     for (const e of errors) host.log({ type: "engine_insert_failed", ...e });
     return { errors, latency: Number(reply.latency ?? 0), compensation: Number(reply.compensation ?? 0) };
+  }
+
+  private async setParams(id: string, plugin: string): Promise<void> {
+    const params = Object.entries(this.host.params(id, plugin));
+    if (!params.length) return;
+    let ok = 0;
+    for (const [index, value] of params) if ((await this.host.request({ type: "setParam", id, index: Number(index), value })).ok) ok++;
+    this.host.log({ type: "engine_insert_params_restored", id, asked: params.length, ok });
   }
 }

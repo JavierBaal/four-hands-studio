@@ -23,7 +23,7 @@ import { DEMO_FILE, copyDemo } from "./demo.js";
 import { PluginWatch } from "./plugin-watch.js";
 import { InsertChains, type ChainLink } from "./insert-chains.js";
 import { LoadedPlugins } from "./loaded-plugins.js";
-import type { PluginStates, Song } from "@fourhands/core";
+import { type PluginStates, type Song, allInserts } from "@fourhands/core";
 import { SoundLibrary } from "./sound-library.js";
 import { LibraryCatalogFile } from "./library-catalog.js";
 import { EngineHost } from "./engine/host.js";
@@ -495,10 +495,9 @@ async function collectPluginStates(song: Song, slots?: Set<number>, insertIds?: 
   return out;
 }
 
-/** Every plugin effect in the song (tracks and Master), with the plugin it is. */
+/** Every plugin effect in the song (tracks, buses and Master), with the plugin it is. */
 function pluginInserts(song: Song): Array<{ id: string; plugin: string }> {
-  const chains = [song.masterInserts ?? [], ...song.trackOrder.map((t) => song.tracks[t]?.inserts ?? [])];
-  return chains.flat().filter((x) => x.kind === "plugin" && x.plugin).map((x) => ({ id: x.id, plugin: x.plugin!.id }));
+  return allInserts(song).filter((x) => x.kind === "plugin" && x.plugin).map((x) => ({ id: x.id, plugin: x.plugin!.id }));
 }
 
 /** The plugins this engine holds with what the song had in them: only those are saved back. */
@@ -509,6 +508,7 @@ const insertChains = new InsertChains({
   request: (m) => engineHost().request(m),
   generation: () => engineHost().current.generation,
   state: (id, plugin) => songs?.pluginState(id, plugin) ?? null,
+  params: (id, plugin) => (songs && allInserts(songs.snapshot().song).find((x) => x.id === id && x.plugin?.id === plugin)?.pluginParams) || {},
   keep: (id, plugin, data) => songs?.keepPluginState(id, plugin, data),
   log: (entry) => appendLog(entry),
   loaded: loadedPlugins,
@@ -1328,7 +1328,7 @@ function registerIpc(): void {
   // The AI's plugin parameters (and undoing them): the window says which value each must have.
   ipcMain.on(CH.engineSetParam, (_e, id: unknown, index: unknown, value: unknown) => {
     if (!engine || engine.current.state !== "ready") return;
-    void engine.request({ type: "setParam", id: String(id), index: Number(index), value: Number(value) }).catch(() => {});
+    void insertChains.setParam(String(id), Number(index), Number(value)).catch(() => {});
   });
   // F2.2 part C2: how much each compressor or limiter is reducing now (its window's meter).
   ipcMain.handle(CH.engineReductions, async (_e, ids: unknown) => {
@@ -1705,10 +1705,10 @@ app.on("before-quit", (event) => {
   event.preventDefault();
   quitting = true;
   desk?.dispose();
-  // With plugin tracks the song is saved even without changes: what the plugins have loaded goes in
+  // With plugin tracks or effects the song is saved even without changes: what the plugins have loaded goes in
   // (F2.1). Then the engine closes.
   const song = songs.snapshot().song;
-  const plugins = song.trackOrder.some((id) => song.tracks[id]?.output === "plugin");
+  const plugins = song.trackOrder.some((id) => song.tracks[id]?.output === "plugin") || pluginInserts(song).length > 0;
   const saved = plugins && engine?.current.state === "ready" ? songs.saveNow() : songs.flush();
   void Promise.all([saved, aiServer?.stop()]).finally(() => {
     engine?.stop();

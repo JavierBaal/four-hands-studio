@@ -598,12 +598,14 @@ export class AudioLayer {
     }
     // After the chains (the engine loads a new plugin effect before it gets its parameters).
     // The AI's plugin parameters: only the ones that changed, and back to what was there when undone.
+    // One the engine has just been given already has them, in its state or from main (insert-chains.ts):
+    // sending them again would undo what the user moved in its window since.
     const seen = new Set<string>();
     for (const x of allInserts(song)) {
       if (x.kind !== "plugin") continue;
       seen.add(x.id);
       const now = x.pluginParams ?? {};
-      const before = force ? { params: {}, base: {} } : (this.pluginParamsSent.get(x.id) ?? { params: {}, base: {} });
+      const before = (force ? undefined : this.pluginParamsSent.get(x.id)) ?? { params: now, base: {} };
       for (const [k, v] of Object.entries(now)) if (before.params[k] !== v) this.bridge.engineSetParam(x.id, Number(k), v);
       for (const k of Object.keys(before.params)) if (!(k in now)) {
         const was = before.base[k];
