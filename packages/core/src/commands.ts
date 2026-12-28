@@ -214,8 +214,13 @@ function checkColor(color: number): void {
 
 /** The first palette colour no track uses; when all are taken, the least used one. */
 function freeColor(tx: Transaction): number {
+  return nextColor(Object.values(tx.song.tracks));
+}
+
+/** The first colour no track uses, or the least used one. */
+export function nextColor(tracks: Iterable<{ color: number }>): number {
   const count = new Array<number>(TRACK_COLOR_COUNT).fill(0);
-  for (const t of Object.values(tx.song.tracks)) if (t.color >= 0 && t.color < TRACK_COLOR_COUNT) count[t.color]!++;
+  for (const t of tracks) if (t.color >= 0 && t.color < TRACK_COLOR_COUNT) count[t.color]!++;
   let best = 0;
   for (let i = 1; i < TRACK_COLOR_COUNT; i++) if (count[i]! < count[best]!) best = i;
   return best;

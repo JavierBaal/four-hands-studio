@@ -32,6 +32,7 @@ import {
   updateSection,
   updateTrack,
 } from "./commands.js";
+import { type CloneOptions, cloneTrack } from "./clone-track.js";
 import { CommandError, type Transaction } from "./document.js";
 import { type ClipFile, type ClipFit, type ClipShaping, addClips, reverseClips, reversedBefore, setClipFit, setClipShape } from "./audio-clips.js";
 import { type PartChanges, type PartMove, type PartSpec, addPart, duplicateParts, mergeParts, moveParts, removeParts, repeatParts, splitPart, updatePart } from "./parts.js";
@@ -48,6 +49,8 @@ export type CommandData =
   /** `index`: its place in the track order (by default, last), in the same step (A5a: notes under their voice). */
   | { type: "addTrack"; spec: TrackSpec; index?: number }
   | { type: "updateTrack"; id: string; changes: TrackChanges }
+  /** The track again under it, with its instrument, effects and mix (clone-track.ts); `content`: its music too. */
+  | ({ type: "cloneTrack"; id: string } & CloneOptions)
   | { type: "removeTrack"; id: string }
   | { type: "moveTrack"; id: string; index: number }
   | { type: "setPedal"; trackId: string; spans: PedalSpan[] }
@@ -123,6 +126,8 @@ export function runCommand(tx: Transaction, c: CommandData): CommandResult {
     case "updateTrack":
       updateTrack(tx, c.id, c.changes);
       return null;
+    case "cloneTrack":
+      return cloneTrack(tx, c.id, { ...(c.name !== undefined ? { name: c.name } : {}), ...(c.content ? { content: true } : {}) });
     case "removeTrack":
       removeTrack(tx, c.id);
       return null;

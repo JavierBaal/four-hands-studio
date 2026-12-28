@@ -434,6 +434,23 @@ await page.mouse.up();
 await settle();
 s1 = await song();
 check("track reordered", s1.trackOrder.indexOf(added.id) === s1.trackOrder.length - 2, JSON.stringify(s1.trackOrder));
+// 28/12/2026: a track again, from its menu, under it and active; with its notes, and undone in one step.
+{
+  const tracks = () => page.evaluate(() => { const s = window.fhTest.replica.song; return s.trackOrder.map((id) => ({ id, name: s.tracks[id].name, notes: Object.values(s.notes).filter((n) => n.trackId === id).length, active: s.context.activeTrackId === id })); });
+  const was = await tracks();
+  for (const [label, notes] of [["Duplicar pista", 0], ["Duplicar con sus notas", was[0].notes]]) {
+    await page.locator(".thdr").first().click({ button: "right" });
+    await page.getByText(label, { exact: true }).click();
+    await page.waitForTimeout(250);
+    const now = await tracks();
+    check(`«${label}» puts the copy under the track and makes it active`, now.length === was.length + 1 && now[1].name !== was[0].name && now[1].name.startsWith(was[0].name) && now[1].notes === notes && now[1].active, JSON.stringify(now.slice(0, 3)));
+    await page.keyboard.press("Control+z");
+    await page.waitForTimeout(250);
+    check(`«${label}» is one undo step`, (await tracks()).length === was.length);
+  }
+  await page.evaluate((id) => window.fhTest.replica.setContext({ activeTrackId: id }), was.find((t) => t.active)?.id ?? was[0].id);
+  await page.waitForTimeout(150);
+}
 await page.locator(".thdr").first().click({ button: "right" });
 await menuItem("Mezcla…").click();
 check("mixer opens", (await page.locator(".qdialog[role=dialog]").count()) === 1);

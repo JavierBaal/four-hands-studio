@@ -918,6 +918,15 @@ export class SongActions {
     });
   }
 
+  /** The track again under it: its instrument, effects and mix; with `content`, its music too. */
+  async cloneTrack(id: string, content: boolean): Promise<void> {
+    const track = this.song.tracks[id];
+    if (!track) return;
+    const reply = await this.run(this.h(content ? "hTrackCloneFull" : "hTrackClone", { name: track.name }), [{ type: "cloneTrack", id, ...(content ? { content: true } : {}) }]);
+    if (!reply.ok) return this.say(reply.error);
+    void this.replica.setContext({ activeTrackId: reply.results[0] as string, selection: [] });
+  }
+
   renameTrack(id: string, name: string): void {
     const track = this.song.tracks[id];
     const clean = name.trim();
@@ -1638,6 +1647,9 @@ export class SongActions {
       ...sound,
       { label: t("trackMenuColor"), swatch: trackColor(track.color), shortcut: "›", run: () => this.colorMenu(id, x, y) },
       { label: t("trackMenuRename"), run: close(() => this.type({ kind: "trackName", id })) },
+      { separator: true },
+      { label: t("trackMenuClone"), run: close(() => void this.cloneTrack(id, false)) },
+      { label: t(isAudioTrack(track) ? "trackMenuCloneAudio" : "trackMenuCloneFull"), run: close(() => void this.cloneTrack(id, true)) },
       { separator: true },
       { label: t("trackMenuUp"), disabled: i <= 0, run: close(() => this.moveTrack(id, i - 1)) },
       { label: t("trackMenuDown"), disabled: i >= order.length - 1, run: close(() => this.moveTrack(id, i + 1)) },

@@ -287,6 +287,10 @@ export class AudioLayer {
       // Its tracks take their strips again (from their channels); the old ones go back to neutral.
       for (const [, strip] of this.strips.entries()) this.stripReset.push(strip);
       this.strips.clear();
+      // Its effects are others, even with the same ids (a copy of a song): the last ones go first.
+      for (const strip of this.chainsSent.keys()) void this.bridge.engineInserts(strip, []);
+      this.chainsSent.clear();
+      this.pluginParamsSent.clear();
       this.syncStrips();
     });
     void this.bridge.soundPrefs().then((p) => {

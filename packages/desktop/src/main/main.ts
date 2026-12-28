@@ -21,6 +21,7 @@ import { connectClaude, findMcpb } from "./ai/connect.js";
 import { type SessionOptions, SongSession } from "./session.js";
 import { DEMO_FILE, copyDemo } from "./demo.js";
 import { PluginWatch } from "./plugin-watch.js";
+import { InsertChains, type ChainLink } from "./insert-chains.js";
 import { LoadedPlugins } from "./loaded-plugins.js";
 import type { PluginStates, Song } from "@fourhands/core";
 import { SoundLibrary } from "./sound-library.js";
@@ -503,9 +504,15 @@ function pluginInserts(song: Song): Array<{ id: string; plugin: string }> {
 /** The plugins this engine holds with what the song had in them: only those are saved back. */
 const loadedPlugins = new LoadedPlugins();
 
-/** F2.2 part C: plugin effects the engine has loaded in this run (id → plugin), to restore their state once. */
-const insertsLoaded = new Map<string, string>();
-let insertsGeneration = -1;
+/** F2.2 part C: the plugin effects the engine holds and where, each with what it has in this song. */
+const insertChains = new InsertChains({
+  request: (m) => engineHost().request(m),
+  generation: () => engineHost().current.generation,
+  state: (id, plugin) => songs?.pluginState(id, plugin) ?? null,
+  keep: (id, plugin, data) => songs?.keepPluginState(id, plugin, data),
+  log: (entry) => appendLog(entry),
+  loaded: loadedPlugins,
+});
 /** Plugin effects whose window was open at the last look (their state is checked once more after closing). */
 let insertWindowsOpen = new Set<string>();
 
@@ -545,7 +552,10 @@ async function watchPluginStates(): Promise<void> {
 
 function sessionOptions(): SessionOptions {
   return {
-    collectPluginStates,
+    collectPluginStates: (song, trackId) => {
+      const track = trackId === undefined ? undefined : song.tracks[trackId];
+      return track ? collectPluginStates(song, new Set([stripOfTrack(track)]), new Set((track.inserts ?? []).map((x) => x.id))) : collectPluginStates(song);
+    },
     onPluginStatesDropped: (error) => appendLog({ type: "plugin_states_dropped", error }),
     songsDir: songsDir(),
     backupsDir: path.join(dataDir(), "copias"),
@@ -571,6 +581,7 @@ function sessionOptions(): SessionOptions {
       if (f.error) appendLog({ type: "save_failed", error: f.error, path: f.path });
     },
     onReload: () => {
+      insertChains.songChanged();
       win?.webContents.send(CH.reload);
       // As it opens, so the first tempo or key said in it counts as a change.
       if (songs) clipMemory.look(songs.document.song, songs.document);
@@ -1206,7 +1217,11 @@ function registerIpc(): void {
     arch: process.arch,
   }));
   ipcMain.handle(CH.snapshot, () => songs!.snapshot());
-  ipcMain.handle(CH.request, (_e, request: Request) => songs!.handle(request));
+  ipcMain.handle(CH.request, async (_e, request: Request) => {
+    // Cloning a track: its plugins say what they hold first, for the clone to start with it.
+    if (request.type === "run") for (const c of request.commands) if (c.type === "cloneTrack") await songs!.readPluginStates(c.id);
+    return songs!.handle(request);
+  });
   ipcMain.handle(CH.soundFont, async () => {
     if (!soundFontPath) return null;
     const buf = await fs.promises.readFile(soundFontPath);
@@ -1304,32 +1319,8 @@ function registerIpc(): void {
   // what they had in this song.
   ipcMain.handle(CH.engineInserts, async (_e, strip: unknown, chain: unknown) => {
     if (!engine || engine.current.state !== "ready" || !Array.isArray(chain)) return { ok: false, errors: [] };
-    if (engine.current.generation !== insertsGeneration) {
-      insertsLoaded.clear();
-      insertsGeneration = engine.current.generation;
-    }
-    const started = Date.now();
     try {
-      const links = chain as Array<{ id: string; kind: string; plugin?: string }>;
-      // Parte D: -2 - n is bus n's chain (shared/mix.ts, busChainKey).
-      const key = Number(strip);
-      const reply = await engine.request(key <= -2 ? { type: "inserts", bus: -2 - key, chain: links } : { type: "inserts", strip: key, chain: links });
-      const errors = Array.isArray(reply.errors) ? (reply.errors as Array<{ id: string; error: string }>) : [];
-      for (const x of links) {
-        if (x.kind !== "plugin" || !x.plugin || errors.some((e) => e.id === x.id)) continue;
-        if (insertsLoaded.get(x.id) === x.plugin) continue;
-        insertsLoaded.set(x.id, x.plugin);
-        loadedPlugins.insertGone(x.id);
-        appendLog({ type: "engine_insert_loaded", id: x.id, plugin: x.plugin, ms: Date.now() - started });
-        const state = songs?.pluginState(x.id, x.plugin);
-        if (state) {
-          const set = await engine.request({ type: "setInsertState", id: x.id, data: state });
-          appendLog({ type: "engine_insert_state_restored", id: x.id, ok: !!set.ok });
-          if (set.ok) loadedPlugins.insertReady(x.id, x.plugin, insertsGeneration);
-        } else loadedPlugins.insertReady(x.id, x.plugin, insertsGeneration);
-      }
-      for (const e of errors) appendLog({ type: "engine_insert_failed", ...e });
-      return { ok: true, errors, latency: Number(reply.latency ?? 0), compensation: Number(reply.compensation ?? 0) };
+      return { ok: true, ...(await insertChains.apply(Number(strip), chain as ChainLink[])) };
     } catch (error) {
       return { ok: false, errors: [{ id: "", error: (error as Error).message }] };
     }

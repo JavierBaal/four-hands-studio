@@ -132,7 +132,9 @@ Parts are the phrases the user moves, splits and copies in the arrangement (`EST
 - **What travels with a part:** its notes (moved, or copied as the copier's), the sustain pedal spans that start in it and its expression and modulation points.
 - **Splitting cuts no note:** a note that crosses the cut stays whole in the part where it starts. **An edge never passes the part's notes** (the start stops at the first note, the end at the last note's start), so what sounds is always what is in the song: there are no hidden notes.
 - **Songs from before parts** get them when a document opens them (`ensureParts`): one per section where a track has notes, named after the section, as the arrangement's colour blocks were drawn; a MIDI file the same. The file stores them in an optional field and keeps format 2, so a version from before parts still opens the song (it drops them, and they come back from the sections).
-- **The AI** sees each track's parts in `get_song_overview` and the ones the user selected in `get_user_context` ([mcp.md](mcp.md)); it keeps writing notes, and the parts wrap them.
+- **The AI** sees each track's parts in `get_song_overview` and the ones the user selected in `get_user_context` ([mcp.md](mcp.md)); it keeps writing notes, and the parts wrap them. Since 28/12/2026 it moves, copies, splits and removes them too (`move_parts`, `split_part`, `remove_parts`), with one rule of its own: it never covers what is where a part lands unless it asks to.
+
+**Cloning a track** (`clone-track.ts`, 28/12/2026). The track again under it: instrument, effects, mix, output, sends and library card, with ids of its own; `content` brings its parts, notes, clips, pedal, curves and automation, whose lanes go to the copied effects. What the plugins hold inside is not in the song, so the session copies it (`trackCloned`), after asking the engine for it as it is now (`readPluginStates`). What a plugin that left the song held is kept while the song is open (`partedStates`), for undo to bring it back.
 
 ### 4.5 Audio tracks
 

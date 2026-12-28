@@ -11,6 +11,10 @@ const NEED_INTERVENTION = [
   "automate",
   "remove_effect",
   "add_bus",
+  "duplicate_track",
+  "move_parts",
+  "split_part",
+  "remove_parts",
   "remove_bus",
   "move_effect",
   "end_intervention",
@@ -53,9 +57,9 @@ describe("tool definitions", () => {
   });
 
   // The annotations decide the permission group the user sees.
-  it("reading tools are read-only, the rest are writes, and only deleting notes, tracks, annotations, buses or effects is destructive", () => {
+  it("reading tools are read-only, the rest are writes, and only deleting notes, parts, tracks, annotations, buses or effects is destructive", () => {
     expect(TOOLS.filter((t) => t.annotations.readOnlyHint).map((t) => t.name).sort()).toEqual([...READ_ONLY].sort());
-    expect(TOOLS.filter((t) => t.annotations.destructiveHint).map((t) => t.name)).toEqual(["delete_notes", "remove_bus", "remove_effect", "remove_track", "remove_annotations"]);
+    expect(TOOLS.filter((t) => t.annotations.destructiveHint).map((t) => t.name)).toEqual(["delete_notes", "remove_bus", "remove_effect", "remove_parts", "remove_track", "remove_annotations"]);
   });
 
   it("every write tool needs an intervention", () => {

@@ -184,6 +184,10 @@ All need `intervention_id`.
 | Tool | What it does |
 |---|---|
 | `add_track` / `update_track` | Creates a track, or changes its name, instrument, sound (built-in, a user bank, `plugin / <name>` or, tools version 39, 24/12/2026, `Transitions`: Four Hands' own kit of risers, impacts and sweeps; docs/audio-engine.md, 20.2), volume, pan, mute or colour |
+| `duplicate_track` | The track again under it (tools version 43, 28/12/2026): its instrument and its effects with what they hold, its mix, output, sends and library card; empty, or with its music (`with_content`). As «Duplicar pista» in the track's menu |
+| `move_parts` | Moves or copies phrases and audio clips (tools version 43): `to` or `by`, `to_track`, `copy`, `times`. What they would cover is refused and named, unless `replace`; and even then, never notes the user changed after the revision the AI read |
+| `split_part` | Cuts a phrase or a clip at one or several positions (tools version 43). No note is cut and the sound does not change |
+| `remove_parts` | Removes phrases with their notes, or clips (tools version 43; destructive). The audio file stays |
 | `move_track` | Reorders a track |
 | `remove_track` | Removes a track and its notes (destructive; only when the user asks or agrees) |
 | `set_mix` | Volume, pan, mute, output and sends of several tracks and buses, and the master volume, in one step. On an automated volume or send it moves the whole curve by the difference (ESTUDIO_AUTOMATIZACION.md, A6) and says so; an automated balance is refused (change it with `automate`) |

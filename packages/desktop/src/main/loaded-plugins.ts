@@ -38,6 +38,11 @@ export class LoadedPlugins {
     this.inserts.delete(id);
   }
 
+  /** Another song: none of its effects is loaded yet. */
+  insertsGone(): void {
+    this.inserts.clear();
+  }
+
   insertHas(id: string, plugin: string, generation: number): boolean {
     const s = this.inserts.get(id);
     return !!s && s.plugin === plugin && s.generation === generation;

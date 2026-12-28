@@ -55,7 +55,8 @@ export interface SessionOptions {
    * Tracks it cannot answer for (the engine is off, the plugin is still loading) keep what the
    * file had.
    */
-  collectPluginStates?: (song: Song) => Promise<PluginStates>;
+  /** `trackId`: only that track's instrument and effects (to clone it). */
+  collectPluginStates?: (song: Song, trackId?: string) => Promise<PluginStates>;
   /** The plugin states could not go in the file: the song was saved without them (for the log). */
   onPluginStatesDropped?: (error: string) => void;
 }
@@ -75,6 +76,12 @@ export class SongSession {
   private readonly now: () => number;
   /** What each plugin had loaded, as last read from the file or the engine (F2.1). */
   private pluginStates: PluginStates = {};
+  /**
+   * What the plugins that left the song held (a track or an effect deleted, a clone undone): undo
+   * brings them back with it. Ids are never reused in a song. Until 28/12/2026 the first save after
+   * deleting dropped it. Only while the song is open: a file opens without undo.
+   */
+  private partedStates: PluginStates = {};
 
   private constructor(
     private readonly options: SessionOptions,
@@ -143,6 +150,7 @@ export class SongSession {
     this.timer = null;
     this.doc = doc;
     this.file = file;
+    this.partedStates = {};
     this.dirty = false;
     this.saveError = null;
     this.attach();
@@ -201,6 +209,8 @@ export class SongSession {
       switch (request.type) {
         case "run": {
           const results = this.doc.transact({ actor: USER, label: request.label }, (tx) => runCommands(tx, request.commands));
+          // Before the window, which has the patch already, asks the engine for the clone's plugins.
+          for (const [i, c] of request.commands.entries()) if (c.type === "cloneTrack") this.trackCloned(c.id, results[i] as string);
           return { ok: true, results };
         }
         case "undo":
@@ -288,8 +298,39 @@ export class SongSession {
 
   /** The state of a track's plugin kept with the song, if it is that plugin's (F2.1). */
   pluginState(trackId: string, pluginId: string): string | null {
-    const s = this.pluginStates[trackId];
-    return s && s.id === pluginId ? s.data : null;
+    for (const s of [this.pluginStates[trackId], this.partedStates[trackId]]) if (s && s.id === pluginId) return s.data;
+    return null;
+  }
+
+  /** What a plugin holds as it leaves its place (an effect dragged to another channel or deleted). */
+  keepPluginState(key: string, pluginId: string, data: string): void {
+    this.pluginStates[key] = { id: pluginId, data };
+  }
+
+  /**
+   * Asks a track's plugins what they hold now, for a clone of it to get the same: what was turned in
+   * their windows since the last save counts too. Call it before `cloneTrack`.
+   */
+  async readPluginStates(trackId: string): Promise<void> {
+    const doc = this.doc;
+    try {
+      const fresh = await this.options.collectPluginStates?.(doc.song, trackId);
+      if (fresh && this.doc === doc) for (const [key, s] of Object.entries(fresh)) if (s.data) this.pluginStates[key] = s;
+    } catch {
+      // The engine did not answer: the clone gets what was last saved.
+    }
+  }
+
+  /** A track was cloned: the clone's instrument and effects start with what the original's hold. */
+  trackCloned(from: string, to: string): void {
+    const { tracks } = this.doc.song;
+    const pairs: Array<[string, string]> = [[from, to]];
+    const copies = tracks[to]?.inserts ?? [];
+    for (const [i, x] of (tracks[from]?.inserts ?? []).entries()) if (copies[i]) pairs.push([x.id, copies[i]!.id]);
+    for (const [a, b] of pairs) {
+      const s = this.pluginStates[a];
+      if (s) this.pluginStates[b] = { ...s };
+    }
   }
 
   /** Something changed inside a plugin (its window): save it with the song soon. */
@@ -314,10 +355,12 @@ export class SongSession {
     for (const x of [...(song.masterInserts ?? []), ...Object.values(song.tracks).flatMap((t) => t.inserts ?? [])]) if (x.kind === "plugin" && x.plugin) owners.push([x.id, x.plugin.id]);
     for (const [key, pluginId] of owners) {
       const now = fresh[key];
-      const before = this.pluginStates[key];
+      const before = [this.pluginStates[key], this.partedStates[key]].find((s) => s?.id === pluginId);
       if (now && now.id === pluginId && now.data) out[key] = now;
-      else if (before && before.id === pluginId) out[key] = before;
+      else if (before) out[key] = before;
+      delete this.partedStates[key];
     }
+    for (const [key, s] of Object.entries(this.pluginStates)) if (!out[key]) this.partedStates[key] = s;
     this.pluginStates = out;
     return out;
   }

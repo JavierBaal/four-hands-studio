@@ -70,6 +70,14 @@ import {
   parseNoteTokens,
   parsePosition,
   parseShift,
+  REPEAT_MAX,
+  cloneTrack,
+  moveParts,
+  partNotes,
+  removeParts,
+  repeatShifts,
+  splitPart,
+  positionText,
   removeSection,
   resolveRange,
   setChord,
@@ -211,6 +219,12 @@ const SNAPSHOTS_MAX = 12;
 /** Calls after which the AI has seen everything that changed. */
 const SEES_EVERYTHING = new Set(["get_changes_since", "get_song_overview"]);
 const RECENT_MAX = 6;
+
+interface NotePlace {
+  start: number;
+  duration: number;
+  trackId: string;
+}
 
 interface Intervention {
   id: string;
@@ -582,6 +596,75 @@ export class AiDesk {
   }
 
   /** Notes chosen by note_ids, or by range (and tracks). */
+  /** A phrase or an audio clip, by id or by a name only it has. */
+  private part(text: string): Part {
+    const all = Object.values(this.song.parts ?? {});
+    const byId = all.find((p) => p.id === text.trim());
+    if (byId) return { ...byId };
+    const found = all.filter((p) => fold(p.name) === fold(text));
+    if (found.length === 1) return { ...found[0]! };
+    if (found.length > 1) throw new MusicError(`'${text}' could be several parts (${found.map((p) => `${p.id} ${spanText(this.song, p.start, p.end)}`).join(", ")}): use the id`);
+    throw new MusicError(`There is no part '${text}'. get_song_overview lists each track's`);
+  }
+
+  private partList(args: Record<string, unknown>): Part[] {
+    const names = args.parts;
+    if (!Array.isArray(names) || !names.length || !names.every((x) => typeof x === "string")) throw new MusicError("'parts' is a list of part ids or names");
+    const parts = names.map((n: string) => this.part(n));
+    return parts.filter((p, i) => parts.findIndex((q) => q.id === p.id) === i);
+  }
+
+  /**
+   * What parts would cover where they land. An AI does not cover music without saying so: refused,
+   * unless it asked to replace; and even then, never what the user changed after it read the song.
+   */
+  private checkLanding(song: Song, ids: readonly string[], ticks: number, tracks: number, copy: boolean, replace: boolean, iv: Intervention, args: Record<string, unknown>): void {
+    const moving = new Set(copy ? [] : ids);
+    const under = new Map<string, Part>();
+    const notes: string[] = [];
+    for (const id of ids) {
+      const p = song.parts![id]!;
+      const track = song.trackOrder[song.trackOrder.indexOf(p.trackId) + tracks];
+      if (track === undefined) throw new MusicError("They do not all fit there: there are not enough tracks below or above");
+      const [from, to] = [p.start + ticks, p.end + ticks];
+      if (from < 0) throw new MusicError(`${p.id} would start before the beginning of the song`);
+      for (const q of Object.values(song.parts!)) {
+        if (q.trackId !== track || moving.has(q.id) || q.end <= from || q.start >= to) continue;
+        under.set(q.id, q);
+        for (const n of partNotes(song, q)) if (n.start >= from && n.start < to) notes.push(n.id);
+      }
+    }
+    if (!under.size) return;
+    if (!replace) throw new MusicError(`There is already something there: ${[...under.values()].map((q) => `${q.id} «${q.name}» in ${song.tracks[q.trackId]!.name}, ${spanText(song, q.start, q.end)}`).join("; ")}. Choose another place, or pass replace true if the user wants it covered. Nothing was changed`);
+    this.guard(iv, notes.filter((n) => this.song.notes[n]), args);
+  }
+
+  /** Where every note is, apart from the song (which changes in place). */
+  private notesNow(): Record<string, NotePlace> {
+    return Object.fromEntries(Object.values(this.song.notes).map((n) => [n.id, { start: n.start, duration: n.duration, trackId: n.trackId }]));
+  }
+
+  /** What an intervention did with parts: the notes that came, went or moved, and where. */
+  private partsWritten(iv: Intervention, before: Record<string, NotePlace>, ids: readonly string[], what: string): void {
+    const now = this.song.notes;
+    const added = Object.keys(now).filter((id) => !before[id]);
+    const removed = Object.keys(before).filter((id) => !now[id]);
+    const changed = Object.keys(now).filter((id) => before[id] && (before[id]!.start !== now[id]!.start || before[id]!.trackId !== now[id]!.trackId));
+    for (const id of ids) {
+      const p = this.song.parts?.[id];
+      if (p) this.span(iv, p.start, p.end, p.trackId);
+    }
+    iv.other.push(what);
+    const old = new Map(removed.map((id) => [id, { start: before[id]!.start, end: before[id]!.start + before[id]!.duration, trackId: before[id]!.trackId }]));
+    this.touched(iv, [...added, ...removed, ...changed], { added: added.length, removed: removed.length, changed: changed.length }, old);
+  }
+
+  /** The parts as they are now, for the answer. */
+  private partsNow(ids: readonly string[]): string {
+    const list = ids.map((id) => this.song.parts?.[id]).filter((p): p is Part => !!p);
+    return list.slice(0, 24).map((p) => `${p.id} «${p.name}» in ${this.song.tracks[p.trackId]!.name}, ${positionText(this.song.meter, p.start)}–${positionText(this.song.meter, p.end)}`).join("; ") + (list.length > 24 ? ` and ${list.length - 24} more` : "");
+  }
+
   private targets(args: Record<string, unknown>): string[] {
     const ids = this.strings(args, "note_ids");
     if (ids && ids.length) {
@@ -1720,6 +1803,76 @@ export class AiDesk {
       return `Chain of ${this.chainName(target)}: ${chainText(chainOf(this.song, target))}\n${this.rev()}`;
     },
 
+    // Phase 3 of the parts and A3 of the audio (ESTUDIO_EDICION_ARREGLO.md, ESTUDIO_PISTAS_AUDIO.md).
+    move_parts: (conn, args) => {
+      const iv = this.intervention(conn, args);
+      const parts = this.partList(args);
+      const { meter, trackOrder } = this.song;
+      const copy = args.copy === true;
+      const times = Math.round(this.num(args, "times") ?? 1);
+      if (!(times >= 1 && times <= REPEAT_MAX)) throw new MusicError(`times goes from 1 to ${REPEAT_MAX}`);
+      if (times > 1 && !copy) throw new MusicError("times repeats a copy: pass copy true");
+      const toText = this.str(args, "to", false);
+      const byText = this.str(args, "by", false);
+      if (toText && byText) throw new MusicError("Say where with 'to' or with 'by', not both");
+      const toTrack = this.str(args, "to_track", false);
+      const first = Math.min(...parts.map((p) => p.start));
+      const last = Math.max(...parts.map((p) => p.end));
+      let ticks = toText ? parsePosition(meter, toText.trim()).tick - first : byText ? parseShift(meter, byText) : 0;
+      const top = Math.min(...parts.map((p) => trackOrder.indexOf(p.trackId)));
+      const tracks = toTrack ? trackOrder.indexOf(this.track(toTrack)) - top : 0;
+      if (!toText && !byText && !toTrack) {
+        if (!copy) throw new MusicError("Say where they go: 'to', 'by' or 'to_track'");
+        ticks = last - first;
+      }
+      if (ticks === 0 && tracks === 0) throw new MusicError("They are already there: say another place");
+      const replace = args.replace === true;
+      const ids = parts.map((p) => p.id);
+      if (!copy) this.guard(iv, ids.flatMap((id) => partNotes(this.song, this.song.parts![id]!).map((n) => n.id)), args);
+      const before = this.notesNow();
+      const done = this.write(iv, (tx) => {
+        const put = (from: string[], shift: number, down: number): string[] => {
+          this.checkLanding(tx.song, from, shift, down, copy, replace, iv, args);
+          return moveParts(tx, from, { ticks: shift, tracks: down, ...(copy ? { copy: true } : {}) });
+        };
+        const out = put(ids, ticks, tracks);
+        // Each repetition right after the one before, from the first copy.
+        for (const shift of times > 1 ? repeatShifts(tx.song, out, times - 1) : []) out.push(...put(out.slice(0, ids.length), shift, 0));
+        return out;
+      });
+      this.partsWritten(iv, before, done, `${plural(ids.length, "part")} ${copy ? "copied" : "moved"}`);
+      return `${copy ? "Copied" : "Moved"} ${plural(ids.length, "part")}${times > 1 ? `, ${times} times` : ""}: ${this.partsNow(done)}. ${this.rev()}`;
+    },
+
+    split_part: (conn, args) => {
+      const iv = this.intervention(conn, args);
+      const part = this.part(this.str(args, "part")!);
+      const at = args.at;
+      if (!Array.isArray(at) || !at.length || !at.every((x) => typeof x === "string")) throw new MusicError("'at' is a list of positions, e.g. ['17.1']");
+      const cuts = [...new Set(at.map((x: string) => parsePosition(this.song.meter, x.trim()).tick))].sort((a, b) => a - b);
+      const outside = cuts.find((t) => t <= part.start || t >= part.end);
+      if (outside !== undefined) throw new MusicError(`${at[at.findIndex((x: string) => parsePosition(this.song.meter, x.trim()).tick === outside)]} is not inside ${part.id} «${part.name}» (${spanText(this.song, part.start, part.end)}): nothing was cut`);
+      const pieces = this.write(iv, (tx) => {
+        const out = [part.id];
+        for (const t of cuts) out.push(splitPart(tx, out.at(-1)!, t));
+        return out;
+      });
+      this.partsWritten(iv, this.notesNow(), pieces, `«${part.name}» split in ${pieces.length}`);
+      return `Split in ${pieces.length}: ${this.partsNow(pieces)}. What sounds is the same. ${this.rev()}`;
+    },
+
+    remove_parts: (conn, args) => {
+      const iv = this.intervention(conn, args);
+      const parts = this.partList(args);
+      this.guard(iv, parts.flatMap((p) => partNotes(this.song, p).map((n) => n.id)), args);
+      const gone = this.partsNow(parts.map((p) => p.id));
+      const before = this.notesNow();
+      for (const p of parts) this.span(iv, p.start, p.end, p.trackId);
+      this.write(iv, (tx) => removeParts(tx, parts.map((p) => p.id)));
+      this.partsWritten(iv, before, [], `${plural(parts.length, "part")} removed`);
+      return `Removed ${plural(parts.length, "part")}: ${gone}. The user can undo it. ${this.rev()}`;
+    },
+
     move_track: (conn, args) => {
       const iv = this.intervention(conn, args);
       const trackId = this.track(this.str(args, "track")!);
@@ -2132,6 +2285,30 @@ export class AiDesk {
       // Stems are WAV at the quality asked for, even when the mix is MP3 only.
       const result = await this.options.exportAudio({ range, wav: format === "mp3" ? null : wav, mp3: format !== "wav", title: this.str(args, "title", false), stems });
       return exportText(result, range, stems ? checkSum(this.song, new Set(stems.keys)) : undefined);
+    },
+
+    // 28/12/2026: a track again, with what its plugins hold (session.ts, trackCloned).
+    duplicate_track: async (conn, args) => {
+      this.intervention(conn, args);
+      const trackId = this.track(this.str(args, "track")!);
+      const document = this.session.document;
+      if (this.song.trackOrder.length >= MAX_TRACKS) throw new MusicError(`The song already has ${MAX_TRACKS} tracks, the most it can have`);
+      const content = args.with_content === true;
+      await this.session.readPluginStates(trackId);
+      if (this.session.document !== document) throw new MusicError("The user opened another song meanwhile");
+      if (!this.song.tracks[trackId]) throw new MusicError("The user deleted that track meanwhile");
+      // Again: it may have closed while the plugins answered.
+      const iv = this.intervention(conn, args);
+      const name = this.str(args, "name", false)?.trim();
+      const from = this.song.tracks[trackId]!.name;
+      const id = this.write(iv, (tx) => cloneTrack(tx, trackId, { ...(name ? { name } : {}), content }));
+      this.session.trackCloned(trackId, id);
+      const notes = Object.values(this.song.notes).filter((n) => n.trackId === id).map((n) => n.id);
+      iv.trackIds.add(id);
+      iv.other.push(`track ${this.song.tracks[id]!.name}, a copy of ${from}`);
+      this.touched(iv, notes, { added: notes.length });
+      const chain = this.song.tracks[id]!.inserts ?? [];
+      return `Track ${id} "${this.song.tracks[id]!.name}" created under ${from}, ${content ? "with its music" : "empty"}${this.song.tracks[id]!.plugin ? `, playing ${this.song.tracks[id]!.plugin!.name} with what the original has in it` : ` · ${describeTrack(this.song, id)}`}${chain.length ? ` · effects: ${chainText(chain)}` : ""}. ${this.rev()}`;
     },
 
     // A4a, A4b, A2: a clip's own tempo and key, whether it follows the song's, its volume and its fades, as in its track's card.
