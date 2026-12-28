@@ -87,6 +87,8 @@ export interface Bridge {
   engineLoad(slot: number, id: string, trackId?: string): Promise<EngineLoadResult>;
   /** Opens the plugin's own window. False if it has none (or is not loaded). */
   engineShow(slot: number): Promise<boolean>;
+  /** Lets go of the instrument in a slot nobody uses any more. */
+  engineUnload(slot: number): void;
   engineMidi(events: EngineMidiEvent[]): void;
   enginePanic(): void;
   /**
@@ -408,6 +410,7 @@ const libraryListeners = new Set<(c: LibraryCatalog) => void>();
       engine.loaded.set(slot, id);
       return { ok: true, name: p.name };
     },
+    engineUnload: () => {},
     engineShow: async (slot) => {
       engine.shown.push(slot);
       return engine.loaded.has(slot);

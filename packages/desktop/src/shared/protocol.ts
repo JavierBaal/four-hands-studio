@@ -229,6 +229,7 @@ export const CH = {
   engineScanning: "fh:engine-scanning",
   engineLoad: "fh:engine-load",
   engineShow: "fh:engine-show",
+  engineUnload: "fh:engine-unload",
   engineMidi: "fh:engine-midi",
   enginePanic: "fh:engine-panic",
   engineSounds: "fh:engine-sounds",

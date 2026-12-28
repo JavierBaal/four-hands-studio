@@ -1307,6 +1307,10 @@ function registerIpc(): void {
       return { ok: false, error: (error as Error).message };
     }
   });
+  ipcMain.on(CH.engineUnload, (_e, slot: unknown) => {
+    loadedPlugins.slotGone(Number(slot));
+    if (engine?.current.state === "ready") void engine.request({ type: "unload", slot: Number(slot) }).then(() => appendLog({ type: "engine_unloaded", slot })).catch(() => {});
+  });
   ipcMain.handle(CH.engineShow, async (_e, slot: unknown) => {
     try {
       pluginWatch.shown(Number(slot), Date.now());

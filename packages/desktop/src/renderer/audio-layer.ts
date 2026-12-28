@@ -140,6 +140,16 @@ export class AudioLayer {
   private routingSent = "";
   private automationSig = "";
   private stripReset: number[] = [];
+  /**
+   * The song that is on its way out: main has opened another and the replica still has this one.
+   * Until the new one is here nothing goes to the engine (28/12/2026: whatever moved in between, the
+   * file's name was enough, loaded the last song's plugins again, in the new song's strips).
+   */
+  private leaving: Song | null = null;
+  /** Goes up with every song opened: what was asked for the last one does not count for this one. */
+  private songEpoch = 0;
+  /** Where the last song's instruments are: the ones the new song does not replace are let go. */
+  private leftSlots = new Set<number>();
   private engineLoading = new Set<string>();
   private engineRefused = new Set<string>();
   pluginProblem: { name: string; error: string } | null = null;
@@ -208,6 +218,9 @@ export class AudioLayer {
     };
     // Resend programs, volume, pan and reverb when a track changes.
     this.replica.subscribe(() => {
+      if (this.leaving === this.replica.song) return;
+      this.leaving = null;
+      this.letGo();
       // Anything new on top of the AI's step: back to the song as it is.
       const last = this.replica.undo.lastAi;
       if (this.before && last?.revision !== this.before.revision) this.resetCompare();
@@ -282,7 +295,13 @@ export class AudioLayer {
     this.bridge.onEnginePlayhead((p) => this.player.enginePlayhead(p));
     // Another song: its plugins load again, each with what it had loaded in that song (F2.1).
     this.bridge.onReload(() => {
+      if (this.player.playing) this.stop();
+      this.leaving = this.replica.song;
+      this.songEpoch++;
+      for (const slot of this.engineLoaded.keys()) this.leftSlots.add(slot);
+      for (const key of this.engineLoading) this.leftSlots.add(Number(key.split(":")[0]));
       this.engineLoaded.clear();
+      this.engineLoading.clear();
       this.engineRefused.clear();
       // Its tracks take their strips again (from their channels); the old ones go back to neutral.
       for (const [, strip] of this.strips.entries()) this.stripReset.push(strip);
@@ -291,7 +310,11 @@ export class AudioLayer {
       for (const strip of this.chainsSent.keys()) void this.bridge.engineInserts(strip, []);
       this.chainsSent.clear();
       this.pluginParamsSent.clear();
-      this.syncStrips();
+      // And everything is new for the engine, even if it looks the same (a copy of the song).
+      this.trackSignature = "";
+      this.mixSignature = "";
+      this.routingSent = "";
+      this.automationSig = "";
     });
     void this.bridge.soundPrefs().then((p) => {
       this.soundPrefs = p;
@@ -411,7 +434,18 @@ export class AudioLayer {
    * plugin here and go back to neutral at the next mix. The song heard may have a track the
    * replica does not (a proposal that adds one).
    */
+  /** Another song is here: the last one's instruments that it does not replace leave the engine. */
+  private letGo(): void {
+    if (!this.leftSlots.size) return;
+    this.syncStrips();
+    const song = this.replica.song;
+    const used = new Set(song.trackOrder.map((id) => song.tracks[id]!).filter((t) => t?.output === "plugin" && t.plugin).map((t) => this.stripOf(t)));
+    for (const slot of this.leftSlots) if (!used.has(slot)) this.bridge.engineUnload(slot);
+    this.leftSlots.clear();
+  }
+
   private syncStrips(): void {
+    if (this.leaving) return;
     const tracks: Track[] = [];
     for (const song of [this.replica.song, this.heard()]) for (const id of song.trackOrder) if (song.tracks[id]) tracks.push(song.tracks[id]!);
     const { freed } = this.strips.sync(tracks);
@@ -516,7 +550,7 @@ export class AudioLayer {
    * and (part D) the buses' faders and the whole routing when it changed.
    */
   private sendMix(): void {
-    if (this.engineStatus.state !== "ready") return;
+    if (this.engineStatus.state !== "ready" || this.leaving) return;
     // The song heard (Con / Sin, a proposal): the AI's mix changes can be compared too.
     const song = this.heard();
     this.syncBuses();
@@ -563,7 +597,7 @@ export class AudioLayer {
    * them, a new engine). From the song heard, so Con / Sin and proposals reach the effects too.
    */
   private syncInserts(force = false): void {
-    if (this.engineStatus.state !== "ready") return;
+    if (this.engineStatus.state !== "ready" || this.leaving) return;
     if (force) this.chainsSent.clear();
     const song = this.heard();
     const want = new Map<number, ReturnType<typeof engineChain>>();
@@ -875,6 +909,7 @@ export class AudioLayer {
   private peakLoading = new Set<string>();
 
   private ensurePlugins(): void {
+    if (this.leaving) return;
     this.ensureClips();
     if (this.engineStatus.state === "missing" || this.engineStatus.state === "starting") return;
     for (const id of this.replica.song.trackOrder) {
@@ -886,7 +921,9 @@ export class AudioLayer {
       if (this.engineLoaded.get(slot) === plugin.id || this.engineLoading.has(key) || this.engineRefused.has(key)) continue;
       this.engineLoading.add(key);
       const generation = this.engineStatus.generation;
+      const epoch = this.songEpoch;
       void this.bridge.engineLoad(slot, plugin.id, id).then((r) => {
+        if (epoch !== this.songEpoch) return;
         this.engineLoading.delete(key);
         if (r.ok) {
           this.engineLoaded.set(slot, plugin.id);
