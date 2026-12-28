@@ -254,6 +254,27 @@ describe("plugin states (F2.1): what Kontakt had loaded comes back with the song
     again.dispose();
   });
 
+  it("keeps the state of the effects in a bus and in the Master too, also when the engine does not answer (28/12/2026)", async () => {
+    const plate = { id: "VST3-Plate-7", name: "Plate" };
+    let engineSays: Record<string, { id: string; data: string }> = {};
+    const s = await SongSession.createNew(options({ collectPluginStates: async () => engineSays }));
+    s.handle({ type: "run", label: "Bus", commands: [{ type: "addBus", spec: { name: "Sala" } }] });
+    const b = s.snapshot().song.busOrder!.at(-1)!;
+    for (const target of [b, "master"]) s.handle({ type: "run", label: "Plate", commands: [{ type: "addInsert", target, spec: { kind: "plugin", plugin: plate } }] });
+    const { song } = s.snapshot();
+    const inBus = song.buses![b]!.inserts!.at(-1)!.id;
+    const inMaster = song.masterInserts!.at(-1)!.id;
+    engineSays = { [inBus]: { id: plate.id, data: b64("long") }, [inMaster]: { id: plate.id, data: b64("short") } };
+    await s.saveNow();
+    engineSays = {};
+    await s.saveNow();
+    const again = await SongSession.open(options(), s.fileState().path);
+    expect(again.pluginState(inBus, plate.id)).toBe(b64("long"));
+    expect(again.pluginState(inMaster, plate.id)).toBe(b64("short"));
+    s.dispose();
+    again.dispose();
+  });
+
   it("keeps a plugin effect's state under its own id, and drops it when the effect goes (F2.2 part C)", async () => {
     const proQ = { id: "VST3-Pro-Q 3-9", name: "Pro-Q 3" };
     let engineSays: Record<string, { id: string; data: string }> = {};

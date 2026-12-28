@@ -27,6 +27,7 @@ import {
   parseSongFile,
   runCommands,
   serializeSong,
+  allInserts,
 } from "@fourhands/core";
 import { type FileState, type PatchMessage, type Reply, type Request, type Snapshot, type UndoState, undoStateOf } from "../shared/protocol.js";
 import { backup, uniquePath, writeAtomic } from "./files.js";
@@ -352,7 +353,7 @@ export class SongSession {
     // while they play the same plugin.
     const owners: Array<[string, string]> = [];
     for (const [trackId, track] of Object.entries(song.tracks)) if (track.plugin) owners.push([trackId, track.plugin.id]);
-    for (const x of [...(song.masterInserts ?? []), ...Object.values(song.tracks).flatMap((t) => t.inserts ?? [])]) if (x.kind === "plugin" && x.plugin) owners.push([x.id, x.plugin.id]);
+    for (const x of allInserts(song)) if (x.kind === "plugin" && x.plugin) owners.push([x.id, x.plugin.id]);
     for (const [key, pluginId] of owners) {
       const now = fresh[key];
       const before = [this.pluginStates[key], this.partedStates[key]].find((s) => s?.id === pluginId);

@@ -23,7 +23,7 @@ import { DEMO_FILE, copyDemo } from "./demo.js";
 import { PluginWatch } from "./plugin-watch.js";
 import { InsertChains, type ChainLink } from "./insert-chains.js";
 import { LoadedPlugins } from "./loaded-plugins.js";
-import type { PluginStates, Song } from "@fourhands/core";
+import { type PluginStates, type Song, allInserts } from "@fourhands/core";
 import { SoundLibrary } from "./sound-library.js";
 import { LibraryCatalogFile } from "./library-catalog.js";
 import { EngineHost } from "./engine/host.js";
@@ -495,10 +495,9 @@ async function collectPluginStates(song: Song, slots?: Set<number>, insertIds?: 
   return out;
 }
 
-/** Every plugin effect in the song (tracks and Master), with the plugin it is. */
+/** Every plugin effect in the song (tracks, buses and Master), with the plugin it is. */
 function pluginInserts(song: Song): Array<{ id: string; plugin: string }> {
-  const chains = [song.masterInserts ?? [], ...song.trackOrder.map((t) => song.tracks[t]?.inserts ?? [])];
-  return chains.flat().filter((x) => x.kind === "plugin" && x.plugin).map((x) => ({ id: x.id, plugin: x.plugin!.id }));
+  return allInserts(song).filter((x) => x.kind === "plugin" && x.plugin).map((x) => ({ id: x.id, plugin: x.plugin!.id }));
 }
 
 /** The plugins this engine holds with what the song had in them: only those are saved back. */
