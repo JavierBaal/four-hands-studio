@@ -144,7 +144,16 @@ describe("mute, solo and the master in the engine (F2.2 part B)", () => {
     expect(report.tracks[0]).toEqual({ track: "Violas", avg: 0.4, max: 0.9 });
     expect(report.tracks[1]).toEqual({ track: "Arpa", avg: 0.05, max: 0.1 });
     expect(report.stages.wait).toEqual({ avg: 0.01, max: 0.05 });
-    expect(report.avgLoad).toBeCloseTo(0.525, 3);
+    expect(report.workSum).toBeCloseTo(0.525, 3);
+  });
+
+  it("says how long the blocks really took apart from the work of all the tracks together", () => {
+    // Three tracks at 60 % of a core each, on several cores: 1.8 of work, blocks at 70 % of their time.
+    const reading = (blocks: number, avgLoad: number, maxLoad: number) =>
+      engineLoad({ blocks, budgetMs: 10, overruns: 0, avgLoad, maxLoad, strips: [0, 1, 2].map((s) => [s, blocks * 6, 7]), wait: [0, 0], sounds: [0, 0], mix: [0, 0], analysis: [0, 0] }).cost!;
+    const report = costReport(addCost(reading(300, 0.7, 0.9), reading(100, 0.3, 0.5)), []);
+    expect(report.workSum).toBeCloseTo(1.8, 3);
+    expect(report.load).toEqual({ avg: 0.6, max: 0.9 });
   });
 
   it("counts the slow blocks the protection absorbed, and how close its buffer came to empty (P2)", () => {

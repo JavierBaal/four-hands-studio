@@ -249,6 +249,8 @@ export interface EngineCost {
   blocks: number;
   budgetMs: number;
   overruns: number;
+  /** How long the blocks really took, as shares of their budget: the sum over the blocks, and the worst. */
+  load: { sum: number; max: number };
   strips: Record<number, { sum: number; max: number }>;
   stages: Record<"wait" | "sounds" | "mix" | "analysis", { sum: number; max: number }>;
   /** Notes that reached the engine after their time (they play at once, out of time). */
@@ -287,6 +289,7 @@ export function engineLoad(stats: Record<string, unknown>): EngineLoad {
       blocks: num(stats.blocks),
       budgetMs: num(stats.budgetMs),
       overruns: num(stats.overruns),
+      load: { sum: load.avgLoad * num(stats.blocks), max: load.maxLoad },
       strips: {},
       stages: { wait: pair(stats.wait), sounds: pair(stats.sounds), mix: pair(stats.mix), analysis: pair(stats.analysis) },
       late: num(stats.late),
@@ -310,6 +313,7 @@ export function addCost(total: EngineCost | null, next: EngineCost): EngineCost 
   const add = (a: { sum: number; max: number } | undefined, b: { sum: number; max: number }) => ({ sum: (a?.sum ?? 0) + b.sum, max: Math.max(a?.max ?? 0, b.max) });
   for (const [k, v] of Object.entries(next.strips)) total.strips[Number(k)] = add(total.strips[Number(k)], v);
   for (const k of STAGES) total.stages[k] = add(total.stages[k], next.stages[k]);
+  total.load = add(total.load, next.load);
   total.blocks += next.blocks;
   total.overruns += next.overruns;
   total.late += next.late;
@@ -331,8 +335,11 @@ export function addCost(total: EngineCost | null, next: EngineCost): EngineCost 
 }
 
 /**
- * What a playback cost, for the log: the average share of the budget, then per track (and the
- * engine's stages) the average and the worst block, as shares of one block's budget (1 = all of it).
+ * What a playback cost, for the log, in shares of one block's budget (1 = all of it). `load` is how
+ * long the blocks really took: near 1, the sound is about to cut. `workSum` adds up the work of every
+ * track and stage as if one core did it all: the tracks share the cores, so it can pass 1 with room to
+ * spare (docs/audio-engine.md, 12). Until 28/12/2026 the log called that sum `avgLoad`. Then, per
+ * track and stage, the average and the worst block.
  */
 export function costReport(cost: EngineCost, tracks: ReadonlyArray<{ name: string; strip: number }>) {
   const share = (ms: number) => Math.round((ms / Math.max(1e-9, cost.budgetMs)) * 1000) / 1000;
@@ -347,7 +354,8 @@ export function costReport(cost: EngineCost, tracks: ReadonlyArray<{ name: strin
     gaps: cost.gaps,
     gapMaxMs: Math.round(cost.gapMax * 10) / 10,
     messageStallMs: Math.round(cost.messageStall),
-    avgLoad: share(total / Math.max(1, cost.blocks)),
+    load: { avg: Math.round((cost.load.sum / Math.max(1, cost.blocks)) * 1000) / 1000, max: Math.round(cost.load.max * 1000) / 1000 },
+    workSum: share(total / Math.max(1, cost.blocks)),
     tracks: Object.entries(cost.strips)
       .map(([k, v]) => ({ track: byStrip.get(Number(k)) ?? `strip ${k}`, avg: avg(v), max: share(v.max) }))
       .sort((a, b) => b.avg - a.avg),
