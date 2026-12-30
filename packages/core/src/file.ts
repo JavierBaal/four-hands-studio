@@ -130,6 +130,7 @@ const track = z.object({
   sound: z.object({ bank: z.string().min(1).max(255), program: int.min(0).max(127), bankMSB: int.min(0).max(127), name: z.string().max(100) }).optional(),
   inserts: z.array(insert).max(64).optional(),
   automation,
+  frozen: z.object({ file: z.string().regex(/^[\w.-]{1,200}$/), seconds: z.number().gt(0).max(24 * 3600), tempo: z.string().max(100000), effects: z.literal(true).optional() }).optional(),
 });
 
 const seconds = z.number().min(0).max(24 * 3600);

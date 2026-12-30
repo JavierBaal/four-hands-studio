@@ -26,6 +26,7 @@
 #include "PluginWindow.h"
 #include "OutputFollow.h"
 #include "SongPlaceTest.h"
+#include "FreezeTest.h"
 #include "ParamText.h"
 #include "ParallelTest.h"
 #include "TruePeak.h"
@@ -1468,6 +1469,8 @@ int selfTest (const juce::String& folder)
         return lat;
     if (const auto out = fh::outputFollowSelfTest(); out != 0)
         return out;
+    if (const auto freeze = fh::freezeSelfTest(); freeze != 0)
+        return freeze;
     if (const auto place = fh::songPlaceSelfTest(); place != 0)
         return place;
     if (const auto clips = fh::clipSelfTest(); clips != 0)

@@ -284,7 +284,9 @@ juce::var Link::handle (const juce::var& m, Connection& from)
                       // FX2: it has the transitions instrument ("load" with "fourhands:transitions").
                       { "transitions", true },
                       // 30/12/2026: a strip over the plugin windows that automates the last control moved ("strips").
-                      { "paramStrip", true } });
+                      { "paramStrip", true },
+                      // 30/12/2026: "export" can write a track's sound before its fader (stems "strip" and "source").
+                      { "freeze", true } });
 
     if (type == "plugins")
         return pluginList();
@@ -970,7 +972,8 @@ juce::var Link::handle (const juce::var& m, Connection& from)
         // "exportProgress" { seconds } a few times a second, then "exportDone" { path, seconds,
         // cancelled, error, lufs, truePeak, stems, sumResidual } with the engine back on the device.
         // `path` may be empty when `stems` ([{ path, kind: "track" | "bus" | "builtIn", index }]) are
-        // wanted alone (docs/audio-engine.md, 10.1).
+        // wanted alone (docs/audio-engine.md, 10.1). The kinds "strip" and "source" are the sound a track
+        // is frozen to, with its effects or without them (docs/audio-engine.md, 17).
         if (! engine.exporting())
             return error ("export", "exportBegin first");
         const auto path = m["path"].toString();
@@ -993,13 +996,13 @@ juce::var Link::handle (const juce::var& m, Connection& from)
                 Engine::StemSpec st;
                 const auto stemPath = item["path"].toString();
                 const auto kind = item["kind"].toString();
-                if (! juce::File::isAbsolutePath (stemPath) || (kind != "track" && kind != "bus" && kind != "builtIn"))
+                if (! juce::File::isAbsolutePath (stemPath) || (kind != "track" && kind != "bus" && kind != "builtIn" && kind != "strip" && kind != "source"))
                 {
                     stemsOk = false;
                     break;
                 }
                 st.file = juce::File (stemPath);
-                st.kind = kind == "track" ? Engine::StemSpec::track : kind == "bus" ? Engine::StemSpec::bus : Engine::StemSpec::builtIn;
+                st.kind = kind == "track" ? Engine::StemSpec::track : kind == "bus" ? Engine::StemSpec::bus : kind == "strip" ? Engine::StemSpec::strip : kind == "source" ? Engine::StemSpec::source : Engine::StemSpec::builtIn;
                 st.index = (int) item.getProperty ("index", 0);
                 spec.stems.push_back (st);
             }

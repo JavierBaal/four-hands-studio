@@ -361,7 +361,12 @@ public:
      */
     struct StemSpec
     {
-        enum Kind { track, bus, builtIn };
+        /**
+         * `strip` and `source` are what a track is frozen to (docs/audio-engine.md, 17): its sound before
+         * the fader, whether it is muted or not, with its effects or straight out of its instrument.
+         * They start with the song: what the plugins' latency adds in front is left out.
+         */
+        enum Kind { track, bus, builtIn, strip, source };
         juce::File file;
         Kind kind = track;
         /** The strip or the bus; unused for builtIn. */
@@ -382,7 +387,7 @@ public:
         double measureFrom = 0;
         /** The song's length; then the tail, until it is silent (below -90 dBFS for half a second) or maxTail. */
         double seconds = 0, maxTail = 10;
-        /** 16 (with TPDF dither) or 24. */
+        /** 16 (with TPDF dither), 24, or 32 (floating point: a sound before its fader may pass 0 dBFS). */
         int bits = 24;
         juce::String title, artist;
     };
@@ -649,12 +654,17 @@ private:
     bool stemsOn = false;
     std::array<int, kStrips> stemOfStrip {};
     std::array<int, kBuses> stemOfBus {};
+    std::array<int, kStrips> stemBeforeFader {}, stemOfSource {};
+    /** For the stems that have one of their own (what a frozen track is made of): their delay, or -1. */
+    std::vector<int> stemDelay;
     int stemBuiltIn = -1;
     /** Two channels per stem, then the master's input, then the built-in sounds' own effects and a scratch pair. */
     juce::AudioBuffer<float> stemBuffers;
     std::vector<DelayLine> stemLines;
     std::vector<int> stemBus;
     int stemCount = 0;
+    bool stemIsSource (int stem) const { return ! stemDelay.empty() && stemDelay[(size_t) stem] >= 0 && stemSource[(size_t) stem]; }
+    std::vector<bool> stemSource;
     void tapStem (int stem, const float* L, const float* R, int numSamples);
     void finishStems (Routing& r, int numSamples);
 

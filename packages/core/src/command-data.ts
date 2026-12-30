@@ -33,6 +33,7 @@ import {
   updateTrack,
 } from "./commands.js";
 import { type CloneOptions, cloneTrack } from "./clone-track.js";
+import { type FreezeSpec, freezeTracks, frozenToAudio, unfreezeTracks } from "./frozen.js";
 import { CommandError, type Transaction } from "./document.js";
 import { type ClipFile, type ClipFit, type ClipShaping, addClips, reverseClips, reversedBefore, setClipFit, setClipShape } from "./audio-clips.js";
 import { type PartChanges, type PartMove, type PartSpec, addPart, duplicateParts, mergeParts, moveParts, removeParts, repeatParts, splitPart, updatePart } from "./parts.js";
@@ -51,6 +52,10 @@ export type CommandData =
   | { type: "updateTrack"; id: string; changes: TrackChanges }
   /** The track again under it, with its instrument, effects and mix (clone-track.ts); `content`: its music too. */
   | ({ type: "cloneTrack"; id: string } & CloneOptions)
+  /** Tracks already rendered (frozen.ts); `frozenToAudio` gives the new audio track's id. */
+  | { type: "freezeTracks"; tracks: FreezeSpec[] }
+  | { type: "unfreezeTracks"; ids: string[] }
+  | { type: "frozenToAudio"; id: string; name: string }
   | { type: "removeTrack"; id: string }
   | { type: "moveTrack"; id: string; index: number }
   | { type: "setPedal"; trackId: string; spans: PedalSpan[] }
@@ -128,6 +133,14 @@ export function runCommand(tx: Transaction, c: CommandData): CommandResult {
       return null;
     case "cloneTrack":
       return cloneTrack(tx, c.id, { ...(c.name !== undefined ? { name: c.name } : {}), ...(c.content ? { content: true } : {}) });
+    case "freezeTracks":
+      freezeTracks(tx, c.tracks);
+      return null;
+    case "unfreezeTracks":
+      unfreezeTracks(tx, c.ids);
+      return null;
+    case "frozenToAudio":
+      return frozenToAudio(tx, c.id, c.name);
     case "removeTrack":
       removeTrack(tx, c.id);
       return null;
