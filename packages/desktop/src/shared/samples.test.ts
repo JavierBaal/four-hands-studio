@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { LISTENING, NO_FILTER, NO_TUNING, type Sample, type SongPlace, arrivesAs, describeSample, filterSamples, fitCost, loopBeats, nearestTimes, previewOf, tagChoices, worthListening } from "./samples.js";
+import { LISTENING, NO_FILTER, NO_TUNING, type Sample, type SongPlace, arrivesAs, describeSample, exactTempo, filterSamples, fitCost, loopBeats, nearestTimes, previewOf, tagChoices, worthListening } from "./samples.js";
 
 const SONG: SongPlace = { bpm: 72, key: { fifths: 0, mode: "minor" }, barBeats: 4 };
 const made = (name: string, dir = "", facts = {}) => describeSample(`/s/${dir}/${name}.wav`, "/s", dir, name, facts);
@@ -72,6 +72,12 @@ describe("how well it goes with the song", () => {
   });
 });
 
+it("takes the exact tempo of a loop whose name rounds it, and leaves the others", () => {
+  expect(exactTempo(127, (16 * 60) / 127.9)).toBeCloseTo(127.9);
+  expect(exactTempo(120, 8)).toBe(120);
+  expect(exactTempo(120, 8.4)).toBe(120);
+});
+
 describe("tags", () => {
   const with_ = (name: string, ...tags: string[]) => describeSample(name, "/s", "", name, { seconds: 8 }, { loop: true, tags });
   const list = [with_("a", "cinematic", "strings", "cello"), with_("b", "cinematic", "strings"), with_("c", "cinematic", "fx"), with_("d", "house")];
@@ -105,8 +111,13 @@ describe("heard as it will be in the song", () => {
   });
 
   it("repeats a hit at the bar, and a loop with a tail in whole bars", () => {
-    expect(previewOf(made("Kick", "One Shots", { seconds: 0.5 }), LISTENING, NO_TUNING, SONG)).toMatchObject({ bpm: 0, beats: 4 });
-    expect(loopBeats(8.4, 120, 4)).toBe(20);
+    expect(previewOf(made("Kick", "One Shots", { seconds: 0.5 }), LISTENING, NO_TUNING, SONG)).toMatchObject({ bpm: 0, beats: 4, grid: 1 });
+    expect(loopBeats(8.4, 120, 4)).toBe(16);
+    expect(loopBeats(9, 120, 4)).toBe(16); // four bars and a long tail, not five
+    expect(loopBeats(7.7, 120, 4)).toBe(16); // its last silence cut
+    expect(loopBeats(1.3, 120, 4)).toBe(4);
     expect(loopBeats(8, 120, 4)).toBe(16);
+    expect(loopBeats(3, 120, 4)).toBe(8); // six beats keep the bar
+    expect(loopBeats(1, 120, 4)).toBe(2);
   });
 });

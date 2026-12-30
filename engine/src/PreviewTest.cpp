@@ -301,6 +301,61 @@ int previewSelfTest()
             return 125;
         }
     }
+    // 126: at the next bar, from its start, in a loop or not; the one before goes on until then; all of
+    // it as late as the song, whose master has a limiter that looks ahead (Fran, 30/12/2026).
+    {
+        for (const bool looped : { true, false })
+        {
+            answers = 0;
+            Song s (100, 8.0);
+            Engine::InsertSpec limiter;
+            limiter.id = "lim";
+            limiter.kind = "limiter";
+            s.engine.setChain (-1, { limiter });
+            const double late = s.engine.pluginLatencySeconds();
+            listen (s.engine);
+            auto r = request (loop);
+            r.grid = 4;
+            r.loop = looped;
+            r.beats = looped ? 8 : 0;
+            r.songBpm = 100;
+            r.semitones = 1;
+            s.run ((int) (kRate * 0.7), true);
+            const int askedAt = (int) s.left.size();
+            s.engine.preview().play (r);
+            if (! untilAnswered (s, 1))
+                return 126;
+            // Another one, half a bar into the second time round: the first is heard up to the bar.
+            const int second = (int) (kRate * (2.4 * 4 + 1.0 + late)); // beat 24 + 1.67
+            s.run (second - (int) s.left.size(), true);
+            auto other = r;
+            other.id = "other";
+            other.semitones = 0;
+            s.engine.preview().play (other);
+            if (! untilAnswered (s, 2))
+                return 126;
+            s.run ((int) (kRate * 7), true);
+            const auto all = hits (s.left);
+            double worst = 0;
+            int early = 0, firstBeat = -1, around = 0;
+            for (const int h : all)
+            {
+                const double b = 8.0 + (h / kRate - late) * 100.0 / 60.0;
+                worst = juce::jmax (worst, std::abs (b - std::round (b)) * 600.0);
+                if (firstBeat < 0)
+                    firstBeat = (int) std::lround (b);
+                early += h < askedAt;
+                around += b > 25.8 && b < 27.5;
+            }
+            std::cout << "  " << (looped ? "in a loop" : "once") << ": first hit on beat " << firstBeat << " (asked for on 9.2), " << all.size() << " hits, " << juce::String (worst, 2) << " ms off at most, "
+                      << juce::String (late * 1000, 1) << " ms of plugins; the one before, until the bar: " << around << " hits" << std::endl;
+            if (late <= 0 || early > 0 || firstBeat != 12 || worst > 6 || (looped ? all.size() < 22 || around != 2 : all.size() != 16))
+            {
+                std::cout << "FAIL a sample does not wait for its bar" << std::endl;
+                return 126;
+            }
+        }
+    }
     dir.deleteRecursively();
     return 0;
 }

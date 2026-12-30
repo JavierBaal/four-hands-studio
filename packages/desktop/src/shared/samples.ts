@@ -93,7 +93,8 @@ export function describeSample(id: string, folder: string, dir: string, name: st
   const says = known?.loop ?? outright ?? (acid?.loop || (strict !== null && (seconds ?? 0) > 1) ? true : HIT.test(name) || HIT.test(dir) ? false : undefined);
   const loop = says ?? (strict !== null ? seconds === undefined || seconds > 1 : !!tempo?.loop && (seconds ?? 0) > 1.5);
   const written = known?.bpm ?? (loop ? tempoInPack(name, dir, seconds) : strict) ?? (loop ? acid?.bpm : undefined);
-  const bpm = written ?? (loop ? tempo?.bpm : undefined);
+  const near = written ?? (loop ? tempo?.bpm : undefined);
+  const bpm = loop && typeof near === "number" ? exactTempo(near, seconds) : near;
   const key = keyOfSample(name, facts, known);
   return {
     id,
@@ -230,17 +231,33 @@ export interface PreviewRequest {
   semitones: number;
   loop: boolean;
   withSong: boolean;
+  /** Over the song, it comes in from its start at the next multiple of this many beats. */
+  grid: number;
   songBpm: number;
   /** Linear. */
   gain: number;
 }
 
-/** A loop's length in beats: whole bars, or whole beats if the file is that; with a tail, the bars it fills. */
+/** A loop's length in beats: whole bars, or whole beats if the file is that; with a tail, the bars before it. */
 export function loopBeats(seconds: number, bpm: number, barBeats: number): number {
   const beats = (seconds * bpm) / 60;
   const whole = Math.round(beats);
-  if (whole >= 1 && Math.abs(beats - whole) < 0.12) return whole;
-  return barsFor(beats, barBeats);
+  if (whole >= 1 && Math.abs(beats - whole) < 0.12) {
+    if (whole % barBeats === 0 || barBeats % whole === 0) return whole;
+    // Six beats in a song in four: it waits for the bar, or each time round would fall elsewhere.
+    if (whole < 2 * barBeats) return barsFor(whole, barBeats);
+  }
+  // A tail rings on after the last bar: the loop is 1, 2, 4, 8 bars, and not one more to hold it.
+  const bars = Math.floor(beats / barBeats + 0.25);
+  if (bars < 1) return barBeats;
+  return (bars > 4 && (bars & (bars - 1)) !== 0 && ((bars - 1) & (bars - 2)) === 0 ? bars - 1 : bars) * barBeats;
+}
+/** The exact tempo of a loop whose bars are whole: a written one is often rounded (127 for 127.9). */
+export function exactTempo(bpm: number, seconds: number | undefined): number {
+  if (!seconds) return bpm;
+  const beats = Math.round((seconds * bpm) / 240) * 4;
+  const exact = (beats * 60) / seconds;
+  return beats >= 4 && Math.abs(exact / bpm - 1) < 0.008 && Math.abs(exact / bpm - 1) > 0.0005 ? exact : bpm;
 }
 const barsFor = (beats: number, barBeats: number) => Math.max(1, Math.ceil(beats / barBeats - 0.02)) * barBeats;
 
@@ -264,7 +281,7 @@ export function previewOf(s: Sample, how: Listening, tuning: Tuning, song: SongP
   const seconds = s.seconds ?? 0;
   // At its own speed a loop keeps no bar; a hit repeats at the bar.
   const beats = !how.loop || !seconds ? 0 : f.bpm !== null ? loopBeats(seconds, f.bpm, song.barBeats) : s.loop ? 0 : barsFor((seconds * song.bpm) / 60, song.barBeats);
-  return { id: s.id, path: s.id, bpm: f.bpm ?? 0, beats, semitones: f.semitones, loop: how.loop, withSong: how.withSong, songBpm: song.bpm, gain: Math.pow(10, how.gain / 20) };
+  return { id: s.id, path: s.id, bpm: f.bpm ?? 0, beats, semitones: f.semitones, loop: how.loop, withSong: how.withSong, grid: s.loop ? song.barBeats : 1, songBpm: song.bpm, gain: Math.pow(10, how.gain / 20) };
 }
 
 /** What its clip is written with, so that it sounds in the song as it was heard. */

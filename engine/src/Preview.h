@@ -30,8 +30,9 @@ public:
         bool loop = false;
         /** In its place while the song plays; without it, from its start whatever the song does. */
         bool withSong = true;
-        /** Waits for the next bar and comes in from its start, instead of at once, in its place in this one. */
-        bool atBar = false;
+        /** While the song plays it comes in from its start at the next multiple of this many beats (a bar's: the next
+            bar), and the one before goes on until then. 0: at once, in its place in this bar. */
+        double grid = 0;
         /** The song's tempo where it is stopped (playing, the engine knows it). */
         double songBpm = 120;
     };

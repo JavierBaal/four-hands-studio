@@ -1345,7 +1345,8 @@ async function previewSample(r: PreviewRequest): Promise<{ ok: boolean; error?: 
   if (!sampleIndex().get(r.path)) return { ok: false, error: "Not in the sample folders" };
   try {
     await engineHost().start();
-    await engineHost().request({ type: "preview", id: r.id, path: r.path, bpm: r.bpm, beats: r.beats, semitones: r.semitones, loop: r.loop, withSong: r.withSong, songBpm: r.songBpm, gain: r.gain });
+    appendLog({ type: "preview", bpm: r.bpm, beats: r.beats, semitones: r.semitones, loop: r.loop, withSong: r.withSong, grid: r.grid, songBpm: r.songBpm, playing: enginePlaying });
+    await engineHost().request({ type: "preview", id: r.id, path: r.path, bpm: r.bpm, beats: r.beats, semitones: r.semitones, loop: r.loop, withSong: r.withSong, grid: r.grid, songBpm: r.songBpm, gain: r.gain });
     return { ok: true };
   } catch (error) {
     return { ok: false, error: (error as Error).message };

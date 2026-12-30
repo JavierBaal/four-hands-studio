@@ -6,7 +6,8 @@ import { type Song, barTicks, bpmAt, keyAt, PPQ } from "@fourhands/core";
 import { LISTENING, type Listening, NO_FILTER, NO_TUNING, type PreviewRequest, type Sample, type SampleFilter, type SamplesChange, type SamplesState, type SongPlace, type Tuning, filterSamples, previewOf, tagChoices } from "../shared/samples.js";
 import type { Bridge } from "./bridge.js";
 
-const LISTENING_KEY = "fh.samples";
+/** The 2: what was switched off while a sample without a loop kept no time (30/12/2026) starts on again. */
+const LISTENING_KEY = "fh.samples.2";
 
 function savedListening(): Listening {
   try {

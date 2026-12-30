@@ -738,7 +738,7 @@ juce::var Link::handle (const juce::var& m, Connection& from)
     }
 
     // A sample heard before it goes into the song (docs/audio-engine.md, 22). "preview" { id, path,
-    // bpm, beats, semitones, loop, withSong, atBar, songBpm }; event "previewReady" { id, ok, error,
+    // bpm, beats, semitones, loop, withSong, grid, songBpm }; event "previewReady" { id, ok, error,
     // seconds, ms } as soon as it can be heard. "previewStop"; "previewGain" { gain } (linear); "previewAt" answers where
     // it is (0 to 1; -1: nothing sounds).
     if (type == "preview")
@@ -753,7 +753,7 @@ juce::var Link::handle (const juce::var& m, Connection& from)
         r.semitones = juce::jlimit (-24.0, 24.0, (double) m["semitones"]);
         r.loop = m["loop"];
         r.withSong = m.getProperty ("withSong", true);
-        r.atBar = m["atBar"];
+        r.grid = juce::jmax (0.0, (double) m["grid"]);
         r.songBpm = juce::jlimit (10.0, 1000.0, (double) m.getProperty ("songBpm", 120.0));
         if (m.hasProperty ("gain"))
             engine.preview().setGain ((float) (double) m["gain"]);

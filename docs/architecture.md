@@ -188,6 +188,7 @@ The user's sample folders, whatever their brand, in Sounds › Samples (`ESTUDIO
   4. **Listening.** What was heard is marked «~», also when the note is written and only major or minor was heard.
 - **"Best fit" first** (`fitCost`): the least stretching, counting its tempo at half or double (`nearestTimes`), and the least transposition (`keyShift`). While the background listening goes on, rows do not change places under the mouse.
 - **It is heard as it will go in.** `previewOf` (the engine's request; [audio-engine.md](audio-engine.md), 22) and `arrivesAs` (the clip) come from the same `fitting`, so tempo and semitones are the same in both. The preview stretches in real time with Rubber Band's quality for playing; the clip uses the copy made at leisure (4.5).
+- **A loop keeps the bar** (`loopBeats`, `exactTempo`): whole bars; a tail after the last one does not make it a bar longer, six beats in a song in four wait for the bar, and a tempo that the name rounds (127 for 127.9) is worked out from its length.
 - **Going in** is the way of any audio file (`dropAudio`): copied by content to the audio folder, one undo step, on the audio track it was let go of or on a new one.
 - **The AI** has `find_samples`, `preview_sample` and `use_sample`, and the folders and stars in `change_settings` ([mcp.md](mcp.md), 7.1).
 

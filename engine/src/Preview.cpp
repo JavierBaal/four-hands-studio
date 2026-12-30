@@ -23,6 +23,14 @@ double modulo (double a, double b)
     const auto r = std::fmod (a, b);
     return r < 0 ? r + b : r;
 }
+
+/** The next beat, from `beat` on, that is a multiple of `grid` in its bar; a bar or more: the next bar. */
+double nextOn (double grid, double beat, double bar, double barLength)
+{
+    if (grid >= barLength - 1.0e-9)
+        return beat <= bar + 1.0e-9 ? bar : bar + barLength;
+    return juce::jmin (bar + std::ceil ((beat - bar) / grid - 1.0e-9) * grid, bar + barLength);
+}
 } // namespace
 
 struct Preview::Voice
@@ -37,7 +45,7 @@ struct Preview::Voice
     // The audio thread's.
     bool started = false, ended = false, placed = false;
     double anchor = 0;                      // the beat of the song where the loop starts
-    double gate = -1.0e18;                  // not before this beat (atBar)
+    double gate = -1.0e18;                  // not before this beat of the song (`grid`)
     int at = 0;
     float level = 0;                        // the fade, 0 to 1
     bool has (int from, int count) const
@@ -93,7 +101,10 @@ void Preview::swapIn (std::shared_ptr<Voice> voice)
     std::shared_ptr<Voice> freed, last;
     const juce::SpinLock::ScopedLockType sl (voicesLock);
     freed = std::move (dropped);
-    if (playing != nullptr)
+    if (playing != nullptr && ! playing->started && ! playing->ended)
+        // Still waiting for its bar: it never sounded, and the one before goes on.
+        last = std::move (playing);
+    else if (playing != nullptr)
     {
         last = std::move (leaving);
         leaving = std::move (playing);
@@ -331,19 +342,22 @@ void Preview::run()
         v->length = juce::jmax (1, (int) std::lround (juce::jmin (seconds, 2.0 * kMostSeconds) * to));
         v->sound.setSize (2, v->length);
         v->sound.clear();
-        if (r.withSong && v->beats > 0 && songPlaying.load())
+        const double grid = r.withSong ? r.grid : 0;
+        const bool same = now != nullptr && now->placed && now->beats > 0 && (! fresh || now->request.id == r.id);
+        if (songPlaying.load() && grid > 0 && ! same)
+            // From its start, at the next bar (or beat); the audio thread moves it on if it is late.
+            v->anchor = v->gate = nextOn (grid, songBeat.load(), songBar.load(), songBarLength.load()), v->placed = v->beats > 0;
+        else if (r.withSong && v->beats > 0 && songPlaying.load())
         {
             // In its place: the loop starts with the bar the song is in, and what is made first is
             // what the song needs now.
-            const double beat = songBeat.load(), bar = songBar.load(), bars = songBarLength.load();
+            const double beat = songBeat.load();
             v->placed = true;
-            if (! fresh && now != nullptr && now->placed)
-                v->anchor = now->anchor;
-            else if (r.atBar)
-                v->anchor = v->gate = bar + bars;
+            // The same sample heard in another way (a semitone, another tempo) goes on where it was.
+            v->anchor = same ? now->anchor : songBar.load();
+            if (v->anchor > beat)
+                v->gate = v->anchor;
             else
-                v->anchor = bar;
-            if (! r.atBar || ! fresh)
                 v->origin = juce::jlimit (0, v->length - 1, (int) (modulo (beat - v->anchor, v->beats) / v->beats * v->length));
         }
         const double start = juce::Time::getMillisecondCounterHiRes();
@@ -375,7 +389,31 @@ void Preview::add (Voice& v, float* const* outputs, int numOutputs, int numSampl
     const float fade = (float) (1.0 / (kJoin * v.rate));
     const bool follows = v.request.withSong && song.playing && v.beats > 0;
     int offset = 0;
-    if (follows)
+    if (! v.started && v.gate > -1.0e17 && v.request.withSong && song.playing)
+    {
+        // Late for its place, or the song jumped back: the next one.
+        const double grid = v.request.grid > 0 ? v.request.grid : song.barLength;
+        if (v.gate < song.beat - 1.0e-6 || v.gate - song.beat > juce::jmax (grid, song.barLength) + 1.0e-6)
+            v.anchor = v.gate = nextOn (grid, song.beat, song.bar, song.barLength);
+        const auto wait = (juce::int64) std::llround ((v.gate - song.beat) * 60.0 / song.bpm * v.rate);
+        if (wait >= numSamples)
+        {
+            if (goes)
+                v.ended = true;
+            return;
+        }
+        if (! v.has (0, juce::jmin (v.length, numSamples)))
+        {
+            v.anchor = v.gate = v.gate + grid;
+            return;
+        }
+        offset = (int) wait;
+        v.at = 0;
+        v.level = 0;
+        v.gate = -1.0e18;
+        v.placed = follows;
+    }
+    else if (follows)
     {
         if (! v.placed)
         {
@@ -383,28 +421,16 @@ void Preview::add (Voice& v, float* const* outputs, int numOutputs, int numSampl
             v.placed = true;
             v.anchor = song.bar;
         }
-        if (v.gate > song.beat)
+        const double here = modulo (song.beat - v.anchor, v.beats) / v.beats * v.length;
+        double off = here - v.at;
+        off -= std::round (off / v.length) * v.length;
+        // A song that loops or jumps takes it along; so does its first block.
+        if (! v.started || std::abs (off) > kSlack * v.rate)
         {
-            const auto wait = (juce::int64) std::llround ((v.gate - song.beat) * 60.0 / song.bpm * v.rate);
-            if (wait >= numSamples)
-                return;
-            offset = (int) wait;
-            v.at = 0;
-            v.gate = -1.0e18;
-        }
-        else
-        {
-            const double here = modulo (song.beat - v.anchor, v.beats) / v.beats * v.length;
-            double off = here - v.at;
-            off -= std::round (off / v.length) * v.length;
-            // A song that loops or jumps takes it along; so does its first block.
-            if (! v.started || std::abs (off) > kSlack * v.rate)
-            {
-                const int there = (int) std::lround (here) % v.length;
-                if (v.started && there != v.at)
-                    v.level = 0;           // from silence: 8 ms, and no click
-                v.at = there;
-            }
+            const int there = (int) std::lround (here) % v.length;
+            if (v.started && there != v.at)
+                v.level = 0;               // from silence: 8 ms, and no click
+            v.at = there;
         }
     }
     else if (v.placed)
@@ -472,7 +498,10 @@ void Preview::render (float* const* outputs, int numOutputs, int numSamples, con
     gain += 0.2f * (wantedGain.load() - gain);
     if (leaving != nullptr)
     {
-        add (*leaving, outputs, numOutputs, numSamples, song, true);
+        // The one before goes on until the new one's bar comes.
+        const bool until = playing != nullptr && ! playing->started && playing->request.withSong && song.playing
+                           && playing->gate > song.beat + numSamples / rate.load() * song.bpm / 60.0;
+        add (*leaving, outputs, numOutputs, numSamples, song, ! until);
         // Freed by its own thread; if that is full, this one waits its turn.
         if (leaving->ended && dropped == nullptr)
             dropped = std::move (leaving);
