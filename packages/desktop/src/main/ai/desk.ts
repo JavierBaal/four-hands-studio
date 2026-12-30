@@ -72,6 +72,10 @@ import {
   parseShift,
   REPEAT_MAX,
   cloneTrack,
+  addPart,
+  updatePart,
+  mergeParts,
+  moveBus,
   moveParts,
   partNotes,
   removeParts,
@@ -126,6 +130,9 @@ import type { BankPreset } from "../../shared/soundbank-info.js";
 import { type LibraryCard, type LibraryStore, cardText, emptyCard, newCardId, parseKeyswitches, parseRange, parseResponse } from "../../shared/library-cards.js";
 import { type FileFacts, tempoForSong } from "../../shared/clip-fit.js";
 import { type NotesKind, type ReadNotesResult, type ReadTrack, isNotesKind } from "../../shared/heard.js";
+import { appTools } from "./app-tools.js";
+import type { AppControl } from "../../shared/ai-control.js";
+import type { Strings } from "../../shared/i18n.js";
 import { SkillError, type SkillSource, skillText, skillsFooter, skillsListText } from "./skills.js";
 import type { ExportResult, ExportedStems, StemRequest, WavQuality } from "../../shared/export.js";
 import { type SumCheck, checkSum, resolveStems, stemChoices } from "../../shared/stems.js";
@@ -185,16 +192,21 @@ export interface AiDeskOptions {
    */
   /** F2.4, second part: renders the song or some bars offline and measures them (analyze_mix with render). */
   measureMix?: (bars?: { from: number; to: number }) => Promise<{ ok: true; seconds: number; ms: number } | { ok: false; error: string }>;
-  exportAudio?: (choices: { range: "song" | "loop"; wav: WavQuality | null; mp3: boolean; title?: string | undefined; stems?: StemRequest | undefined }) => Promise<ExportResult>;
+  exportAudio?: (choices: { range: "song" | "loop"; wav: WavQuality | null; mp3: boolean; title?: string | undefined; stems?: StemRequest | undefined; folder?: string | undefined }) => Promise<ExportResult>;
   /**
    * A5b: get_clip_notes. Whether a notes model is on this computer, reading a clip with it, and the
    * commands (with their undo step's label, in the app's language) that put what was read in the song.
    */
   clipNotes?: {
     model: (kind: NotesKind) => { ready: boolean; bytes: number };
+    download?: (kind: NotesKind) => Promise<{ ok: boolean; error?: string; cancelled?: boolean }>;
     read: (kind: NotesKind, partId: string, file: string, offset: number, seconds: number) => Promise<ReadNotesResult>;
     commands: (song: Song, partId: string, offset: number, tracks: readonly ReadTrack[]) => { commands: CommandData[]; notes: number; label: string };
   };
+  /** The rest of the app: playing, the view, files, references, songs and settings (app-tools.ts). */
+  app?: () => AppControl | undefined;
+  /** A text of the app in its language, for the history. */
+  label?: (key: keyof Strings, params: Record<string, string | number>) => string;
   /** A4a, A4b: a file's own tempo and key, as the user or its name say, or heard in it (set_clip). */
   clipFacts?: (file: string, name: string) => Promise<FileFacts>;
   now?: () => number;
@@ -282,6 +294,7 @@ interface MixChanges {
   volume?: number;
   pan?: number;
   mute?: boolean;
+  solo?: boolean;
   /** A bus, or null: the Master. */
   to?: string | null;
   sends: Array<{ bus: string; level: number; pre?: boolean }>;
@@ -412,7 +425,7 @@ export class AiDesk {
    * once through `call`.
    */
   async callAsync(connectionId: string, tool: string, rawArgs: unknown): Promise<ToolReply> {
-    const asyncHandler = this.asyncHandlers[tool];
+    const asyncHandler = this.asyncHandlers[tool] ?? this.appHandlers[tool];
     if (!asyncHandler) return this.call(connectionId, tool, rawArgs);
     const args = (rawArgs && typeof rawArgs === "object" ? rawArgs : {}) as Record<string, unknown>;
     const started = this.now();
@@ -1545,7 +1558,20 @@ export class AiDesk {
       }
       const colorText = this.str(args, "color", false);
       if (colorText !== undefined) changes.color = colorIndex(colorText);
-      if (Object.keys(changes).length === 0) throw new MusicError("Say what to change: name, instrument, sound, volume, pan, mute or color");
+      const output = this.str(args, "output", false);
+      if (output !== undefined) {
+        if (output !== "here" && output !== "midi_out") throw new MusicError("output is 'here' or 'midi_out'");
+        if (current.kind === "audio") throw new MusicError(`${current.name} is an audio track: it always sounds here`);
+        // Back here, a track with a plugin plays through it again (song-actions.ts, setOutput).
+        const plugin = changes.plugin === undefined ? current.plugin : changes.plugin;
+        changes.output = output === "midi_out" ? "external" : plugin ? "plugin" : "internal";
+      }
+      if (args.guide !== undefined) {
+        if (typeof args.guide !== "boolean") throw new MusicError("'guide' is true or false");
+        if (current.kind !== "audio") throw new MusicError(`${current.name} is not an audio track: only audio shows over the piano roll`);
+        changes.guide = args.guide;
+      }
+      if (Object.keys(changes).length === 0) throw new MusicError("Say what to change: name, instrument, sound, volume, pan, mute, color, output or guide");
       this.write(iv, (tx) => updateTrack(tx, trackId, changes));
       iv.trackIds.add(trackId);
       iv.other.push(`track ${this.song.tracks[trackId]!.name}`);
@@ -1561,6 +1587,15 @@ export class AiDesk {
       const trackId = this.track(this.str(args, "track")!);
       const track = this.song.tracks[trackId]!;
       if (track.output !== "plugin" || !track.plugin) throw new MusicError(`${track.name} does not sound through a plugin: library cards are for sample libraries inside plugins (Kontakt and the like)`);
+      if (args.unlink === true) {
+        if (!track.library) throw new MusicError(`${track.name} has no library card`);
+        const was = track.library.name;
+        this.write(iv, (tx) => updateTrack(tx, trackId, { library: null }));
+        iv.trackIds.add(trackId);
+        iv.other.push(`library card of ${track.name}`);
+        this.emit();
+        return `${track.name} has no library card now; '${was}' stays in the catalog. ${this.rev()}`;
+      }
       const names = () => store.read().cards.map((c) => `'${c.name}'`).join(", ") || "none yet";
       const useName = this.str(args, "use", false);
       const newName = this.str(args, "name", false)?.trim();
@@ -1695,8 +1730,8 @@ export class AiDesk {
           }
         }
         for (const c of changes) {
-          const { volume, pan, mute } = c.changes;
-          const mix = { ...(volume === undefined ? {} : { volume }), ...(pan === undefined ? {} : { pan }), ...(mute === undefined ? {} : { mute }) };
+          const { volume, pan, mute, solo } = c.changes;
+          const mix = { ...(volume === undefined ? {} : { volume }), ...(pan === undefined ? {} : { pan }), ...(mute === undefined ? {} : { mute }), ...(solo === undefined ? {} : { solo }) };
           if (isBusId(c.id)) updateBus(tx, c.id, mix);
           else updateTrack(tx, c.id, mix);
           if (c.changes.to !== undefined) setOutput(tx, c.id, c.changes.to);
@@ -1873,6 +1908,65 @@ export class AiDesk {
       return `Removed ${plural(parts.length, "part")}: ${gone}. The user can undo it. ${this.rev()}`;
     },
 
+    edit_parts: (conn, args) => {
+      const iv = this.intervention(conn, args);
+      const action = this.str(args, "action")!;
+      const { meter } = this.song;
+      const at = (key: string) => {
+        const text = this.str(args, key, false);
+        return text === undefined ? undefined : parsePosition(meter, text.trim()).tick;
+      };
+      const name = this.str(args, "name", false)?.trim();
+      const before = this.notesNow();
+      let done: string[];
+      let what: string;
+      if (action === "add") {
+        const trackId = this.track(this.str(args, "track")!);
+        const [start, end] = [at("start"), at("end")];
+        if (start === undefined || end === undefined || end <= start) throw new MusicError("Say 'start' and 'end', and the end after the start");
+        done = [this.write(iv, (tx) => addPart(tx, { trackId, start, end, ...(name ? { name } : {}) }))];
+        what = "Added";
+      } else {
+        const parts = this.partList(args);
+        const ids = parts.map((p) => p.id);
+        if (action === "rename") {
+          if (!name) throw new MusicError("Say the new 'name'");
+          this.write(iv, (tx) => ids.forEach((id) => updatePart(tx, id, { name })));
+          [done, what] = [ids, "Renamed"];
+        } else if (action === "resize") {
+          if (ids.length !== 1) throw new MusicError("One part at a time");
+          const [start, end] = [at("start"), at("end")];
+          if (start === undefined && end === undefined) throw new MusicError("Say its new 'start', its new 'end' or both");
+          this.write(iv, (tx) => updatePart(tx, ids[0]!, { ...(start === undefined ? {} : { start }), ...(end === undefined ? {} : { end }) }));
+          [done, what] = [ids, "Now"];
+        } else if (action === "join") {
+          if (ids.length < 2) throw new MusicError("Join at least two parts");
+          done = [this.write(iv, (tx) => mergeParts(tx, ids))];
+          what = `${ids.length} parts joined`;
+        } else throw new MusicError("action is 'rename', 'resize', 'join' or 'add'");
+      }
+      this.partsWritten(iv, before, done, `${plural(done.length, "part")} changed`);
+      return `${what}: ${this.partsNow(done)}. ${this.rev()}`;
+    },
+
+    update_bus: (conn, args) => {
+      const iv = this.intervention(conn, args);
+      const id = this.bus(this.str(args, "bus")!);
+      const name = this.str(args, "name", false)?.trim();
+      const color = this.str(args, "color", false);
+      const position = this.num(args, "position");
+      const count = this.song.busOrder?.length ?? 0;
+      if (name === undefined && color === undefined && position === undefined) throw new MusicError("Say what to change: name, color or position");
+      if (position !== undefined && !(position >= 1 && position <= count)) throw new MusicError(`position goes from 1 to ${count}`);
+      this.write(iv, (tx) => {
+        if (name !== undefined || color !== undefined) updateBus(tx, id, { ...(name === undefined ? {} : { name }), ...(color === undefined ? {} : { color: colorIndex(color) }) });
+        if (position !== undefined) moveBus(tx, id, Math.round(position) - 1);
+      });
+      iv.other.push(`bus ${this.song.buses![id]!.name}`);
+      this.emit();
+      return `Buses now: ${(this.song.busOrder ?? []).map((b, i) => `${i + 1}. ${this.song.buses![b]!.name} (${b})`).join(" · ")}. ${this.rev()}`;
+    },
+
     move_track: (conn, args) => {
       const iv = this.intervention(conn, args);
       const trackId = this.track(this.str(args, "track")!);
@@ -1936,8 +2030,8 @@ export class AiDesk {
       if (ids.length === 0 && !rangeText) throw new MusicError("Say which annotations: ids (from get_song_overview), or a range");
       let chosen: string[];
       if (ids.length) {
-        for (const id of ids) this.ownAnnotation(id);
-        chosen = ids;
+        for (const id of ids) if (args.the_users !== true || !song.annotations[id]) this.ownAnnotation(id);
+        chosen = [...new Set(ids)];
       } else {
         const range = resolveRange(song, rangeText!, { allowBeyondEnd: true });
         chosen = Object.values(song.annotations)
@@ -1947,13 +2041,13 @@ export class AiDesk {
       const kept = rangeText && !ids.length
         ? Object.values(song.annotations).filter((a) => a.author.by === "user").length
         : 0;
-      if (chosen.length === 0) return `No annotations of yours there.${kept ? " The user's annotations are theirs: ask them." : ""}`;
+      if (chosen.length === 0) return `No annotations of yours there.${kept ? " The user's annotations are theirs: with their ids and the_users true, if they asked for it." : ""}`;
       this.write(iv, (tx) => {
         for (const id of chosen) removeAnnotation(tx, id);
       });
       iv.other.push(plural(chosen.length, "annotation") + " removed");
       this.emit();
-      return `Removed ${chosen.join(" ")}.${kept ? " The user's annotations stay: only they remove theirs." : ""} ${this.rev()}`;
+      return `Removed ${chosen.join(" ")}.${kept ? " The user's annotations stay: with their ids and the_users true, if they asked for it." : ""} ${this.rev()}`;
     },
   };
 
@@ -2023,14 +2117,14 @@ export class AiDesk {
   private mixLine(text: string): { id: string; changes: MixChanges } {
     const tokens = text.split(/\s+/).filter(Boolean);
     const changes: MixChanges = { sends: [], noSends: [] };
-    const KEY = /^(vol|volume|pan|mute|unmute|to|send|nosend)$/i;
+    const KEY = /^(vol|volume|pan|mute|unmute|solo|unsolo|to|send|nosend)$/i;
     const value = (raw: string | undefined, what: string): string => {
       if (raw === undefined) throw new MusicError(`'${what}' needs a value`);
       return raw;
     };
     // Settings are pairs ("vol 70", "pan L30") or words ("mute"); scan for the first one.
     const first = tokens.findIndex((t) => KEY.test(t));
-    if (first <= 0) throw new MusicError("write the track or bus first, then 'vol', 'pan', 'mute', 'to', 'send' or 'nosend'");
+    if (first <= 0) throw new MusicError("write the track or bus first, then 'vol', 'pan', 'mute', 'solo', 'to', 'send' or 'nosend'");
     const id = this.channel(tokens.slice(0, first).join(" "));
     // A bus's name may have spaces ("Mix bus"): the words up to the next setting (or number, for 'send').
     const busName = (from: number, stopAtNumber: boolean): [string, number] => {
@@ -2044,6 +2138,8 @@ export class AiDesk {
       const key = tokens[i]!.toLowerCase();
       if (key === "mute" || key === "unmute") {
         changes.mute = key === "mute";
+      } else if (key === "solo" || key === "unsolo") {
+        changes.solo = key === "solo";
       } else if (key === "vol" || key === "volume") {
         const v = Number(value(tokens[++i], key));
         if (!(v >= 0 && v <= 100)) throw new MusicError("volume goes from 0 to 100");
@@ -2076,7 +2172,7 @@ export class AiDesk {
         changes.noSends.push(this.bus(name));
         i = j - 1;
       } else {
-        throw new MusicError(`'${tokens[i]}' is not 'vol', 'pan', 'mute', 'to', 'send' or 'nosend'`);
+        throw new MusicError(`'${tokens[i]}' is not 'vol', 'pan', 'mute', 'solo', 'to', 'send' or 'nosend'`);
       }
     }
     if (Object.keys(changes).length === 2 && !changes.sends.length && !changes.noSends.length) throw new MusicError("nothing to change");
@@ -2282,8 +2378,10 @@ export class AiDesk {
         if (!found.keys.length) throw new MusicError("No stems to write: the song has no tracks or buses that sound here");
         stems = { keys: found.keys, mix: args.with_mix !== false, quality: wav };
       }
+      const folder = this.str(args, "folder", false);
+      if (folder && !this.options.app?.()?.exists(folder, true)) throw new MusicError(`There is no folder ${folder}: give the whole path of one that exists`);
       // Stems are WAV at the quality asked for, even when the mix is MP3 only.
-      const result = await this.options.exportAudio({ range, wav: format === "mp3" ? null : wav, mp3: format !== "wav", title: this.str(args, "title", false), stems });
+      const result = await this.options.exportAudio({ range, wav: format === "mp3" ? null : wav, mp3: format !== "wav", title: this.str(args, "title", false), stems, folder });
       return exportText(result, range, stems ? checkSum(this.song, new Set(stems.keys)) : undefined);
     },
 
@@ -2410,12 +2508,16 @@ export class AiDesk {
       if (mine) throw new MusicError(`Your intervention ${mine.id} is open, and these notes are an undo step of their own: call end_intervention first`);
       const { file } = clip.audio;
       const { offset, seconds } = clipSource(clip.audio);
-      const model = notes.model(kind);
-      if (!model.ready)
-        throw new MusicError(
-          `The ${kind} model is not on this computer yet. It is one download of ${Math.round(model.bytes / 1e6)} MB, and only the user can start it: ask them to right-click the clip and choose «${kind === "voice" ? "Sacar notas de la voz" : "Sacar notas del instrumento"}» ("${kind === "voice" ? "Get the notes of the voice" : "Get the notes of the instrument"}" in English), which also gets the notes of that clip`,
-        );
       const document = this.session.document;
+      const model = notes.model(kind);
+      if (!model.ready) {
+        const size = `${Math.round(model.bytes / 1e6)} MB`;
+        if (args.download_model !== true)
+          throw new MusicError(`The ${kind} model is not on this computer yet. It is one download of ${size}: tell the user, and if they agree call this again with download_model true`);
+        const got = await notes.download?.(kind);
+        if (!got?.ok) throw new MusicError(got?.cancelled ? "The user stopped the download of the model" : `The model could not be downloaded (${got?.error ?? "not available here"})`);
+        if (this.session.document !== document) throw new MusicError("The user opened another song while the model was being downloaded");
+      }
       const read = await notes.read(kind, clip.id, file, offset, seconds);
       if (!read.ok) throw new MusicError(read.error === "busy" ? "Four Hands is already reading the notes of a clip: one at a time. Wait for its tracks to appear" : `The notes of ${clip.name} could not be read (${read.error})`);
       if (this.session.document !== document) throw new MusicError("The user opened another song while the clip was being read");
@@ -2517,6 +2619,25 @@ export class AiDesk {
       return `${x.id} ${insertName(x)}: ${after.join(" · ") || "nothing changed"}${refused.length ? `\nIt did not take ${refused.join(", ")}` : ""}\n${this.rev()}`;
     },
   };
+
+  /** The tools that act on the app besides the song. Their closures read the desk as they are called. */
+  private readonly appHandlers = appTools({
+    app: () => this.options.app?.(),
+    session: () => this.session,
+    track: (text) => this.track(text),
+    part: (text) => this.part(text).id,
+    channel: (text) => this.chainTarget(text),
+    author: (client) => ai(client),
+    noneOpen: (client, why, anyone) => {
+      const mine = this.openOf(client);
+      if (mine) throw new MusicError(`Your intervention ${mine.id} is open, and ${why}: call end_intervention first`);
+      const other = anyone ? [...this.interventions.values()].find((iv) => !iv.closed) : undefined;
+      if (other) throw new MusicError(`${this.nameOf(other.owner)} is writing now («${other.description}»), and ${why}: wait until it ends`);
+    },
+    label: (key, params) => this.options.label?.(key, params) ?? key,
+    aiName: (client) => this.nameOf(client),
+    maxTracks: MAX_TRACKS,
+  });
 
   /** "master", or a track or bus by id or name. */
   private chainTarget(text: string): ChainTarget {
@@ -2715,8 +2836,8 @@ function isTransitionsSound(text: string): boolean {
   return /^(?:[^/]*\/)?\s*(?:transitions|transiciones)\s*$/i.test(text);
 }
 
-const READ_TOOLS = new Set(["list_effect_parameters", "get_song_overview", "get_user_context", "read_notes", "analyze", "get_changes_since", "get_history", "summarize", "list_instruments", "get_levels", "list_skills", "load_skill", "point_to"]);
-const NOT_READING_THE_SONG = new Set(["point_to", "list_skills", "load_skill"]);
+const READ_TOOLS = new Set(["get_settings", "list_effect_parameters", "get_song_overview", "get_user_context", "read_notes", "analyze", "get_changes_since", "get_history", "summarize", "list_instruments", "get_levels", "list_skills", "load_skill", "point_to"]);
+const NOT_READING_THE_SONG = new Set(["get_settings", "point_to", "list_skills", "load_skill"]);
 
 /** "Threshold: -24 dB" → ["Threshold", "-24 dB"]; also "Threshold = -24" and "threshold -24". */
 function splitSetting(line: string, n: number): [string, string] {

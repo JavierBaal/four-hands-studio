@@ -10,12 +10,16 @@
  * add_track and update_track). 19/10/2026: analyze. 20/10/2026: list_skills and load_skill.
  * Still to come in H4: summarize, get_changes_since, get_history, get_proposals and withdraw_proposal.
  *
+ * 30/12/2026: whatever the user can do in the app, their AI can do too (docs/mcp.md, 7.1), freezing,
+ * undoing, playing, the view, files and settings included; desktop/src/main/ai/coverage.ts says with
+ * which tool, and neither the types nor its test pass when something new has none.
+ *
  * No tool composes (docs/mcp.md, 8): they read, write, and transform mechanically.
  */
 import { z } from "zod";
 
 /** Bumped whenever a tool, its parameters or its meaning changes. The app refuses other bridges. */
-export const TOOLS_VERSION = 43;
+export const TOOLS_VERSION = 44;
 
 /**
  * Track colours by name (H3.2). The app's palette (desktop/src/shared/track-colors.ts) has the same
@@ -43,7 +47,11 @@ Respect what the user played: notes may carry a timing deviation (~s, ~d). Movin
 keep each note's deviation. Quantize only when the user asks or clearly wants it.
 To change only the pitches of a rhythm the user drew or played, use repitch_notes.
 
-Never assume you can move the user's view, selection or playback. To show something, use point_to.
+You can do whatever the user can do in the app: play and stop (playback), move their view and selection
+(set_view), undo (undo), freeze tracks (freeze_tracks), bring files in (add_files), open and save songs
+(song_file), references (references) and settings (get_settings, change_settings). The user is working at the
+same screen: do those when they ask for them or when what they asked needs them, and say what you did.
+To show a place without moving anything, use point_to.
 
 You cannot hear. After writing anything substantial, run analyze on what you touched and fix what is
 clearly unintended before handing the turn back; then tell the user what only their ears can judge.
@@ -218,7 +226,7 @@ export const TOOLS: readonly ToolDefinition[] = [
       "Writes the mix to audio files, as File > Export audio does (F2.4): the whole song or its loop, rendered offline in the audio engine with every plugin, effect, fader and bus, " +
       "mute and solo respected (tracks sent by MIDI to another program are left out), plus the tail until the sound dies away. " +
       "'format': 'wav', 'mp3' (320 kbps) or 'both' (default). 'quality' for the WAV: 'studio' (48 kHz, 24 bit, the default) or 'cd' (44.1 kHz, 16 bit). " +
-      "The files go to the user's Exportaciones folder (Documents/Four Hands), named after the song, never over an earlier export. " +
+      "The files go to the user's Exportaciones folder (Documents/Four Hands), named after the song, never over an earlier export; 'folder' chooses another one. " +
       "It answers where they are, how long, and their integrated loudness (LUFS) and true peak (dBTP). It never changes the song and never normalises the volume. " +
       "Only when the user asks for a file: it takes about as long as the song, and the engine is silent meanwhile. To judge the mix, use analyze_mix; this delivers it. " +
       "'stems' also writes stems in the same pass (WAV only, in a folder '<song> - stems', all lined up from the start, without the Master's effects): " +
@@ -232,6 +240,7 @@ export const TOOLS: readonly ToolDefinition[] = [
       title: z.string().max(200).optional().describe("The title in the files and their name; default the song's title"),
       stems: z.union([z.enum(["groups", "tracks", "sum"]), z.array(z.string().max(200)).max(500)]).optional().describe("Also write stems: 'groups', 'tracks', 'sum' or names of tracks and buses"),
       with_mix: z.boolean().optional().describe("With stems: also the mix (default true)"),
+      folder: z.string().max(1000).optional().describe("Another folder that exists, whole path; it stays chosen for the next exports"),
     },
     annotations: write,
   },
@@ -278,10 +287,11 @@ export const TOOLS: readonly ToolDefinition[] = [
       "The notes are the user's (what they played or sang), and the history says you took them out. Then read them with read_notes. " +
       "Use it when the user wants you to work from a recording, not on every clip you see; look first whether its notes are already in a track under it. " +
       "It takes from a few seconds to some minutes, depending on the clip and the computer, and the user sees how far it is on the clip. If the call runs out of time, do not repeat it: the tracks arrive anyway (get_song_overview). " +
-      "If the model is not downloaded it says so: only the user can download it.",
+      "If the model is not downloaded it says so and how big it is: tell the user, and with their yes pass download_model true.",
     inputSchema: {
       clip: z.string().max(200).describe("The audio clip: its id (get_song_overview lists them, 'p3') or its name"),
       source: z.enum(["voice", "instrument"]).describe("What is in it: 'voice' or 'instrument'"),
+      download_model: z.boolean().optional().describe("Download the model first if it is not on the computer. Only after the user agrees to the size"),
     },
     annotations: write,
   },
@@ -684,6 +694,8 @@ export const TOOLS: readonly ToolDefinition[] = [
       pan: z.number().min(-100).max(100).optional(),
       mute: z.boolean().optional().describe("Silence the whole track (an arrangement decision)"),
       color: z.string().optional().describe(COLOR_HELP),
+      output: z.enum(["here", "midi_out"]).optional().describe("Where it sounds: 'here' in Four Hands, or 'midi_out': in another program, through the MIDI port of the settings"),
+      guide: z.boolean().optional().describe("An audio track: show its waveform over the piano roll"),
     },
     annotations: write,
   },
@@ -692,7 +704,7 @@ export const TOOLS: readonly ToolDefinition[] = [
     title: "Balance the mix",
     description:
       "Set volume, pan, mute, routing and sends of several tracks and buses (and the master's volume) in one step, one per line: the track or bus (id or name), then any of " +
-      "'vol 70' (0-100), 'pan -30' (-100 left to 100 right; also 'pan L30', 'pan R20', 'pan C'), 'mute' or 'unmute', " +
+      "'vol 70' (0-100), 'pan -30' (-100 left to 100 right; also 'pan L30', 'pan R20', 'pan C'), 'mute' or 'unmute', 'solo' or 'unsolo', " +
       "'to Voces' (where its sound goes after the fader: a bus, or 'to master'), 'send Delay 25' (a send to a bus, 0-100, after the fader; add 'pre' for before it), 'nosend Delay'. " +
       "E.g. 't1 vol 65 pan -40', 'Violines vol 80 pan L25 send Reverb 35', 'Bateria mute', 'Violín 1 to Cuerdas', 'Cuerdas vol 85 to Mix bus', 'Voz send Delay 20'. Read the current mix in get_song_overview first. " +
       "A line 'master vol 90' sets the master fader (0-100, 100 = 0 dB, the default): lower it only to take the whole mix down, not to fix one track. " +
@@ -700,7 +712,7 @@ export const TOOLS: readonly ToolDefinition[] = [
       "tracks sounding in the user's DAW get their send to the reverb bus as CC91, where their own reverb may already be on. " +
       "A bus groups tracks (subgroup: one fader and one chain of effects for all the strings) or takes sends (a reverb or delay shared by many). Buses chain (Voces → Mix bus → Master) and never loop. " +
       "You cannot hear the result: describe what you changed and why, and let the user listen. " +
-      "Solo is the user's listening tool and is not available.",
+      "'solo' and 'unsolo' work too: solo is for listening to a few tracks apart, never a way to mix, so take it off when done.",
     inputSchema: {
       intervention_id: INTERVENTION,
       mix: z.string().describe("One track or bus per line, e.g. 't1 vol 65 pan -40' or 'Cuerdas to Mix bus'"),
@@ -718,11 +730,12 @@ export const TOOLS: readonly ToolDefinition[] = [
       "velocity / expression / modulation: 'yes', 'weak', 'no' or 'untested', then optionally ': ' and a short note ('weak: only from v80 up'). " +
       "range: the keys that sound, in Four Hands' scientific pitch (middle C = C4): 'C2-C6'. Kontakt numbers octaves one lower (its C3 is C4 here): convert what its keyboard shows. " +
       "keyswitches: 'C1 Sustain, C#1 Staccato' (same numbering; 'none' clears them). own_reverb: 'off', 'on' or 'none' (it has none). " +
-      "The user reads the card: write names, notes and 'why' in the user's language. A track without a card gets a new one named 'name' (required then); 'use' links an existing card of the catalog by its name instead. Linking is one undo step in the song; the card's content is not undone.",
+      "The user reads the card: write names, notes and 'why' in the user's language. A track without a card gets a new one named 'name' (required then); 'use' links an existing card of the catalog by its name instead; 'unlink' true leaves the track without a card (the card stays in the catalog). Linking is one undo step in the song; the card's content is not undone.",
     inputSchema: {
       intervention_id: INTERVENTION,
       track: z.string().describe("A track that sounds through a plugin: id or name"),
       use: z.string().optional().describe("Link this existing card (its name) instead of creating one"),
+      unlink: z.boolean().optional().describe("true, alone: the track no longer has a card"),
       name: z.string().optional().describe("The library and instrument, e.g. 'Symphonic Strings · Violas'"),
       velocity: z.string().optional(),
       expression: z.string().optional().describe("CC11"),
@@ -998,15 +1011,229 @@ export const TOOLS: readonly ToolDefinition[] = [
     title: "Remove annotations",
     description:
       "Remove annotations of yours that no longer describe the music (an earlier version, bars that moved). " +
-      "ids from get_song_overview, or a range: every annotation of yours that starts there. The user's annotations are never removed: ask them.",
+      "ids from get_song_overview, or a range: every annotation of yours that starts there. The user's annotations stay, unless they ask you to remove them: then their ids and 'the_users' true.",
     inputSchema: {
       intervention_id: INTERVENTION,
       ids: z.array(z.string()).optional().describe("E.g. ['a1', 'a2']"),
       range: z.string().optional().describe(RANGE_HELP),
+      the_users: z.boolean().optional().describe("With ids: also annotations the user wrote. Only when they asked for it"),
+    },
+    annotations: destructive,
+  },
+
+  // -------------------------------------------------------------------------
+  // The rest of the app (30/12/2026; docs/mcp.md, 7.1): what the user does with their hands, their AI can do.
+  {
+    name: "edit_parts",
+    title: "Edit parts",
+    description:
+      "What the arrangement does with parts (phrases and audio clips) that move_parts, split_part and remove_parts do not: " +
+      "'rename' them; 'resize' one (its start or its end; a phrase never leaves its own notes out, an audio clip shows more or less of its file); " +
+      "'join' two or more of the same track into one; 'add' an empty phrase to a track.",
+    inputSchema: {
+      intervention_id: INTERVENTION,
+      action: z.enum(["rename", "resize", "join", "add"]),
+      parts: z.array(z.string()).optional().describe("Ids (get_song_overview, 'p3') or names. One for 'resize'; not for 'add'"),
+      name: z.string().max(200).optional().describe("For 'rename', and optional for 'add'"),
+      start: z.string().optional().describe(`For 'resize' and 'add'. ${POSITION_HELP}`),
+      end: z.string().optional().describe("For 'resize' and 'add': where it ends, not included, e.g. '9.1' to fill up to the end of bar 8"),
+      track: z.string().optional().describe("For 'add': track id or name"),
+      base_revision: BASE,
+    },
+    annotations: write,
+  },
+  {
+    name: "update_bus",
+    title: "Change a bus",
+    description: "Change a bus's name, its colour or its place among the buses. Its fader, balance, mute, solo, output and sends go with set_mix.",
+    inputSchema: {
+      intervention_id: INTERVENTION,
+      bus: z.string().describe("Bus id or name"),
+      name: z.string().max(200).optional(),
+      color: z.string().optional().describe(COLOR_HELP),
+      position: z.number().int().min(1).optional().describe("New place, 1 = first"),
+    },
+    annotations: write,
+  },
+  {
+    name: "freeze_tracks",
+    title: "Freeze tracks",
+    description:
+      "Freezes tracks that play through a plugin: each one becomes rendered audio and its plugin leaves the engine, so a song with many samplers plays without cuts. The music stays: nothing is lost, and unfreezing brings the plugin back as it was. " +
+      "'freeze' (with its effects inside unless with_effects is false; its fader, balance, sends and automation of the mix keep working), 'unfreeze', " +
+      "'refreeze' (render it again: the overview says when the tempo changed since), 'to_audio' (its sound as a new audio track under it; the frozen one stays, muted), 'cancel' (a freeze under way). " +
+      "A frozen track's notes, parts and instrument cannot change: to change them, unfreeze it, write, and freeze it again; tell the user you do. " +
+      "Rendering stops playback and takes up to the length of the song. One undo step of its own: no intervention, and end yours first.",
+    inputSchema: {
+      action: z.enum(["freeze", "unfreeze", "refreeze", "to_audio", "cancel"]),
+      tracks: z.array(z.string()).optional().describe("Track ids or names; needed except for 'cancel'"),
+      with_effects: z.boolean().optional().describe("For 'freeze': its effects inside the audio, which frees them too (default true)"),
+    },
+    annotations: write,
+  },
+  {
+    name: "undo",
+    title: "Undo and redo",
+    description:
+      "Undoes or redoes steps of the song, as Ctrl+Z and the history panel do: the last ones, whoever made them (one intervention of yours is one step). " +
+      "'go_to' goes back or forward to right after a step of get_history (its revision, 'r120'); 'r0' is the song as it was opened. " +
+      "To take back your own last intervention, or when the user asks; if the step is the user's, only when they ask. What is undone can be redone until something new is written. End your intervention first.",
+    inputSchema: {
+      action: z.enum(["undo", "redo", "go_to"]),
+      steps: z.number().int().min(1).max(100).optional().describe("For 'undo' and 'redo': how many (default 1)"),
+      revision: z.string().optional().describe("For 'go_to', e.g. 'r120'"),
+    },
+    annotations: write,
+  },
+  {
+    name: "resolve_proposal",
+    title: "Accept or discard",
+    description:
+      "Accepts or discards a pending proposal (when the user reviews what you write as proposals). The decision is the user's: call it only when they have told you in the conversation what to do with it, never on your own. get_user_context lists the pending ones.",
+    inputSchema: {
+      action: z.enum(["accept", "discard"]),
+      proposal: z.string().optional().describe("Its id; not needed when there is only one"),
+    },
+    annotations: write,
+  },
+  {
+    name: "playback",
+    title: "Play and stop",
+    description:
+      "The transport: 'play' (from the cursor, or from 'from'), 'stop', 'record' (the MIDI keyboard on the active track, with its count-in; again or 'stop' ends the take), or no action to only change the rest. " +
+      "'loop' sets the loop region or takes it off; 'metronome'; 'computer_keyboard' plays notes with the computer's keyboard; " +
+      "'listen' hears the song 'with' or 'without' the pending proposal or your last intervention. " +
+      "The user hears it: play when they ask, or when what they asked needs it (get_levels and analyze_mix read the last playback; analyze_mix can also measure without playing). It answers at once, without waiting for the end.",
+    inputSchema: {
+      action: z.enum(["play", "stop", "record"]).optional(),
+      from: z.string().optional().describe(`Where it starts, and where the cursor stays: ${POSITION_HELP} Also 'section:Coro' or 'loop'`),
+      loop: z.string().optional().describe(`${RANGE_HELP} Or 'off'`),
+      metronome: z.boolean().optional(),
+      computer_keyboard: z.boolean().optional(),
+      listen: z.enum(["with", "without"]).optional(),
+    },
+    annotations: write,
+  },
+  {
+    name: "set_view",
+    title: "Move the view",
+    description:
+      "What the user sees and holds: the active track, the selection, the cursor, the bars in sight, the editor or the console, the side column, the tool, the grid, the layers, and any window of the app or of a plugin. It changes nothing in the song. " +
+      "When they ask ('open Kontakt', 'show me the chorus', 'select the melody'), or to leave ready what they are about to do. To show a place without taking them there, point_to.",
+    inputSchema: {
+      track: z.string().optional().describe("The active track: id or name"),
+      select: z.string().optional().describe(`Notes of the active track: ${RANGE_HELP} Or note ids, 'n12 n13'; 'none' to clear`),
+      select_parts: z.array(z.string()).optional().describe("Parts selected in the arrangement: ids or names; [] for none"),
+      cursor: z.string().optional().describe(POSITION_HELP),
+      show: z.string().optional().describe(`Bars that fill the piano roll: ${RANGE_HELP}`),
+      show_arrangement: z.string().optional().describe("Bars that fill the arrangement; 'all' for the whole song"),
+      rows: z.enum(["taller", "shorter"]).optional().describe("The piano roll's rows, one step"),
+      main: z.enum(["piano_roll", "console"]).optional().describe("What is under the arrangement"),
+      console: z.enum(["wide", "narrow", "full", "normal"]).optional().describe("Wide or narrow strips; 'full' hides the arrangement, 'normal' brings it back"),
+      side: z.enum(["track", "sounds", "ai", "closed"]).optional().describe("The side column"),
+      tool: z.enum(["arrow", "pencil", "eraser", "zoom", "scissors"]).optional(),
+      grid: z.enum(["off", "on", "1/1", "1/2", "1/4", "1/8", "1/16", "1/4t", "1/8t", "1/16t"]).optional(),
+      lane: z.enum(["velocity", "pedal", "expression", "modulation"]).optional().describe("The lane under the piano roll"),
+      automation_lanes: z.array(z.string()).optional().describe("The tracks, buses or 'master' whose automation lanes are open; [] closes them all"),
+      authorship: z.boolean().optional().describe("The layer that colours who wrote each note"),
+      scale: z.boolean().optional().describe("The layer that marks the notes of the key"),
+      keyboard_guide: z.boolean().optional().describe("The on-screen guide of the computer keyboard as a piano"),
+      note_names: z.enum(["solfege", "letters"]).optional().describe("Do Re Mi or C D E"),
+      open: z
+        .string()
+        .optional()
+        .describe(
+          "'instrument Violines' or 'effect x3' (its window), 'settings' or 'settings ai|sound|plugins|midi|folders|advanced', 'export', 'freeze' (freeze several), " +
+            "'folder songs|exports|backups|sounds|skills' and 'song folder' (in the system's file manager), 'tool soundTest|blind|devTools' (the test windows), or 'nothing' to close the app's windows",
+        ),
+      reset_layout: z.boolean().optional().describe("Sizes and panels as they come"),
+    },
+    annotations: { ...write, idempotentHint: true },
+  },
+  {
+    name: "add_files",
+    title: "Bring files in",
+    description:
+      "Brings files of the user's computer into Four Hands, as dropping them on the window does. By what they are: " +
+      "audio (wav, aif, flac, mp3, ogg) as clips, on an audio track or on new ones; MIDI (.mid) as notes, on a track or on new ones; sound banks (.sf2, .sf3, .dls) to the user's banks; a skill (.zip) to the user's skills. " +
+      "The files are copied and never change. Only files the user names or gave you the path of. Audio and MIDI go in one undo step per call: no intervention, and end yours first. Notes from a file are the user's.",
+    inputSchema: {
+      paths: z.array(z.string().max(1000)).min(1).max(50).describe("Whole paths on the user's computer"),
+      track: z.string().optional().describe("An audio track for audio, a MIDI track for MIDI: id or name. New tracks if omitted"),
+      at: z.string().optional().describe(`Where the first one starts (the cursor if omitted). ${POSITION_HELP}`),
+    },
+    annotations: write,
+  },
+  {
+    name: "references",
+    title: "Reference tracks",
+    description:
+      "The user's reference tracks, to compare the mix with music they like: 'list' them, 'add' an audio file to their library and to the song, 'choose' the one in use, 'remove' it from the song, 'default' (every new song starts with it; on false: no longer), " +
+      "'listen' (on: the reference sounds instead of the song; off: the song again) and 'match' (on: at the loudness of the mix). To measure against one, compare_reference.",
+    inputSchema: {
+      action: z.enum(["list", "add", "choose", "remove", "default", "listen", "match"]),
+      reference: z.string().optional().describe("Its id or name; for 'add', the file's whole path"),
+      on: z.boolean().optional().describe("For 'default', 'listen' and 'match' (default true)"),
+    },
+    annotations: write,
+  },
+  {
+    name: "song_file",
+    title: "Songs: open, save",
+    description:
+      "The File menu: 'list' the songs of the user's folder, 'new', 'open' (a .fourhands song, or a .mid as a new song), 'demo', 'save', 'save_as', 'export_midi'. " +
+      "Four Hands saves by itself, so opening another song loses nothing, but it takes the user away from the one in front of them: only when they ask, and end your intervention first. " +
+      "It never writes over a file that exists. After opening one, everything you knew about the song is of another: read it again.",
+    inputSchema: {
+      action: z.enum(["list", "new", "open", "demo", "save", "save_as", "export_midi"]),
+      path: z.string().max(1000).optional().describe("For 'open', 'save_as' and 'export_midi': a whole path, or only a name for the user's songs folder"),
+    },
+    annotations: write,
+  },
+  {
+    name: "get_settings",
+    title: "Read the settings",
+    description: "Every setting of the app and what it can be: the audio output, the protection against cuts, the MIDI port, the plugins and their folders, favourite and hidden sounds, skills, how you give opinions, how what you write goes in, the user's name. Read-only.",
+    inputSchema: {},
+    annotations: readOnly,
+  },
+  {
+    name: "change_settings",
+    title: "Change the settings",
+    description:
+      "Changes the app's settings, only the ones you pass. Only when the user asks for it or says yes: they are theirs, they stay for every song, and there is no undo. Read get_settings first. " +
+      "Changing the output or the protection stops playback; if an output does not open, the engine goes back to the system's and the answer says so. " +
+      "Looking for plugins opens each one and can take minutes; add only plugin folders the user names.",
+    inputSchema: {
+      output_mode: z.enum(["shared", "fast", "exclusive"]).optional(),
+      output_device: z.string().max(300).optional().describe("Its name in get_settings, or 'system'"),
+      output_rate: z.number().int().min(0).optional().describe("Hz, for 'fast' and 'exclusive'; 0: the device's"),
+      output_buffer: z.number().int().min(0).optional().describe("Samples, for 'fast' and 'exclusive'; 0: the device's"),
+      protection: z.enum(["off", "low", "medium", "high"]).optional().describe("Against cuts: more, safer and later"),
+      midi_port: z.string().max(300).optional().describe("The MIDI output for tracks that sound in another program, or 'none'"),
+      add_plugin_folder: z.string().max(1000).optional().describe("Whole path of a folder that exists"),
+      remove_plugin_folder: z.string().max(1000).optional(),
+      scan_plugins: z.boolean().optional().describe("true: look for plugins on the computer again"),
+      favorite: z.array(z.string()).optional().describe("Sounds, plugins or effects to make favourites, by name"),
+      unfavorite: z.array(z.string()).optional(),
+      hide: z.array(z.string()).optional().describe("Plugins out of the Sounds browser, by name"),
+      unhide: z.array(z.string()).optional(),
+      category: z.string().max(300).optional().describe("Move a sound in the browser: '<sound>: <category>' (keys, strings, winds, brass, perc, synths, samplers, ideas, other)"),
+      skills_on: z.array(z.string()).optional().describe("Names from get_settings"),
+      skills_off: z.array(z.string()).optional(),
+      opinions: z.enum(["direct", "gentle"]).optional().describe("How you give opinions"),
+      writes: z.enum(["direct", "proposal"]).optional().describe("What you write: straight into the song, or as proposals the user reviews"),
+      user_name: z.string().max(200).optional().describe("The artist in exported files"),
     },
     annotations: destructive,
   },
 ];
+
+/**
+ * Tools that may take as long as the song or longer (rendering, reading a clip, looking for plugins):
+ * the bridge waits 20 minutes for them instead of 5 seconds. analyze_mix, only when it renders.
+ */
+export const SLOW_TOOLS: ReadonlySet<string> = new Set(["export_audio", "set_clip", "get_clip_notes", "freeze_tracks", "add_files", "references", "song_file", "change_settings", "playback", "set_view", "get_settings"]);
 
 export interface PromptDefinition {
   name: string;

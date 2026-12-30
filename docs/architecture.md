@@ -224,6 +224,15 @@ Claude Desktop asks for permission the first time each tool is used. "Allow alwa
 - The annotations are the permission interface the user sees, and a test checks which tools are read-only.
 - Each tool's `title` is short and clear, because the user sees it in Claude's settings.
 
+### 6.4 What the AI does in the app
+
+Since 30/12/2026 the AI can do whatever the user can ([mcp.md](mcp.md), 7.1), not only change the song. The desk (`main/ai/desk.ts`) still answers every tool; those of the app are in `main/ai/app-tools.ts`, and reach it through one interface, `AppControl` (`shared/ai-control.ts`):
+
+- **What changes the song** (freezing, files) is a transaction signed by the AI, an undo step of its own, through the same commands as the window.
+- **What lives in the main process** (songs, files, references) is done there, by the same functions the menus call.
+- **What lives in the window** (playback, the view, the settings) is asked of it over IPC (`fh:ai-ask`, `fh:ai-answer`), and `renderer/ai-control.ts` calls the same methods as the buttons and the keys. The window answers what happened, so the AI hears "it did not start" instead of supposing it did.
+- `main/ai/coverage.ts` keeps the rule: something new in the app without its tool, or a written reason, does not compile.
+
 ## 7. Sound and MIDI input
 
 ### 7.1 Engine
@@ -310,7 +319,7 @@ The repository needs **Node 24** (npm 11); with npm 10 the install fails because
 
 - **Core:** tests for every command, the authorship rule, deviation when moving, conflicts and proposals, and the MIDI round trip of `Dilatacion.mid`.
 - **MCP tools:** a simulated MCP client walks the main user journeys against the core, without the interface.
-- **End to end:** Playwright drives the real Electron app (`npm run arranque`, `npm run puente`, `npm run interaccion`), including a real MCP client talking to the packed bridge.
+- **End to end:** Playwright drives the real Electron app (`npm run arranque`, `npm run puente`, `npm run mando`, `npm run interaccion`), including a real MCP client talking to the packed bridge.
 
 ### 11.3 Tools
 

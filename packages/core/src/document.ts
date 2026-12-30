@@ -80,7 +80,7 @@ export class CommandError extends Error {
 export class FrozenTrackError extends CommandError {
   override name = "FrozenTrackError";
   constructor(readonly track: string) {
-    super(`«${track}» is frozen: it plays as rendered audio, so what is inside it (notes, parts, instrument, and its effects if they were included) cannot change. Only the user can unfreeze it, with the snowflake in its header: ask them to`);
+    super(`«${track}» is frozen: it plays as rendered audio, so what is inside it (notes, parts, instrument, and its effects if they were included) cannot change. Unfreeze it first (freeze_tracks, or the snowflake in its header), and freeze it again afterwards`);
   }
 }
 

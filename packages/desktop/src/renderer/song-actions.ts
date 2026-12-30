@@ -40,13 +40,12 @@ import { barRange, keyName } from "./music.js";
 import { type ClipFile, type ClipFit, type ClipShaping, MidiFileError, type Part, REPEAT_MAX, clipName, clipSource, isAudioTrack, midiFragment, partAt, trackParts } from "@fourhands/core";
 import { heardCommands, type NotesKind } from "../shared/heard.js";
 import type { NotesWorking } from "../shared/protocol.js";
-import { type MidiDropTarget, baseName, isMidiFile, planMidiDrop } from "./midi-drop.js";
+import { type MidiDropTarget, baseName, isMidiFile, planMidiDrop } from "../shared/midi-drop.js";
 import { gridTicks, snapNearest } from "./roll/geometry.js";
 import type { Replica } from "./replica.js";
 import { SIZE, TRACK_PALETTE, trackColor, trackColorIndex } from "./theme.js";
 import { dbToVolume, formatDb, parseDb, parsePan, parseReverb, volumeToDb } from "../shared/mix.js";
-import { type FileTempo, formatBpm, formatGain, formatSeconds, signed, tempoForSong } from "../shared/clip-fit.js";
-import type { FileKey } from "../shared/clip-key.js";
+import { formatBpm, formatGain, formatSeconds, signed, clipArrivesWith } from "../shared/clip-fit.js";
 import { canFreeze, frozenStale } from "@fourhands/core";
 import { SILENCE_DB, type AutoPoint, laneValueAt, lanesOf, parseLaneKey } from "@fourhands/core";
 import { staticValue } from "../shared/automation.js";
@@ -377,6 +376,14 @@ export class SongActions {
     this.changed();
   }
 
+  /** Goes up when a setting changes from outside its panel (the user's AI): the open one reads it again. */
+  settingsVersion = 0;
+  settingsChanged(): void {
+    this.settingsVersion++;
+    this.skillsChanged();
+    this.changed();
+  }
+
   openSettings(section: SettingsSection | null): void {
     this.settings = section;
     if (section) this.editor.closeMenus();
@@ -495,7 +502,7 @@ export class SongActions {
       this.changed();
     }
     for (const a of added) if (!a.ok) this.say(this.t("audioNotAdded", { name: a.name, error: a.error }));
-    const ok: ClipFile[] = added.flatMap((a) => (a.ok ? [{ file: a.file, name: a.name, length: a.length, ...this.arrivesWith(a, tick) }] : []));
+    const ok: ClipFile[] = added.flatMap((a) => (a.ok ? [{ file: a.file, name: a.name, length: a.length, ...clipArrivesWith(a, bpmAt(this.song, tick)) }] : []));
     if (!ok.length) return;
     if (onTrack) {
       const track = this.song.tracks[onTrack]!;
@@ -522,18 +529,6 @@ export class SongActions {
   /** «Pista de audio…» at the top of the add-track menu (A1), before the long list of sounds. */
   audioTrackItems(): MenuItem[] {
     return [{ label: this.t("audioAddTrack"), run: () => (this.editor.closeMenus(), void this.addAudio(null)) }, { separator: true }];
-  }
-
-  /**
-   * The tempo and the key an audio is written with when it is added at `tick`. A tempo that is only
-   * heard and does not follow yet is left out: the card proposes it by the song's tempo at each
-   * moment, which often is set after the audio comes in.
-   */
-  private arrivesWith({ tempo, key }: { tempo?: FileTempo; key?: FileKey }, tick: number): Pick<ClipFile, "bpm" | "bpmFrom" | "follow" | "key" | "keyFrom"> {
-    const ofKey = key ? { key: key.key, keyFrom: key.from } : {};
-    if (!tempo || (tempo.from === "heard" && !tempo.loop)) return ofKey;
-    const own = tempoForSong(tempo, bpmAt(this.song, tick));
-    return { bpm: own.bpm, bpmFrom: own.from, follow: own.loop, ...ofKey };
   }
 
   /**
@@ -1589,6 +1584,10 @@ export class SongActions {
     if (found.target === target && (index === found.index || index === found.index + 1)) return;
     const at = found.target === target && index > found.index ? index - 1 : index;
     void this.run(this.h("hEffectMove", { effect: insertName(found.insert, this.lang), where: this.chainLabel(target) }), [{ type: "moveInsert", id, index: at, target }]);
+  }
+
+  effectAt(id: string) {
+    return findInsert(this.song, id);
   }
 
   /** Double click on an own effect: its window (a plugin opens its own, from the engine). */

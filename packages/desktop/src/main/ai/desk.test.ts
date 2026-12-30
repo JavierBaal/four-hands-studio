@@ -1,3 +1,4 @@
+import type { AppControl, WindowAskKind, WindowAsks } from "../../shared/ai-control.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -49,9 +50,13 @@ let apply: "direct" | "proposal" = "direct";
 const measureCalls: unknown[] = [];
 let measureAnswer: { ok: true; seconds: number; ms: number } | { ok: false; error: string } = { ok: false, error: "playing" };
 
+/** 30/12/2026: the app besides the song (app-tools.test.ts has its own). */
+let appControl: AppControl | undefined;
+
 /** A5b: what get_clip_notes asked to read, and what the reading gives. */
 const clipCalls: unknown[] = [];
 let clipModel = true;
+const downloads: string[] = [];
 let clipAnswer: () => Promise<ReadNotesResult> = async () => ({ ok: true, tracks: [] });
 
 async function open(file = DILATACION): Promise<void> {
@@ -91,12 +96,15 @@ async function open(file = DILATACION): Promise<void> {
     },
     clipNotes: {
       model: () => ({ ready: clipModel, bytes: 111_723_080 }),
+      download: async (kind) => (downloads.push(kind), (clipModel = true), { ok: true }),
       read: (kind, partId, file, offset, seconds) => {
         clipCalls.push({ kind, partId, file, offset, seconds });
         return clipAnswer();
       },
       commands: (song, clip, offset, tracks) => ({ ...heardCommands(song, clip, offset, tracks, translator("es"), "es"), label: "sacó las notas" }),
     },
+    app: () => appControl,
+    label: translator("es"),
     measureMix: async (bars) => {
       measureCalls.push(bars);
       return measureAnswer;
@@ -793,13 +801,22 @@ describe("H3.1: the mix and the track list", () => {
     const id = begin("Mezcla");
     const revision = session.song.revision;
     expect(fail("set_mix", { intervention_id: id, mix: "t1 vol 65\nt2 vol 140" })).toMatch(/^Line 2 \("t2 vol 140"\): volume goes from 0 to 100\. Nothing was written\.$/);
-    expect(fail("set_mix", { intervention_id: id, mix: "t1 solo" })).toMatch(/write the track or bus first/);
+    expect(fail("set_mix", { intervention_id: id, mix: "solo" })).toMatch(/write the track or bus first/);
     expect(fail("set_mix", { intervention_id: id, mix: "t1 vol 60\nt1 pan L10" })).toMatch(/appears twice/);
     expect(fail("set_mix", { intervention_id: id, mix: "t1 pan X9" })).toMatch(/is not a pan/);
     expect(session.song.revision).toBe(revision);
   });
 
-  it("update_track mutes; solo stays the user's", () => {
+  // 30/12/2026, Fran's rule: the AI can do whatever the app offers, solo included.
+  it("set_mix puts tracks and buses in solo and takes them off", () => {
+    const id = begin("Escucho el órgano");
+    expect(ok("set_mix", { intervention_id: id, mix: "t1 solo" })).toMatch(/ solo/);
+    expect(session.song.tracks.t1!.solo).toBe(true);
+    ok("set_mix", { intervention_id: id, mix: "t1 unsolo" });
+    expect(session.song.tracks.t1!.solo).toBe(false);
+  });
+
+  it("update_track mutes", () => {
     const id = begin("El órgano calla");
     ok("update_track", { intervention_id: id, track: "t1", mute: true });
     expect(session.song.tracks.t1!.mute).toBe(true);
@@ -1007,7 +1024,7 @@ describe("a frozen track (docs/architecture.md, 4.6)", () => {
     expect(ok("get_song_overview")).toMatch(/frozen \(it plays rendered audio with its effects inside/);
     const iv = /i\d+/.exec(ok("begin_intervention", { description: "notas", base_revision: `r${session.song.revision}` }))![0];
     const notes = JSON.stringify(session.document.song.notes);
-    expect(fail("add_notes", { intervention_id: iv, track: id, notes: "C4 1.1 1/4 v80" })).toMatch(/is frozen.*Only the user can unfreeze it/);
+    expect(fail("add_notes", { intervention_id: iv, track: id, notes: "C4 1.1 1/4 v80" })).toMatch(/is frozen.*Unfreeze it first \(freeze_tracks/);
     expect(JSON.stringify(session.document.song.notes)).toBe(notes);
     ok("set_mix", { intervention_id: iv, mix: `${id} vol 40` });
   });
@@ -1618,11 +1635,14 @@ describe("get_clip_notes: the notes of an audio clip (A5b, ESTUDIO_PISTAS_AUDIO.
     expect(logs.at(-1)).toMatchObject({ type: "ai_call", tool: "get_clip_notes", ok: true, ms: 90_000 });
   });
 
-  it("does not download the model: it tells the AI to ask the user", async () => {
+  it("downloads the model only when told that the user agreed", async () => {
     clipModel = false;
     const r = await ask({ clip, source: "voice" });
-    expect(r.ok ? "" : r.error).toMatch(/one download of 112 MB, and only the user can start it: .*«Sacar notas de la voz»/);
+    expect(r.ok ? "" : r.error).toMatch(/one download of 112 MB: tell the user, and if they agree call this again with download_model true/);
     expect(clipCalls).toEqual([]);
+    expect(downloads).toEqual([]);
+    expect((await ask({ clip, source: "voice", download_model: true })).ok).toBe(true);
+    expect(downloads).toEqual(["voice"]);
   });
 
   it("finds the clip by name, and says what is wrong with what it cannot read", async () => {
@@ -1743,5 +1763,234 @@ describe("parts and clips in the AI's hands, and a track again (tools version 43
     const full = await desk.callAsync("c1", "duplicate_track", { intervention_id: iv, track: cello, with_content: true });
     expect(full.ok && full.text).toMatch(/with its music/);
     expect((await desk.callAsync("c1", "duplicate_track", { intervention_id: iv, track: "Nada" })).ok).toBe(false);
+  });
+});
+
+// 30/12/2026, Fran's rule: whatever the app offers, the AI can do (docs/mcp.md, 7.1).
+describe("the rest of the app (app-tools.ts)", () => {
+  let asked: Array<[string, unknown]>;
+  let answers: Partial<{ [K in WindowAskKind]: (ask: WindowAsks[K]["ask"]) => WindowAsks[K]["answer"] | string }>;
+  let did: string[];
+  const NOW = { playing: true, recording: false, metronome: false, keyboard: false, listen: "with" as const };
+  const go = async (tool: string, args: Record<string, unknown> = {}) => {
+    const r = await desk.callAsync("c1", tool, args);
+    if (!r.ok) throw new Error(r.error);
+    return r.text;
+  };
+  const no = async (tool: string, args: Record<string, unknown> = {}) => {
+    const r = await desk.callAsync("c1", tool, args);
+    if (r.ok) throw new Error(`should have failed: ${r.text}`);
+    return r.error;
+  };
+  const plugin = (id: string) => session.handle({ type: "run", label: "Kontakt", commands: [{ type: "updateTrack", id, changes: { output: "plugin", plugin: { id: "k", name: "Kontakt 8" } } }] });
+
+  beforeEach(() => {
+    asked = [];
+    did = [];
+    answers = {
+      freeze: ({ ids, effects }) => ({ frozen: ids.map((id) => ({ id, file: `${id}.wav`, seconds: 10, ...(effects ? { effects: true } : {}) })), silent: [] }),
+      playback: () => NOW,
+      view: () => ({}),
+      change: () => ({ done: ["protection high"], problems: [] }),
+      refresh: () => ({}),
+    };
+    appControl = {
+      window: async (kind, ask) => {
+        asked.push([kind, ask]);
+        const a = (answers[kind] as ((x: unknown) => unknown) | undefined)?.(ask);
+        return (typeof a === "string" ? { ok: false, error: a } : { ok: true, value: a }) as never;
+      },
+      addAudio: async (paths) => paths.map((p) => (/roto/.test(p) ? { ok: false as const, name: path.basename(p), error: "not audio" } : { ok: true as const, file: "abc.wav", name: path.basename(p), length: 4, rate: 48000, channels: 2 })),
+      read: async (file) => new Uint8Array(fs.readFileSync(file)),
+      exists: (file, folder = false) => fs.existsSync(file) && fs.statSync(file).isDirectory() === folder,
+      addBanks: async (paths) => paths.map((p) => path.basename(p)),
+      addSkills: () => ({ added: [{ name: "mia", replaced: false }], failed: [] }),
+      addPluginFolder: (dir) => void did.push(`folder ${dir}`),
+      references: () => ({ library: [{ id: "r1", name: "Orquestal", path: "x", lufs: -11.8, range: 9, truePeak: -0.6, byDefault: false, missing: false }], inSong: [], active: null, listening: false, matched: true, mixLufs: null, busy: false }),
+      reference: async (a, client) => (did.push(`${a.kind} ${"id" in a ? a.id : ""} by ${client}`), { ok: true }),
+      songs: {
+        folder: path.join(root, "Four Hands"),
+        list: () => ["Dilatación"],
+        state: () => session.fileState(),
+        create: () => session.newSong(),
+        open: (f) => session.load(f),
+        demo: async () => {},
+        save: () => session.saveNow(),
+        saveAs: (f) => session.saveAs(f),
+        exportMidi: (f) => session.exportMidi(f),
+        reveal: () => void did.push("reveal"),
+      },
+    };
+  });
+  afterEach(() => (appControl = undefined));
+
+  it("freezes, unfreezes and freezes again, each one an undo step of the AI's", async () => {
+    expect(await no("freeze_tracks", { action: "freeze", tracks: ["t1"] })).toMatch(/Only tracks that play through a plugin.*t1/);
+    plugin("t1");
+    const iv = begin();
+    expect(await no("freeze_tracks", { action: "freeze", tracks: ["t1"] })).toMatch(/is open.*end_intervention first/);
+    ok("end_intervention", { intervention_id: iv });
+    expect(await go("freeze_tracks", { action: "freeze", tracks: ["t1"] })).toMatch(/^Frozen: .*\(t1\), with their effects inside/);
+    expect(session.song.tracks.t1!.frozen).toMatchObject({ file: "t1.wav", effects: true });
+    expect(session.history.at(-1)).toMatchObject({ actor: { by: "ai" }, label: expect.stringMatching(/^congelar /) });
+    expect(await no("freeze_tracks", { action: "freeze", tracks: ["t1"] })).toMatch(/Already frozen/);
+    await go("freeze_tracks", { action: "refreeze", tracks: ["t1"] });
+    expect(session.song.tracks.t1!.frozen).toBeDefined();
+    await go("freeze_tracks", { action: "unfreeze", tracks: ["t1"] });
+    expect(session.song.tracks.t1!.frozen).toBeUndefined();
+    session.handle({ type: "undo" });
+    expect(session.song.tracks.t1!.frozen).toBeDefined();
+  });
+
+  it("turns a frozen track into audio, and says why the window could not render", async () => {
+    plugin("t1");
+    const tracks = session.song.trackOrder.length;
+    expect(await go("freeze_tracks", { action: "to_audio", tracks: ["t1"] })).toMatch(/New audio tracks: t\d+/);
+    expect(session.song.trackOrder.length).toBe(tracks + 1);
+    plugin("t2");
+    answers.freeze = () => "The audio engine is not running";
+    expect(await no("freeze_tracks", { action: "freeze", tracks: ["t2"] })).toBe("The audio engine is not running. Nothing was written.");
+    expect(session.song.tracks.t2!.frozen).toBeUndefined();
+  });
+
+  it("undoes, redoes and goes to a step, says whose it was, and never under an open intervention", async () => {
+    const start = session.song.revision;
+    const iv = begin("Órgano más bajo");
+    ok("set_mix", { intervention_id: iv, mix: "t1 vol 30" });
+    expect(await no("undo", { action: "undo" })).toMatch(/is open/);
+    ok("end_intervention", { intervention_id: iv });
+    session.handle({ type: "run", label: "cambiaste el volumen", commands: [{ type: "updateTrack", id: "t2", changes: { volume: 0.1 } }] });
+    expect(await go("undo", { action: "undo", steps: 2 })).toMatch(/2 steps: undid «cambiaste el volumen» \(the user's\); undid «Órgano más bajo» \(Claude's\)/);
+    expect(session.song.tracks.t1!.volume).toBe(0.8);
+    expect(await go("undo", { action: "redo" })).toMatch(/redid «Órgano más bajo»/);
+    expect(await go("undo", { action: "go_to", revision: "r0" })).toMatch(/1 step/);
+    expect(await go("undo", { action: "undo" })).toMatch(/nothing to undo/);
+    expect(session.song.revision).toBeGreaterThan(start);
+  });
+
+  it("does not undo while another AI is writing", async () => {
+    desk.connect("c2", "otra-ia");
+    begin("Bajo", "c2");
+    expect(await no("undo", { action: "undo" })).toMatch(/is writing now \(«Bajo»\)/);
+  });
+
+  it("accepts and discards proposals", async () => {
+    apply = "proposal";
+    const propose = (vol: number) => {
+      const iv = begin(`Volumen ${vol}`);
+      ok("set_mix", { intervention_id: iv, mix: `t1 vol ${vol}` });
+      ok("end_intervention", { intervention_id: iv });
+    };
+    propose(30);
+    expect(session.song.tracks.t1!.volume).toBe(0.8);
+    expect(await go("resolve_proposal", { action: "accept" })).toMatch(/Accepted: «Volumen 30»/);
+    expect(session.song.tracks.t1!.volume).toBe(0.3);
+    propose(50);
+    expect(await go("resolve_proposal", { action: "discard" })).toMatch(/Discarded/);
+    expect(session.document.proposals).toEqual([]);
+    expect(session.song.tracks.t1!.volume).toBe(0.3);
+    expect(await no("resolve_proposal", { action: "accept" })).toMatch(/no pending proposals/);
+  });
+
+  it("plays from a place with a loop, and passes on what the window could not do", async () => {
+    expect(await go("playback", { action: "play", from: "9.1", loop: "9-12", metronome: true })).toMatch(/^Playing · cursor 9\.1 · loop 9\.1–13\.1/);
+    expect(asked).toEqual([["playback", { action: "play", from: 8 * 3840, metronome: true }]]);
+    expect(session.song.context.loop).toEqual({ start: 8 * 3840, end: 12 * 3840 });
+    answers.playback = () => ({ ...NOW, playing: false, problem: "It did not start" });
+    expect(await go("playback", { action: "play", loop: "off" })).toMatch(/^It did not start\nStopped .*no loop/);
+    expect(await no("playback")).toMatch(/Say what to do/);
+  });
+
+  it("moves the view: track, selection, cursor, bars, lanes and windows", async () => {
+    await go("set_view", { track: "t2", select: "all", cursor: "5.1", show: "5-8", automation_lanes: ["t1", "master"], main: "console", rows: "taller" });
+    const { context } = session.song;
+    expect(context.activeTrackId).toBe("t2");
+    expect(context.selection.length).toBe(notesOf(session.song, "t2").length);
+    expect(context.cursor).toBe(4 * 3840);
+    expect(asked).toEqual([["view", { show: { start: 4 * 3840, end: 8 * 3840 }, automationLanes: ["t1", "master"], main: "console", rows: "taller" }]]);
+    expect(await no("set_view", { open: "instrument t1" })).toMatch(/does not play through a plugin/);
+    expect(await no("set_view", { open: "nevera" })).toMatch(/not something to open/);
+    await go("set_view", { open: "settings sound" });
+    expect(asked.at(-1)).toEqual(["view", { open: { what: "settings", section: "sound" } }]);
+    await go("set_view", { open: "song folder" });
+    expect(did).toEqual(["reveal"]);
+  });
+
+  it("brings audio in as clips, on a new track or on one, in one step of the AI's", async () => {
+    const wav = path.join(root, "voz.wav");
+    fs.writeFileSync(wav, "x");
+    expect(await no("add_files", { paths: ["voz.wav"] })).toMatch(/not a whole path/);
+    expect(await no("add_files", { paths: [path.join(root, "nada.wav")] })).toMatch(/There is no file/);
+    expect(await no("add_files", { paths: [wav], track: "t1" })).toMatch(/not an audio track/);
+    const id = /New audio tracks: (t\d+)/.exec(await go("add_files", { paths: [wav], at: "3.1" }))![1]!;
+    expect(session.song.tracks[id]).toMatchObject({ kind: "audio", guide: true });
+    expect(Object.values(session.song.parts!).filter((p) => p.trackId === id)).toMatchObject([{ start: 2 * 3840 }]);
+    expect(await go("add_files", { paths: [wav], track: id, at: "20.1" })).toMatch(/^Clips p\d+/);
+    expect(session.history.at(-1)).toMatchObject({ actor: { by: "ai" }, label: "archivos añadidos: voz.wav" });
+  });
+
+  it("brings MIDI in as the user's notes, and nothing if a file is not MIDI", async () => {
+    const before = Object.keys(session.song.notes).length;
+    const bad = path.join(root, "malo.mid");
+    fs.writeFileSync(bad, "esto no es MIDI");
+    expect(await no("add_files", { paths: [DILATACION, bad] })).toMatch(/malo\.mid is not a MIDI file/);
+    expect(Object.keys(session.song.notes).length).toBe(before);
+    expect(await go("add_files", { paths: [DILATACION] })).toMatch(/new tracks.*They are the user's notes/);
+    const added = Object.values(session.song.notes).slice(before);
+    expect(added.length).toBeGreaterThan(0);
+    expect(added.every((n) => n.createdBy.by === "user")).toBe(true);
+  });
+
+  it("opens and saves songs, and never writes over a file", async () => {
+    const folder = path.join(root, "Four Hands");
+    await go("song_file", { action: "save_as", path: "Marea" });
+    expect(session.path).toBe(path.join(folder, "Marea.fourhands"));
+    expect(await no("song_file", { action: "save_as", path: "Marea" })).toMatch(/already exists/);
+    expect(await no("song_file", { action: "save_as", path: "../fuera" })).toMatch(/neither a whole path nor a name/);
+    expect(await go("song_file", { action: "export_midi", path: "Marea" })).toMatch(/Marea\.mid$/);
+    expect(await no("song_file", { action: "open", path: "Otra" })).toMatch(/There is no song/);
+    const iv = begin();
+    expect(await no("song_file", { action: "new" })).toMatch(/is open/);
+    ok("end_intervention", { intervention_id: iv });
+    expect(await go("song_file", { action: "new" })).toMatch(/It is another song/);
+    expect(session.path).not.toContain("Marea");
+  });
+
+  it("references and settings: by name, and what cannot be is said", async () => {
+    await go("references", { action: "choose", reference: "orquestal" });
+    expect(did).toEqual(["choose r1 by claude-ai"]);
+    expect(await no("references", { action: "listen" })).toMatch(/has no reference/);
+    expect(await go("change_settings", { protection: "high" })).toBe("Changed: protection high.");
+    expect(asked.at(-1)).toEqual(["change", { protection: "high" }]);
+    expect(await no("change_settings", {})).toMatch(/Say what to change/);
+    expect(await no("change_settings", { protection: "máxima" })).toMatch(/protection is one of/);
+    expect(await no("change_settings", { add_plugin_folder: path.join(root, "nada") })).toMatch(/There is no folder/);
+    await go("change_settings", { add_plugin_folder: root });
+    expect(did.at(-1)).toBe(`folder ${root}`);
+  });
+
+  it("edits parts and buses, sends a track to the MIDI port, and removes the user's annotations only when told", () => {
+    const iv = begin("Orden");
+    const part = Object.values(session.song.parts!)[0]!;
+    ok("edit_parts", { intervention_id: iv, action: "rename", parts: [part.id], name: "Entrada" });
+    expect(session.song.parts![part.id]!.name).toBe("Entrada");
+    expect(ok("edit_parts", { intervention_id: iv, action: "add", track: "t1", start: "90.1", end: "94.1", name: "Coda" })).toMatch(/«Coda».*90\.1–94\.1/);
+    ok("add_bus", { intervention_id: iv, name: "Uno" });
+    ok("add_bus", { intervention_id: iv, name: "Dos" });
+    expect(ok("update_bus", { intervention_id: iv, bus: "Dos", name: "Cuerdas", position: 1 })).toMatch(/^Buses now: 1\. Cuerdas \(b\d+\) · 2\. Uno/);
+    ok("update_track", { intervention_id: iv, track: "t1", output: "midi_out" });
+    expect(session.song.tracks.t1!.output).toBe("external");
+    ok("update_track", { intervention_id: iv, track: "t1", output: "here" });
+    expect(session.song.tracks.t1!.output ?? "internal").toBe("internal");
+    session.handle({ type: "run", label: "anotaste", commands: [{ type: "addAnnotation", spec: { start: 0, end: 3840, trackIds: [], text: "que respire" } }] });
+    const mine = Object.values(session.song.annotations).find((a) => a.text === "que respire")!.id;
+    expect(fail("remove_annotations", { intervention_id: iv, ids: [mine] })).toMatch(/is the user's/);
+    ok("remove_annotations", { intervention_id: iv, ids: [mine], the_users: true });
+    expect(session.song.annotations[mine]).toBeUndefined();
+  });
+
+  it("says so in a copy without the app", async () => {
+    appControl = undefined;
+    expect(await no("playback", { action: "play" })).toMatch(/cannot do that from here/);
   });
 });

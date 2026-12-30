@@ -3,7 +3,7 @@
  * as compact text in English. Pure functions of the song, so they are tested without the app.
  * Notes themselves are formatted by the core (compact.ts).
  */
-import { isTransitions, type AudioClip, CURVE_MODULES, type CurveModule, DYNAMIC_BANDS, curvePointsText, curvePreset, presetNames, clipShape, clipShift, clipSource, type Insert, automationSummary, busList, trackParts, laneLabel, insertName, kindName, paramDefs, paramText } from "@fourhands/core";
+import { isTransitions, type AudioClip, CURVE_MODULES, type CurveModule, DYNAMIC_BANDS, curvePointsText, curvePreset, presetNames, clipShape, clipShift, clipSource, type Insert, automationSummary, busList, trackParts, laneLabel, insertName, kindName, paramDefs, paramText, frozenStale } from "@fourhands/core";
 import { type EngineLevels, type EngineLoad, levelsReport } from "../../shared/mix.js";
 import { trackColorId } from "../../shared/track-colors.js";
 import {
@@ -75,7 +75,7 @@ export function mixText(track: Pick<Track, "volume" | "pan" | "mute" | "solo" | 
   const level = (n: number) => Math.round(n * 100);
   const out = track.bus ? ` → ${song.buses?.[track.bus]?.name ?? track.bus}` : "";
   const sends = (track.sends ?? []).map((x) => ` send ${song.buses?.[x.bus]?.name ?? x.bus} ${level(x.level)}${x.pre ? " pre" : ""}`).join("");
-  return `mix vol ${level(track.volume)} pan ${panText(track.pan)}${out}${sends}${track.mute ? " muted" : ""}${track.solo ? " solo" : ""}${track.frozen ? ` frozen (it plays rendered audio${track.frozen.effects ? " with its effects inside" : ""}: only the user can unfreeze it to change what is inside)` : ""}`;
+  return `mix vol ${level(track.volume)} pan ${panText(track.pan)}${out}${sends}${track.mute ? " muted" : ""}${track.solo ? " solo" : ""}${track.frozen ? ` frozen (it plays rendered audio${track.frozen.effects ? " with its effects inside" : ""}${frozenStale(song, track) ? "; the tempo changed since, so it no longer fits: refreeze it" : ""}: to change what is inside, unfreeze it with freeze_tracks)` : ""}`;
 }
 
 function bars(from: number, to: number): string {

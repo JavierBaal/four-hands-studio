@@ -301,6 +301,9 @@ export const CH = {
   freezeCancel: "fh:freeze-cancel",
   freezeProgress: "fh:freeze-progress",
   exportShow: "fh:export-show",
+  // 30/12/2026: what the user's AI asks of the window (shared/ai-control.ts).
+  aiAsk: "fh:ai-ask",
+  aiAnswer: "fh:ai-answer",
   exportPlanRequest: "fh:export-plan-request",
   exportPlanReply: "fh:export-plan-reply",
   userName: "fh:user-name",

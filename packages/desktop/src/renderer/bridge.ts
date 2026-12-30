@@ -13,6 +13,7 @@ import { checkSum, stemChoices, stemFileName, stemsFolderName, type StemKey } fr
 import type { ReferencesWindowState } from "../shared/references.js";
 import { harnessReferenceSeed } from "./harness-references.js";
 import type { ReferenceAction } from "./references-store.js";
+import type { WindowAskKind } from "../shared/ai-control.js";
 import type { FreezeRequest, FreezeResult } from "../shared/freeze.js";
 import type { ExportDefaults, ExportPlan, ExportProgress, ExportRangeKind, ExportRequest, ExportResult, ExportedStem } from "../shared/export.js";
 import { type AddedAudio, type AudioProgress, type AiApply, type AiState, type AiTone, DEFAULT_AI_APPLY, DEFAULT_AI_TONE, type FileState, type FolderKind, type Folders, type MenuAction, type ToolKind, NO_AI, type PatchMessage, type Reply, type Request, type SkillCardInfo, type SkillImportResult, type Snapshot, type SoundBankInfo, type ViewInfo, type NotesModelState, type NotesWorking, undoStateOf } from "../shared/protocol.js";
@@ -215,6 +216,9 @@ export interface Bridge {
   /** The AI's export_audio: the main process asks the window for what the engine plays. */
   onExportPlanRequest(listener: (request: { id: number; range: ExportRangeKind; stems?: StemKey[]; measure?: { from?: number; to?: number } }) => void): () => void;
   exportPlanReply(reply: { id: number; plan: ExportPlan | null; error?: string | undefined; measureFrom?: number }): void;
+  /** 30/12/2026: what the user's AI asks the window to do (shared/ai-control.ts, renderer/ai-control.ts). */
+  onAiAsk(listener: (ask: { id: number; kind: WindowAskKind; ask: unknown }) => void): () => void;
+  aiAnswer(id: number, answer: { ok: true; value: unknown } | { ok: false; error: string }): void;
   /** Ajustes › Carpetas › Tu nombre: the artist of exported files. */
   userName(): Promise<string>;
   setUserName(name: string): Promise<string>;
@@ -619,6 +623,8 @@ const libraryListeners = new Set<(c: LibraryCatalog) => void>();
     freezeCancel: () => void (freezeState.cancelled = true),
     onFreezeProgress: (l) => on(freezeProgress, l),
     exportShow: (file) => console.log("[fh] show", file),
+    onAiAsk: () => () => {},
+    aiAnswer: () => {},
     onExportPlanRequest: () => () => {},
     exportPlanReply: () => {},
     userName: async () => exportState.defaults.artist,

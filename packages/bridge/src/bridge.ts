@@ -13,7 +13,7 @@ import WebSocket from "ws";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { BRIDGE_CONFIG_FILE, PROMPTS, SERVER_INSTRUCTIONS, TOOLS, TOOLS_VERSION, bridgeConfigDir } from "@fourhands/mcp-tools";
+import { BRIDGE_CONFIG_FILE, PROMPTS, SERVER_INSTRUCTIONS, SLOW_TOOLS, TOOLS, TOOLS_VERSION, bridgeConfigDir } from "@fourhands/mcp-tools";
 
 declare const __BRIDGE_VERSION__: string;
 const BRIDGE_VERSION = typeof __BRIDGE_VERSION__ === "string" ? __BRIDGE_VERSION__ : "dev";
@@ -109,7 +109,7 @@ function connect(): Promise<WebSocket> {
  * (get_clip_notes, A5b): they get 20 minutes.
  */
 const callTimeoutMs = (tool: string, args: unknown) =>
-  tool === "export_audio" || tool === "set_clip" || tool === "get_clip_notes" || (tool === "analyze_mix" && !!args && typeof args === "object" && (args as { render?: unknown }).render === true) ? 20 * 60_000 : 5000;
+  SLOW_TOOLS.has(tool) || (tool === "analyze_mix" && !!args && typeof args === "object" && (args as { render?: unknown }).render === true) ? 20 * 60_000 : 5000;
 
 async function callApp(tool: string, args: unknown): Promise<AppResult> {
   let sock: WebSocket;

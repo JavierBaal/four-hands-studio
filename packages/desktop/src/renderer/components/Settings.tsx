@@ -57,7 +57,7 @@ export function Settings({ audio }: { audio: AudioLayer }) {
             );
           })}
         </nav>
-        <section className="setpane">
+        <section className="setpane" key={actions.settingsVersion}>
           <div className="setphead">
             <h2>{t(NAV[section].label)}</h2>
             <button className="ibtn" aria-label={t("close")} title={`${t("close")} (Esc)`} onClick={() => actions.openSettings(null)}>

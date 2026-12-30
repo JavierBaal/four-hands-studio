@@ -4,7 +4,7 @@
  * sides name that copy the same way, from the file and the stretch it needs, so a plan built before
  * the copy exists is already right: the clip is silent until it arrives.
  */
-import { CLIP_BPM_MAX, CLIP_BPM_MIN, type ClipWarp, type Part, type Song, clipWarp, isAudioTrack } from "@fourhands/core";
+import { CLIP_BPM_MAX, CLIP_BPM_MIN, type ClipFile, type ClipWarp, type Part, type Song, clipWarp, isAudioTrack } from "@fourhands/core";
 import type { FileKey } from "./clip-key.js";
 
 /** The name of a file's stretched copy, in the audio folder's own subfolder. */
@@ -72,6 +72,18 @@ export function tempoForSong(tempo: FileTempo, song: number): FileTempo {
   const other = [tempo.bpm / 2, tempo.bpm * 2].find((b) => b >= CLIP_BPM_MIN && b <= CLIP_BPM_MAX && far(b) < CLOSE && far(b) < far(tempo.bpm));
   const bpm = other ?? tempo.bpm;
   return { ...tempo, bpm: Math.round(bpm * 1000) / 1000 };
+}
+
+/**
+ * The tempo and the key an audio is written with when it is added where the song goes at `song`. A
+ * tempo that is only heard and does not follow yet is left out: the card proposes it by the song's
+ * tempo at each moment, which often is set after the audio comes in.
+ */
+export function clipArrivesWith({ tempo, key }: { tempo?: FileTempo | undefined; key?: FileKey | undefined }, song: number): Pick<ClipFile, "bpm" | "bpmFrom" | "follow" | "key" | "keyFrom"> {
+  const ofKey = key ? { key: key.key, keyFrom: key.from } : {};
+  if (!tempo || (tempo.from === "heard" && !tempo.loop)) return ofKey;
+  const own = tempoForSong(tempo, song);
+  return { bpm: own.bpm, bpmFrom: own.from, follow: own.loop, ...ofKey };
 }
 
 /** "105,5": to the hundredth, without zeros that say nothing. */
