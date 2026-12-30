@@ -1,5 +1,6 @@
 #include "Link.h"
 #include "Transitions.h"
+#include "Sampler.h"
 #include "AudioImport.h"
 #include "AudioStretch.h"
 #include "ClipPlayer.h"
@@ -288,6 +289,8 @@ juce::var Link::handle (const juce::var& m, Connection& from)
                       { "pluginLatency", engine.pluginLatencySeconds() }, { "outputs", true }, { "stretch", true }, { "preview", true },
                       // FX2: it has the transitions instrument ("load" with "fourhands:transitions").
                       { "transitions", true },
+                      // SA1: it has the sampler (request "sampler").
+                      { "sampler", true },
                       // 30/12/2026: a strip over the plugin windows that automates the last control moved ("strips").
                       { "paramStrip", true },
                       // 30/12/2026: "export" can write a track's sound before its fader (stems "strip" and "source").
@@ -316,6 +319,13 @@ juce::var Link::handle (const juce::var& m, Connection& from)
         if (id == Transitions::kIdentifier)
         {
             const auto problem = engine.loadInstance (slot, std::make_unique<Transitions>());
+            if (problem.isNotEmpty())
+                return error ("load", problem);
+            return obj ({ { "type", "loaded" }, { "slot", slot }, { "name", engine.nameOf (slot) } });
+        }
+        if (id == Sampler::kIdentifier)
+        {
+            const auto problem = engine.loadInstance (slot, std::make_unique<Sampler>());
             if (problem.isNotEmpty())
                 return error ("load", problem);
             return obj ({ { "type", "loaded" }, { "slot", slot }, { "name", engine.nameOf (slot) } });
@@ -735,6 +745,62 @@ juce::var Link::handle (const juce::var& m, Connection& from)
         // Its voices ended with the old files: the next plan says which clips go on sounding.
         sequencer.clipsChanged (slot);
         return obj ({ { "type", "clipsSet" }, { "slot", slot }, { "missing", missing } });
+    }
+
+    // The sampler (SA1; docs/audio-engine.md, 23). "sampler" { slot, file, controls: { id: value } }:
+    // the slot plays that sound, with those controls in their own units; what is not said stays. It
+    // makes the instrument if the slot has another. Without `file` only the controls change. The
+    // reply is at once, "samplerSet" { slot, unknown: [id…] }; the file is read on the loader's
+    // thread, and the event "samplerReady" { slot, file, ok, error, seconds } says when it plays.
+    if (type == "sampler")
+    {
+        const int slot = m["slot"];
+        if (slot < 0 || slot >= kSlots)
+            return error (type, "Invalid slot");
+        const auto file = m["file"].toString();
+        if (file.isNotEmpty() && ! juce::File::isAbsolutePath (file))
+            return error (type, "A full path is needed");
+        if (engine.sampler (slot) == nullptr)
+        {
+            const auto problem = engine.loadInstance (slot, std::make_unique<Sampler>());
+            if (problem.isNotEmpty())
+                return error (type, problem);
+        }
+        auto* made = engine.sampler (slot);
+        juce::Array<juce::var> unknown;
+        if (auto* controls = m["controls"].getDynamicObject())
+            for (const auto& c : controls->getProperties())
+                if (! made->set (c.name.toString(), (double) c.value))
+                    unknown.add (c.name.toString());
+        if (file.isNotEmpty())
+        {
+            juce::WeakReference<Link> self (this);
+            const int asked = ++samplerAsked[slot];
+            loader.addJob ([self, slot, file, asked] {
+                juce::String why;
+                auto sound = Sampler::read (juce::File (file), why);
+                juce::MessageManager::callAsync ([self, slot, file, asked, why, sound] {
+                    auto* link = self.get();
+                    // Another sound was asked for meanwhile, or the track has another instrument.
+                    if (link == nullptr || link->samplerAsked[slot] != asked)
+                        return;
+                    auto* player = link->engine.sampler (slot);
+                    if (player == nullptr)
+                        return;
+                    if (sound != nullptr)
+                        player->setSound (sound, juce::File (file));
+                    if (link->current != nullptr)
+                        link->current->send (obj ({ { "type", "event" },
+                                                    { "event", "samplerReady" },
+                                                    { "slot", slot },
+                                                    { "file", file },
+                                                    { "ok", sound != nullptr },
+                                                    { "error", why },
+                                                    { "seconds", sound != nullptr ? std::round (sound->seconds() * 1.0e6) / 1.0e6 : 0.0 } }));
+                });
+            });
+        }
+        return obj ({ { "type", "samplerSet" }, { "slot", slot }, { "unknown", unknown } });
     }
 
     // A sample heard before it goes into the song (docs/audio-engine.md, 22). "preview" { id, path,

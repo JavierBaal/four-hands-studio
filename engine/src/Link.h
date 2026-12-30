@@ -75,6 +75,8 @@ private:
     Sequencer sequencer { engine };
     bool connected = false;
     /** Loads sound banks one at a time, off the message thread (an SF3 takes seconds). */
+    /** The last sound asked for in each sampler: an older one that arrives late is not used. */
+    std::map<int, int> samplerAsked;
     juce::ThreadPool loader { 1 };
     /** Renders an export (F2.4) off the message thread, so the link keeps answering. */
     juce::ThreadPool exporter { 1 };

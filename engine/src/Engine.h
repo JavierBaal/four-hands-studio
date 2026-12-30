@@ -28,6 +28,7 @@
 namespace fh
 {
 class ClipPlayer;
+class Sampler;
 /**
  * A2 (F2.2, 03/11/2026): one strip per track, numbered by Four Hands, not by MIDI channel, so
  * a song is not held to 16 tracks. A track that sounds through a plugin has it in the slot of its
@@ -135,6 +136,8 @@ public:
     juce::String nameOf (int slot) const;
     /** The clip player in a slot (an audio track's, A1), or null (message thread). */
     ClipPlayer* clipPlayer (int slot) const { return slot >= 0 && slot < kSlots ? clipPlayers[(size_t) slot] : nullptr; }
+    /** The sampler in a slot, or null (message thread). */
+    Sampler* sampler (int slot) const;
     /** Opens (or brings to front) the plugin's own window. False if it has none. */
     bool showEditor (int slot);
     /** The slots whose window is on screen now: only their plugins can change from the user's hand. */

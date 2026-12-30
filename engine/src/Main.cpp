@@ -23,6 +23,7 @@
 #include "ClipTest.h"
 #include "Curves.h"
 #include "TransitionTest.h"
+#include "SamplerTest.h"
 #include "KeptPlugins.h"
 #include "PluginWindow.h"
 #include "OutputFollow.h"
@@ -1488,6 +1489,8 @@ int selfTest (const juce::String& folder)
         return curves;
     if (const auto transitions = fh::transitionsSelfTest(); transitions != 0)
         return transitions;
+    if (const auto sampler = fh::samplerSelfTest(); sampler != 0)
+        return sampler;
 
     std::cout << "OK" << std::endl;
     return 0;
@@ -1886,6 +1889,21 @@ public:
         if (args.contains ("--song-place-test"))
         {
             const auto code = fh::songPlaceSelfTest();
+            std::cout << (code == 0 ? "OK" : "FAIL") << std::endl;
+            setApplicationReturnValue (code);
+            quit();
+            return;
+        }
+        // --sampler-render <what.json> <out.wav>: a sound played by the sampler, without a device (SamplerTest.h).
+        if (const int i = args.indexOf ("--sampler-render"); i >= 0)
+        {
+            setApplicationReturnValue (fh::samplerRender (juce::File (args[i + 1].unquoted()), juce::File (args[i + 2].unquoted())));
+            quit();
+            return;
+        }
+        if (args.contains ("--sampler-test"))
+        {
+            const auto code = fh::samplerSelfTest();
             std::cout << (code == 0 ? "OK" : "FAIL") << std::endl;
             setApplicationReturnValue (code);
             quit();

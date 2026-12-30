@@ -400,3 +400,31 @@ The sample browser's other half (`ESTUDIO_NAVEGADOR_SAMPLES.md`, S0): a file of 
 - **Messages:** `preview` { id, path, bpm (the file's, 0: its own speed), beats, semitones, loop, withSong, grid, songBpm, gain }, event `previewReady` { id, ok, error, seconds, ms }; `previewStop`; `previewGain`; `previewAt` answers where it is (0 to 1, −1 when silent). The hello says `preview: true`.
 - **Tests:** `previewSelfTest()` (codes 121 to 126; alone, `--preview-test`): hits on the beat within 1 ms and the loop's first beat on a bar's first (121); in tune and joined without a click (122); following a jump and a change of tempo (123); a single hit exactly as in the file, and silence when stopped (124); twelve samples in 1.4 s, the last one stays, and a missing file says so (125); at the next bar from its start, looped or once, with the one before until then and as late as the song when the master looks ahead (126). With nine drum loops of packs, 80 to 172 BPM taken to 100, the hits matched the files' within 1 ms.
 - **Measured (Linux, two cores):** heard 20 to 35 ms after it is asked for, made 5 to 8 times faster than it plays. `--bench <folder> <tracks> <seconds> <loop.wav>` asks for another one every two seconds; `FH_BENCH_PROTECTION=60` puts the protection on. With it, 40 tracks (half the computer) had no dropouts with or without previews, and 60 (90 %) had the same with and without. Without the protection, 40 tracks had 2 or 3 blocks over their time in 20 s, against none.
+
+## 23. The sampler: Four Hands' own instrument for any sound (phase SA1, 30/12/2026)
+
+One sound per track, played by its keys. It is an instrument the engine makes itself, as the transitions are (20.2): `engine/src/Sampler.h`, its sound in `SamplerDsp.h`. The strip, its effects, automation, export, stems and freezing treat it as any other. **In the engine only for now:** the app does not offer it yet (SA2).
+
+- **Three modes.** *Keyboard:* the key changes height and length together, as a tape does. *Slices:* 2 to 16 equal parts between Start and End, one per key from C3 (48), at the same height; other keys are silent, and the same slice again starts it again. *Loop:* a window of 30 ms to 2 s goes round while the key is down; it plays higher or lower as in Keyboard.
+- **Backwards,** what was chosen is heard from its end: slice 1 is then the last part. Start, End and the loop's place are always said as fractions of the file as it is.
+- **How it is read.** A windowed sinc 16 samples wide, which at the sound's own key and rate gives back the file itself. For more than an octave up it reads a copy at half the rate, a quarter… (made when the file is loaded), so nothing folds back and a high note costs no more than a low one.
+- **How the loop joins.** The end of the window melts into its start over 40 % of its length. The start moves up to 6 ms (5 % of a short window) to where both sounds are most alike, and the crossfade makes up for how alike they are, so a held note neither dips nor swells. A window that moves while it sounds is followed at most ten times a second, with a 50 ms crossfade.
+- **Nothing clicks:** 2 ms at least to come in, 12 ms to go out where the sound is cut, 5 ms when a voice's place is taken, at a stop or when the sound changes.
+- **Sixteen voices.** The first to go is one already let go, and then the oldest. Velocity is loudness, 18 dB; at the top, as loud as the file. It follows pitch bend (2 semitones), expression (CC 11) and the pedal (CC 64).
+- **Files:** what JUCE reads (WAV, AIFF, FLAC, Ogg, MP3), the first minute, in memory: about 20 MB for each minute in stereo at 44.1 kHz, twice that with its copies.
+
+**Its controls** are its parameters, in this order (automation keeps the number: new ones go at the end). Tune, filter, the loop's two and volume move while a note sounds; the rest count from the next note, and the release when the key is let go.
+
+| # | Id | | # | Id | |
+|---|---|---|---|---|---|
+| 0 | `tune` | ±24 semitones | 7 | `start` | 0–100 % |
+| 1 | `filter` | 100 Hz–20 kHz, 12 dB/octave; at the top, out of the way | 8 | `end` | 0–100 % |
+| 2 | `position` | loop, 0–100 % | 9 | `slices` | 2–16 |
+| 3 | `size` | loop, 30–2000 ms | 10 | `root` | the key that plays it as it is |
+| 4 | `volume` | −36 to +24 dB | 11 | `mode` | 0 keyboard, 1 slices, 2 loop |
+| 5 | `attack` | 2–3000 ms | 12 | `reverse` | 0 or 1 |
+| 6 | `release` | 20–5000 ms, until it is silent | | | |
+
+**The link:** `hello` says `sampler: true`. **`sampler` { slot, file, controls }** puts it in the slot if it has another thing, sets the controls named (in their units) and asks for the file; reply `samplerSet` { slot, unknown }. The file is read on the loader's thread and the event `samplerReady` { slot, file, ok, error, seconds } says when it plays; of two asked for in a row, only the last one is used. `load` with `fourhands:sampler` makes an empty one. Its state holds the file's path and the controls.
+
+**Checks:** codes 150 to 159 (alone, `--sampler-test`): its own key against the file, tuning and what folds back, clicks, slices, the loop, backwards, voices, the same in any block size, controls, keeping it. Measured on the Linux container: sixteen notes take 7 % of a core, 10 % in a loop. `--sampler-render <what.json> <out.wav>` plays a sound without the app (SamplerTest.h). **Not built on Windows yet.**

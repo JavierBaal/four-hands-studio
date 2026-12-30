@@ -1,5 +1,6 @@
 #include "Engine.h"
 #include "ClipPlayer.h"
+#include "Sampler.h"
 #include "OutputFollow.h"
 #include "ParamText.h"
 #include "PluginWindow.h"
@@ -418,6 +419,11 @@ void Engine::unload (int slot)
     }
     keptAlive.retire (std::move (slots[(size_t) slot]));
     checkLatencies();
+}
+
+Sampler* Engine::sampler (int slot) const
+{
+    return slot >= 0 && slot < kSlots ? dynamic_cast<Sampler*> (slots[(size_t) slot].get()) : nullptr;
 }
 
 juce::String Engine::nameOf (int slot) const
