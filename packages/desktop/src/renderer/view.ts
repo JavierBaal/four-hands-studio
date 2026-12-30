@@ -39,6 +39,8 @@ export interface ViewState {
   pencilHeld: boolean;
   /** Track whose notes the vertical scroll was last centred on (centred once per track). */
   centredTrack: string | null;
+  /** What a sampler's track shows in the piano roll's place: its notes or the sampler (SA2). */
+  rollTab: "notes" | "sampler";
   /** Which lane shows under the piano roll (docs/piano-roll.md, 7). */
   lane: "velocity" | "pedal" | "expression" | "modulation";
   /**
@@ -272,6 +274,7 @@ export function initialView(lang: "es" | "en"): ViewState {
     pencilHeld: false,
     centredTrack: null,
     lane: "velocity",
+    rollTab: "sampler",
     arrZoom: null,
     autoOpen: [],
     busesOpen: false,

@@ -170,7 +170,45 @@ function trackEffect(kind, params, sidechain) {
   };
 }
 
+/** SA2: a sampler with one of its sounds on a new track, set as asked. */
+function sampler(changes, name = "Madre.wav") {
+  return async (page) => {
+    await page.evaluate(
+      async ([changes, name]) => {
+        const { actions } = window.fhTest;
+        await actions.playInSampler(`C:\\Sonidos\\${name}`, null, changes);
+      },
+      [changes, name],
+    );
+    await page.waitForTimeout(500);
+  };
+}
+
 export const SHOTS = [
+  // SA2: the sampler, in its three modes, without a sound, at 880 and its slices in the piano roll.
+  { name: "sampler_teclado", q: "?song=boceto", act: sampler({ controls: { start: 12, end: 80 } }) },
+  { name: "sampler_trozos", q: "?song=boceto", act: async (page) => {
+    await sampler({ mode: "slices" }, "Batería_E.wav")(page);
+    await page.locator('.splk[data-pitch="50"]').hover();
+    await page.mouse.down();
+    await page.waitForTimeout(150);
+  } },
+  { name: "sampler_bucle", q: "?song=boceto", act: sampler({ mode: "loop", controls: { size: 600, tune: 3, filter: 2400 } }) },
+  { name: "sampler_vacio", q: "?song=boceto", act: async (page) => {
+    await page.evaluate(() => window.fhTest.actions.choosePlugin(window.fhTest.replica.song.trackOrder[1], { id: "fourhands:sampler", name: "Sampler" }));
+    await page.waitForTimeout(400);
+  } },
+  { name: "sampler_880", w: 880, h: 800, q: "?song=boceto", act: sampler({ mode: "slices", reverse: true }) },
+  { name: "sampler_notas", q: "?song=boceto", act: async (page) => {
+    await sampler({ mode: "slices" })(page);
+    await page.evaluate(async (bar) => {
+      const { replica } = window.fhTest;
+      const trackId = replica.song.context.activeTrackId;
+      await replica.run("x", [{ type: "addNotes", trackId, notes: [48, 50, 51, 48, 53, 55].map((pitch, i) => ({ pitch, start: i * 480, duration: 440, velocity: 90 })) }]);
+    }, BAR);
+    await page.getByRole("tab", { name: "Notas" }).click();
+    await page.waitForTimeout(400);
+  } },
   { name: "01_pantalla_completa", q: `?song=boceto&view=${sketchView(1440 - 288 - 72, 12)}` },
   { name: "04_panel_plegado", q: `?song=boceto&view=${view({ panelOpen: false, startTick: 16 * BAR, pxPerTick: (1440 - 48 - 72) / 12 / BAR, scrollY: (127 - 86) * 15 })}` },
   { name: "05_compacta_880", w: 880, h: 800, q: `?song=boceto&view=${sketchView(880 - 48 - 56, 8)}` },

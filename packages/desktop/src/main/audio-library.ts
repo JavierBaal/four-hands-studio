@@ -213,6 +213,11 @@ export class AudioLibrary {
     return { file, meta };
   }
 
+  /** How long a file of the folder is; null if nothing is known of it. */
+  async secondsOf(file: string): Promise<number | null> {
+    return (await this.readMeta(path.basename(file, ".wav")))?.seconds ?? null;
+  }
+
   private async readMeta(id: string): Promise<Meta | null> {
     try {
       const m = JSON.parse(await fs.promises.readFile(this.metaPath(id), "utf8")) as Meta;

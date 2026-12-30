@@ -3,7 +3,7 @@
  * as compact text in English. Pure functions of the song, so they are tested without the app.
  * Notes themselves are formatted by the core (compact.ts).
  */
-import { isTransitions, type AudioClip, CURVE_MODULES, type CurveModule, DYNAMIC_BANDS, curvePointsText, curvePreset, presetNames, clipShape, clipShift, clipSource, type Insert, automationSummary, busList, trackParts, laneLabel, insertName, kindName, paramDefs, paramText, frozenStale } from "@fourhands/core";
+import { isSampler, isTransitions, samplerSummary, type AudioClip, CURVE_MODULES, type CurveModule, DYNAMIC_BANDS, curvePointsText, curvePreset, presetNames, clipShape, clipShift, clipSource, type Insert, automationSummary, busList, trackParts, laneLabel, insertName, kindName, paramDefs, paramText, frozenStale } from "@fourhands/core";
 import { type EngineLevels, type EngineLoad, levelsReport } from "../../shared/mix.js";
 import { trackColorId } from "../../shared/track-colors.js";
 import {
@@ -60,6 +60,7 @@ function rangeText(range: [number, number] | undefined): string {
 export function trackInstrument(track: Track): string {
   // The instrument it would go back to says nothing of how it sounds now.
   if (isTransitions(track)) return "Transitions";
+  if (isSampler(track)) return `Sampler (set_sampler): ${samplerSummary(track.sampler)}`;
   const base = `${instrumentName(track.program, track.channel, "en")}${track.program !== null && track.channel !== 9 ? ` (program ${track.program})` : ""}`;
   return track.sound ? `${base}, sound "${track.sound.name}" from ${track.sound.bank}` : base;
 }
@@ -151,7 +152,7 @@ export function overviewText(song: Song, extras: OverviewExtras = { open: [] }):
     if (phrases.length) parts.push(`parts: ${partsText(song, phrases)}`);
     if (track.output === "external") parts.push("sounds outside Four Hands (MIDI out to the user's DAW, e.g. Studio One with Kontakt): the built-in sound and its profile do not apply, ask what instrument plays it");
     if (isTransitions(track)) parts.push(transitionsText());
-    else if (track.output === "plugin" && track.plugin) {
+    else if (track.output === "plugin" && track.plugin && !isSampler(track)) {
       const card = extras.card?.(track);
       if (card) parts.push(`plays through the plugin ${track.plugin.name} (hosted by Four Hands) · ${cardText(card)}`);
       else
@@ -376,6 +377,7 @@ export function instrumentsText(banks: SoundBankInfo[], builtIn: readonly BankPr
   lines.push("Transitions, Four Hands' own instrument of electronic-music effects (use sound: 'Transitions'; load the 'transitions' skill before writing). Each key is an effect and lasts what its note lasts; velocity is how loud; those with a note are tuned to the song's key:");
   for (const k of TRANSITION_KEYS) lines.push(`  ${k.pitch} (${pitchName(k.pitch)}) ${k.en} / ${k.es} · ${k.what}`);
   lines.push(`  Its controls, for automate as 'instrument: <name>': ${TRANSITION_CONTROLS.slice(0, 4).join(", ")} (0 to 100 %, 50 % as designed) and Tune (-12 to 12 semitones).`);
+  lines.push("Sampler, Four Hands' own instrument that plays any sound with the keys (a file, a sample or a clip of the song), higher and lower, cut in slices or as a loop that holds: set_sampler.");
   if (plugins.length === 0) lines.push("Instrument plugins on this computer: none found yet");
   else {
     lines.push(

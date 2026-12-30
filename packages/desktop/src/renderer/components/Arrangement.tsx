@@ -8,7 +8,7 @@
  * - "Añadir pista" under the headers opens the instrument palette.
  */
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { type Part, type Song, frozenStale, barStart, barTicks, bpmAt, clipShape, clipTickAt, clipWarp, fitsBefore, isAudioTrack, isTransitions, orderedSections, orderedTracks, partAt, partNotes, repeatShifts, trackParts, warpStretches } from "@fourhands/core";
+import { type Part, type Song, frozenStale, barStart, barTicks, bpmAt, clipShape, clipTickAt, clipWarp, fitsBefore, isAudioTrack, isOwnInstrument, orderedSections, orderedTracks, partAt, partNotes, repeatShifts, trackParts, warpStretches } from "@fourhands/core";
 import type { PartsView } from "../roll/draw.js";
 import { activeTrack, notesByTrack, trackColors, useActions, useApp, useSize, useSong, useView } from "../context.js";
 import { arrangementTotal, drawArrangement, drawArrangementViewport, drawAutomationRows, prepare, waveBox } from "../roll/draw.js";
@@ -675,6 +675,8 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
         { label: t("partRename"), disabled: sel.length !== 1, run: () => setRenaming({ id: part.id, x: Math.max(0, x), y: y + 2, w: Math.max(120, ((part.end - part.start) / total) * rect.width) }) },
         // A1: a clip's file, in the audio folder.
         ...(part.audio && sel.length === 1 ? [{ label: t("audioReveal"), run: () => actions.revealAudio(part.audio!.file) }] : []),
+        // SA2: what the clip plays, on the keys, in a track of its own.
+        ...(part.audio && sel.length === 1 ? [{ label: t("splPlayIn"), run: () => void actions.clipInSampler(part.id) }] : []),
         // A5a: the notes of the voice, as a new MIDI track under it.
         ...(part.audio && sel.length === 1 ? [{ label: t("notesFromVoice"), run: () => void actions.notesFrom("voice", part.id) }] : []),
         // A5b: those of an instrument, a track of each one heard.
@@ -859,7 +861,7 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
                   {!compact && <AutoBadge owner={tr.id} count={Object.keys(lanesOf(song, tr.id)).length} open={opened.has(tr.id)} onToggle={toggleOpen} />}
                   <span className="ms">
                     {tr.frozen && audio && <FrozenButton audio={audio} track={tr} />}
-                    {tr.output === "plugin" && tr.plugin && !tr.frozen && !isTransitions(tr) && audio && (
+                    {tr.output === "plugin" && tr.plugin && !tr.frozen && !isOwnInstrument(tr) && audio && (
                       <PluginButton audio={audio} track={tr} />
                     )}
                     <button

@@ -3,7 +3,7 @@
  * sections, chords and annotations. Every action is one command list (one undo step) with its
  * sentence in the history. Also holds which field is being typed into (one at a time).
  */
-import { TRANSITIONS_PLUGIN, TRANSITIONS_TUNE, isTransitions, BUS_NAME_MAX, EFFECT_NAME_MAX, type InsertSpec, type Sidechain, type CurveModule, type CurvePoint, OWN_EFFECTS, OWN_KINDS, busList, findInsert, insertName, kindName, paramDefs, parseParamValue, reaches } from "@fourhands/core";
+import { SAMPLER_PLUGIN, type SamplerChanges, type SamplerControlId, isOwnInstrument, isSampler, samplerText, TRANSITIONS_PLUGIN, TRANSITIONS_TUNE, isTransitions, BUS_NAME_MAX, EFFECT_NAME_MAX, type InsertSpec, type Sidechain, type CurveModule, type CurvePoint, OWN_EFFECTS, OWN_KINDS, busList, findInsert, insertName, kindName, paramDefs, parseParamValue, reaches } from "@fourhands/core";
 import {
   type CommandData,
   type KeySignature,
@@ -37,9 +37,10 @@ import type { BankPreset } from "../shared/soundbank-info.js";
 import type { Lang, Strings, Translate } from "../shared/i18n.js";
 import { activeTrack } from "./context.js";
 import type { Editor, MenuItem } from "./editor.js";
+import { type AddedSound, SAMPLER_SECONDS, type SoundSource, samplerLabel, soundChanges } from "../shared/sampler.js";
 import { TRANSITION_CONTROLS, transitionsName } from "../shared/transitions.js";
 import { PALETTE, type PaletteItem, instrumentName, paletteName } from "../shared/instruments.js";
-import { barRange, keyName } from "./music.js";
+import { barRange, keyName, noteName } from "./music.js";
 import { type ClipFile, type ClipFit, type ClipShaping, MidiFileError, type Part, REPEAT_MAX, clipName, clipSource, isAudioTrack, midiFragment, partAt, trackParts } from "@fourhands/core";
 import { heardCommands, type NotesKind } from "../shared/heard.js";
 import type { NotesWorking } from "../shared/protocol.js";
@@ -492,6 +493,7 @@ export class SongActions {
     arrives: (a: Extract<AddedAudio, { ok: true }>, tick: number) => Partial<ClipFile> = (a, tick) => clipArrivesWith(a, bpmAt(this.song, tick)),
   ): Promise<void> {
     if (!this.bridge || !files.length) return;
+    if (target.trackId && isSampler(this.song.tracks[target.trackId])) return this.playInSampler(files[0]!, target.trackId);
     const v = this.viewStore?.state;
     const tick = Math.max(0, v?.gridOn ? snapNearest(target.tick, gridTicks(v.grid)) : Math.round(target.tick));
     const onTrack = target.trackId && isAudioTrack(this.song.tracks[target.trackId]) ? target.trackId : null;
@@ -549,8 +551,99 @@ export class SongActions {
     const sample = (await this.bridge?.knowSample(id)) ?? samples.samples.get(id);
     if (!sample) return;
     const active = this.song.context.activeTrackId;
+    // Let go of on a sampler, or chosen while one is being worked on: it is its sound.
+    const sampler = target ? target.trackId : active;
+    if (sampler && isSampler(this.song.tracks[sampler])) return this.playInSampler(id, sampler);
     const place = target ?? { trackId: active && isAudioTrack(this.song.tracks[active]) ? active : null, tick: this.song.context.cursor };
     await this.dropAudio([id], place, (_a, tick) => arrivesAs(sample, how, tuning, placeInSong(this.song, tick)));
+  }
+
+  /** The cursor on the active track if it is of audio, or on a new one. */
+  cursorPlace(): MidiDropTarget {
+    const active = this.song.context.activeTrackId;
+    return { trackId: active && isAudioTrack(this.song.tracks[active]) ? active : null, tick: this.song.context.cursor };
+  }
+
+  // -------------------------------------------------------------------------
+  // The sampler (SA2; docs/architecture.md, 4.8)
+
+  /** A sound is being brought into a sampler: copied, decoded, its note listened to. */
+  samplerBusy = false;
+
+  /** The sampler's tab of a track. */
+  showSampler(trackId: string): void {
+    void this.replica.setContext({ activeTrackId: trackId, selection: [] });
+    this.viewStore?.set({ rollTab: "sampler", bottom: "editor" });
+  }
+
+  /** One change of a track's sampler, one undo step. `after`, once it is in the song (or refused). */
+  setSampler(trackId: string, changes: SamplerChanges, after?: () => void): void {
+    const track = this.song.tracks[trackId];
+    if (!track) return;
+    const [id, value] = Object.entries(changes.controls ?? {})[0] ?? [];
+    const what = changes.mode ? this.t(({ keyboard: "splKeyboard", slices: "splSlicesMode", loop: "splLoop" } as const)[changes.mode])
+      : changes.reverse !== undefined ? this.t(changes.reverse ? "splReverse" : "splForwards")
+      : id === "root" ? `${this.t("splRoot")} ${noteName(value!, this.viewStore?.state.noteNames ?? "letters")}`
+      : `${samplerLabel(id as SamplerControlId, this.t)} ${samplerText(id as SamplerControlId, value!, this.lang)}`;
+    void this.run(this.h("hSampler", { name: track.name, what }), [{ type: "setSampler", id: trackId, changes }]).then((r) => {
+      if (!r.ok) this.say(r.error);
+      after?.();
+    });
+  }
+
+  /** A sound on the keys: in that track's sampler, in the active one, or on a new track. */
+  async playInSampler(source: SoundSource, trackId: string | null = null, also: SamplerChanges = {}, name?: string): Promise<void> {
+    if (!this.bridge) return;
+    if (this.samples.heard) this.samples.stop();
+    const active = this.song.context.activeTrackId;
+    const into = trackId ?? (active && isSampler(this.song.tracks[active]) && !name ? active : null);
+    if (into && this.song.tracks[into]?.frozen) return this.frozenTry();
+    this.samplerBusy = true;
+    this.changed();
+    let added: AddedSound;
+    try {
+      added = await this.bridge.importSound(source);
+    } finally {
+      this.samplerBusy = false;
+      this.changed();
+    }
+    if (!added.ok) return this.say(this.t("audioNotAdded", { name: added.name, error: added.error === "missing" ? this.t("splMissing") : added.error }));
+    const from = soundChanges(added);
+    const changes: SamplerChanges = { ...from, ...also, controls: { ...from.controls, ...also.controls } };
+    const file = clipName(name ?? added.name);
+    if (into && this.song.tracks[into]) {
+      const r = await this.run(this.h("hSamplerSound", { file, name: this.song.tracks[into]!.name }), [{ type: "setSampler", id: into, changes }]);
+      if (!r.ok) return this.say(r.error);
+      this.showSampler(into);
+    } else {
+      const r = await this.run(this.h("hSamplerNew", { file }), [{ type: "addTrack", spec: { name: file }, sampler: changes }]);
+      if (!r.ok) return this.say(r.error);
+      this.showSampler(r.results[0] as string);
+    }
+    if (added.seconds > SAMPLER_SECONDS) this.say(this.t("splFirstMinute"));
+  }
+
+  /** What an audio clip plays, on the keys of a new track. */
+  async clipInSampler(partId: string): Promise<void> {
+    const audio = this.song.parts?.[partId]?.audio;
+    if (!audio) return;
+    const { offset, seconds } = clipSource(audio);
+    const kept = Math.min(SAMPLER_SECONDS, audio.length);
+    if (offset >= kept - 0.05) return this.say(this.t("splTooFar"));
+    const at = (s: number) => Math.round((Math.min(kept, s) / kept) * 10000) / 100;
+    await this.playInSampler({ file: audio.file, name: audio.name }, null, { controls: { start: at(offset), end: at(offset + seconds) }, ...(audio.reverse ? { reverse: true } : {}) }, this.song.parts![partId]!.name);
+  }
+
+  /** The system's dialog to choose a sampler's sound. */
+  async pickSamplerSound(trackId: string): Promise<void> {
+    const [path] = (await this.bridge?.pickAudio()) ?? [];
+    if (path) await this.playInSampler(path, trackId);
+  }
+
+  /** The sample browser, to choose from it. */
+  showSamples(): void {
+    this.viewStore?.set({ panelOpen: true, compactPanel: true, panelPeek: false, panelTab: "sounds" });
+    this.setSoundsMode("samples");
   }
 
   /** «Pista de audio…» at the top of the add-track menu (A1), before the long list of sounds. */
@@ -832,6 +925,7 @@ export class SongActions {
     void this.run(this.h("hOutputPlugin", { name: track.name, plugin: plugin.id === TRANSITIONS_PLUGIN.id ? transitionsName(this.lang) : plugin.name }), [
       { type: "updateTrack", id, changes: { output: "plugin", plugin: { id: plugin.id, name: plugin.name } } },
     ]);
+    if (plugin.id === SAMPLER_PLUGIN.id) this.showSampler(id);
   }
 
   private outputMenu(id: string, x: number, y: number): void {
@@ -1710,6 +1804,7 @@ export class SongActions {
   /** What sounds on a track, for its header, its card and the toolbar: the plugin, the bank preset or the instrument. */
   soundLabel(track: Track): string {
     if (isTransitions(track)) return transitionsName(this.lang);
+    if (isSampler(track) && track.sampler?.sound) return `Sampler · ${clipName(track.sampler.sound.name)}`;
     if (track.output === "plugin" && track.plugin) return track.plugin.name;
     return this.instrumentLabel(track);
   }
@@ -1717,7 +1812,7 @@ export class SongActions {
   /** Where the sound comes from (its icon): Four Hands's own, a bank of yours, a plugin, or your DAW. */
   soundOrigin(track: Track): "builtin" | "bank" | "plugin" | "daw" {
     if (track.output === "external") return "daw";
-    if (isTransitions(track)) return "builtin";
+    if (isOwnInstrument(track)) return "builtin";
     if (track.output === "plugin" && track.plugin) return "plugin";
     return track.sound ? "bank" : "builtin";
   }
@@ -1835,7 +1930,8 @@ export class SongActions {
     if (problem && problem.name === plugin.name && !this.audio?.pluginReady(track.id, plugin.id)) {
       return [{ label: `${this.t("pluginLoadFailed", { plugin: plugin.name })}: ${problem.error}`, disabled: true }];
     }
-    // Four Hands' transitions have no window: their keys say what they are, and "Automate" moves them.
+    // Four Hands' transitions have no window: their keys say what they are, and "Automate" moves them. The sampler has its tab.
+    if (isSampler(track)) return [{ label: this.t("splOpen"), run: () => (this.editor.closeMenus(), this.showSampler(track.id)) }];
     if (isTransitions(track)) return [];
     return [
       {

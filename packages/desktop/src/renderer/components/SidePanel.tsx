@@ -4,7 +4,7 @@
  * closes with Esc or its arrow.
  */
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { CLIP_BPM_MAX, CLIP_BPM_MIN, CLIP_GAIN_MAX, CLIP_GAIN_MIN, CLIP_SEMITONES, type KeySignature, type Part, type Track, bpmAt, clipShape, clipWarp, isAudioTrack, isTransitions, keyAt, keyShift, trackParts, warpStretches } from "@fourhands/core";
+import { CLIP_BPM_MAX, CLIP_BPM_MIN, CLIP_GAIN_MAX, CLIP_GAIN_MIN, CLIP_SEMITONES, type KeySignature, type Part, type Track, bpmAt, clipShape, clipWarp, isAudioTrack, isOwnInstrument, isSampler, isTransitions, keyAt, keyShift, trackParts, warpStretches } from "@fourhands/core";
 import { formatBpm, formatGain, formatSeconds, signed, tempoForSong, typedNumber } from "../../shared/clip-fit.js";
 import { keyName } from "../music.js";
 import type { AudioLayer } from "../audio-layer.js";
@@ -112,14 +112,19 @@ function TrackCard({ audio }: { audio: AudioLayer }) {
           <button className="btn" onClick={() => actions.openSounds(track.id)}>
             <LibraryIcon /> {t("cardChange")}
           </button>
-          {track.output === "plugin" && track.plugin && !isTransitions(track) && (
+          {track.output === "plugin" && track.plugin && !isOwnInstrument(track) && (
             <button className="btn" disabled={!pluginReady} onClick={() => void audio.showPlugin(track.id)}>
               <WindowIcon /> {t("cardOpenWindow")}
             </button>
           )}
+          {isSampler(track) && (
+            <button className="btn" onClick={() => actions.showSampler(track.id)}>
+              <WindowIcon /> {t("splOpen")}
+            </button>
+          )}
         </div>
       </section>
-      {track.output === "plugin" && track.plugin && !isTransitions(track) && <LibrarySection track={track} audio={audio} />}
+      {track.output === "plugin" && track.plugin && !isOwnInstrument(track) && <LibrarySection track={track} audio={audio} />}
       <section>
         <p className="ah">{t("trackMenuOutput")}</p>
         <div className="seg tcout" role="radiogroup" aria-label={t("trackMenuOutput")}>
@@ -163,7 +168,8 @@ function soundSub(track: Track, origin: string, t: ReturnType<typeof useApp>["t"
   if (track.frozen) return t(track.frozen.effects ? "frozenWithFx" : "frozenFxOut");
   if (origin === "daw") return t("cardSubDaw", { ch: track.channel + 1 });
   if (isTransitions(track) && pluginReady) return t("cardSubTransitions");
-  if (origin === "plugin" || isTransitions(track)) {
+  if (isSampler(track) && pluginReady) return t("cardSubSampler");
+  if (origin === "plugin" || isOwnInstrument(track)) {
     if (audio.pluginProblem?.name === track.plugin?.name && !pluginReady) return t("pluginLoadFailed", { plugin: track.plugin!.name });
     return pluginReady ? t("cardSubPlugin") : t("cardSubPluginLoading");
   }

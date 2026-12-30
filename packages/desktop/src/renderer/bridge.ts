@@ -21,6 +21,7 @@ import { type AddedAudio, type AudioProgress, type AiApply, type AiState, type A
 import type { NotesKind, ReadNotesResult } from "../shared/heard.js";
 import { type FileFacts, type FitState, type FitWanted, tempoInName } from "../shared/clip-fit.js";
 import { fileKey, keyInName } from "../shared/clip-key.js";
+import { type AddedSound, SAMPLER_INSTRUMENT, type SoundSource } from "../shared/sampler.js";
 
 export interface AppInfo {
   soundFont: string | null;
@@ -89,6 +90,8 @@ export interface Bridge {
   onEngineScanning(listener: (p: EngineScanProgress) => void): () => void;
   /** Loads a plugin into a slot; with the track, what it had loaded in this song comes back (F2.1). */
   engineLoad(slot: number, id: string, trackId?: string): Promise<EngineLoadResult>;
+  /** The sampler in a slot: its sound (null: the one it has) and its controls. Resolves when it plays them. */
+  engineSampler(slot: number, file: string | null, controls: Record<string, number>): Promise<{ ok: true } | { ok: false; error: string }>;
   /** Opens the plugin's own window. False if it has none (or is not loaded). */
   engineShow(slot: number): Promise<boolean>;
   /** Lets go of the instrument in a slot nobody uses any more. */
@@ -176,6 +179,8 @@ export interface Bridge {
   addReferenceFiles(files: File[]): Promise<string[]>;
   /** A1: adds audio files (dropped, or paths from pickAudio) to the audio folder, in order. */
   importAudio(files: Array<File | string>): Promise<AddedAudio[]>;
+  /** A sound for the sampler: into the audio folder, with the note it is. */
+  importSound(source: SoundSource): Promise<AddedSound>;
   onAudioProgress(listener: (p: AudioProgress) => void): () => void;
   /** The system's dialog to choose audio files; [] if cancelled. */
   pickAudio(): Promise<string[]>;
@@ -337,6 +342,7 @@ function harnessFits(wanted: FitWanted[]): Record<string, FitState> {
 const notesWorkingListeners = new Set<(w: NotesWorking) => void>();
 const harnessNotes: Record<NotesKind, { ready: boolean; bytes: number }> = { voice: { ready: false, bytes: 235_896_074 }, instrument: { ready: false, bytes: 111_723_080 } };
 const harnessClips = new Map<number, string[]>();
+const harnessSamplers = new Map<number, { file: string | null; controls: Record<string, number> }>();
 function harnessHash(name: string): string {
   let h = 2166136261;
   for (let i = 0; i < name.length; i++) h = Math.imul(h ^ name.charCodeAt(i), 16777619);
@@ -470,10 +476,14 @@ const libraryListeners = new Set<(c: LibraryCatalog) => void>();
     enginePlugins: async () => (fakePlugins ? { plugins: structuredClone(fakePlugins), scannedAt: Date.UTC(2026, 9, 28, 19, 55) } : { plugins: [], error: "The engine is not built on this computer" }),
     onEngineScanning: () => () => {},
     engineLoad: async (slot, id) => {
-      const p = fakePlugins?.find((x) => x.id === id);
+      const p = [...(fakePlugins ?? []), SAMPLER_INSTRUMENT].find((x) => x.id === id);
       if (!p) return { ok: false, error: `Unknown plugin: ${id}` };
       engine.loaded.set(slot, id);
       return { ok: true, name: p.name };
+    },
+    engineSampler: async (slot, file, controls) => {
+      harnessSamplers.set(slot, { file: file ?? harnessSamplers.get(slot)?.file ?? null, controls });
+      return { ok: true };
     },
     engineUnload: () => {},
     engineShow: async (slot) => {
@@ -568,6 +578,12 @@ const libraryListeners = new Set<(c: LibraryCatalog) => void>();
         out.push({ ok: true, file: `${harnessHash(name)}.wav`, name, length: 40, rate: 48000, channels: 2 });
       }
       return out;
+    },
+    // The harness hears an E3 in every sound whose name does not say otherwise.
+    importSound: async (s) => {
+      const name = typeof s === "string" ? s.split(/[\\/]/).pop()! : s.name;
+      const said = keyInName(name);
+      return { ok: true, file: typeof s === "object" && "file" in s ? s.file : `${harnessHash(name)}.wav`, name, seconds: 3.2, root: { note: said ? 48 + said.tonic : 52, from: said ? "name" : "heard" } };
     },
     onAudioProgress: (l) => on(audioListeners, l),
     pickAudio: async () => ["C:\\Audio\\Voz guía.wav"],

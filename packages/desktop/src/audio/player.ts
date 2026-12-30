@@ -113,7 +113,7 @@ export class Player {
    */
   lookahead = LOOKAHEAD;
   private listeners = new Set<() => void>();
-  private held = new Map<number, { to: Target; pitch: number }>();
+  private held = new Map<number, { to: Target; pitch: number; at: number }>();
   private setupDone = false;
   /** Send where the curves stand before the next piece: playback just started or jumped. */
   private needCurveState = true;
@@ -626,9 +626,14 @@ export class Player {
   liveOn(pitch: number, velocity: number, to: Target | number, inputTime?: number, source: "keyboard" | "midi" = "keyboard"): void {
     if (this.held.has(pitch)) this.liveOff(pitch);
     const t = target(to);
-    this.held.set(pitch, { to: t, pitch });
+    this.held.set(pitch, { to: t, pitch, at: performance.now() });
     this.engine?.now({ kind: "on", ch: t.ch, note: pitch, vel: velocity, strip: t.strip }, inputTime, source);
     this.onLive?.("on", { pitch, velocity, tick: this.liveTick() });
+  }
+
+  /** The notes played by hand that are down now, and since when (performance.now). */
+  heldPitches(): ReadonlyMap<number, number> {
+    return new Map([...this.held.values()].map((h) => [h.pitch, h.at]));
   }
 
   liveOff(pitch: number): void {

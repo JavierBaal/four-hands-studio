@@ -22,3 +22,4 @@ export * from "./audio-clips.js";
 export * from "./clip-time.js";
 export * from "./voice-notes.js";
 export * from "./transitions.js";
+export * from "./sampler.js";

@@ -8,6 +8,7 @@
  * - Changing only the velocity (or moving the note to another track) does not.
  * - Accepting a proposal does not either: it runs with the AI as author (`TransactionMeta.author`).
  */
+import { SAMPLER_PLUGIN } from "./sampler-track.js";
 import { type ClipFile, addClips } from "./audio-clips.js";
 import { CommandError, type Transaction } from "./document.js";
 import {
@@ -340,8 +341,9 @@ export function updateTrack(tx: Transaction, id: string, changes: TrackChanges):
   for (const [field, value] of Object.entries(rest)) {
     if (value !== undefined && track[field as keyof Track] !== value) tx.set(["tracks", id, field], value);
   }
-  // Another instrument, or none: the old one's parameter lanes mean nothing to it (A11).
+  // Another instrument, or none: the old one's parameter lanes mean nothing to it (A11), nor the sampler's settings.
   const after = tx.song.tracks[id]!;
+  if (after.sampler && after.plugin?.id !== SAMPLER_PLUGIN.id) tx.remove(["tracks", id, "sampler"]);
   if (after.output !== "plugin" || after.plugin?.id !== pluginBefore) dropLanes(tx, id, (k) => k.startsWith("inst:"));
 }
 

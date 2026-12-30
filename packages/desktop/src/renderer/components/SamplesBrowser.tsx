@@ -138,7 +138,8 @@ function List({ lang, t, engine }: { lang: "es" | "en"; t: T; engine: string }) 
     const close = (fn: () => void) => () => (actions.closeMenus(), fn());
     actions.menu(e.clientX, e.clientY, [
       { label: s.name, header: true },
-      { label: t("smpAddHere"), run: close(() => void actions.addSample(s.id, null)) },
+      { label: t("smpAddHere"), run: close(() => void actions.addSample(s.id, actions.cursorPlace())) },
+      { label: t("splPlayIn"), run: close(() => void actions.playInSampler(s.id)) },
       { label: stars.has(s.id) ? t("sndUnfavorite") : t("sndFavorite"), run: close(() => store.star(s.id, !stars.has(s.id))) },
       { label: t("smpReveal"), run: close(() => bridge.revealSample(s.id)) },
     ]);

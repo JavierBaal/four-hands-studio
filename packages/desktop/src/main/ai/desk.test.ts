@@ -76,6 +76,11 @@ async function open(file = DILATACION): Promise<void> {
       { program: 52, bankMSB: 0, name: "Choir Aahs", profile: { low: 0, high: 96, attack: 0.01, release: 1.7, sustain: "holds", fade: null } },
       { program: 46, bankMSB: 0, name: "Harp", profile: { low: 0, high: 108, attack: 0, release: 9.6, sustain: "fades", fade: 10.2 } },
     ],
+    samplerSound: async (source) => {
+      const name = typeof source === "string" ? source.split(/[\\/]/).pop()! : source.name;
+      return /roto/.test(name) ? { ok: false, name, error: "The file is not there" } : { ok: true, file: "aaaa.wav", name, seconds: /largo/.test(name) ? 95 : 2, root: { note: 52, from: "heard" } };
+    },
+    soundPeaks: async () => Uint8Array.from({ length: 200 }, (_, i) => (i % 50 < 10 ? 250 : 0)),
     clipFacts: async (_file, name) => (/voz/i.test(name) ? { tempo: null, key: null } : { tempo: { bpm: 106, from: "heard", loop: false }, key: { key: { fifths: 2, mode: "minor" }, from: "heard" } }),
     skills: new SkillLibrary({ builtIn: REPO_SKILLS, user: path.join(root, "Four Hands", "Skills") }),
     libraries: () => (cards ??= new LibraryCatalogFile(path.join(root, "libraries.json"))),
@@ -2057,5 +2062,64 @@ describe("the rest of the app (app-tools.ts)", () => {
   it("says so in a copy without the app", async () => {
     appControl = undefined;
     expect(await no("playback", { action: "play" })).toMatch(/cannot do that from here/);
+  });
+});
+
+describe("set_sampler: a sound played with the keys (SA2, docs/architecture.md, 4.8)", () => {
+  let iv = "";
+  beforeEach(() => void (iv = begin("Un sampler")));
+  const set = async (args: Record<string, unknown>) => {
+    const r = await desk.callAsync("c1", "set_sampler", { intervention_id: iv, ...args });
+    return r.ok ? r.text : `REFUSED ${r.error}`;
+  };
+
+  it("makes a track with a file, says its note and its shape, and is one undo step", async () => {
+    const said = await set({ sound: "C:\\Sonidos\\Madre.wav", mode: "loop", loop_size: 400, tune: -5 });
+    expect(said).toMatch(/^Track t\d+ "Madre", sampler: «Madre\.wav» \(2 s\), loop of 400 ms at 35 %, root E3 \(heard: it can be wrong\), tune −5 st\. r\d+/);
+    expect(said).toMatch(/The whole sound: level in 32 equal steps.*hits at 0% \(0 s\), 25%/);
+    expect(trackByName("Madre")).toMatchObject({ plugin: { id: "fourhands:sampler" }, sampler: { mode: "loop", controls: { size: 400, tune: -5, root: 52 } } });
+    expect(ok("get_song_overview")).toMatch(/Madre · Sampler \(set_sampler\): «Madre\.wav»/);
+    expect(ok("get_song_overview")).not.toMatch(/plays through the plugin Sampler/);
+    session.handle({ type: "undo" });
+    expect(Object.values(session.song.tracks).some((t) => t.name === "Madre")).toBe(false);
+  });
+
+  it("changes only what it is given, and minds the keys of the slices", async () => {
+    await set({ sound: "/x/Golpes.wav", name: "Batería rota", mode: "slices", slices: 4 });
+    expect(await set({ track: "Batería rota", reverse: true, root: "F#3" })).toMatch(/4 slices, one per key from C3 to D#3, backwards/);
+    expect(trackByName("Batería rota").sampler).toMatchObject({ rootFrom: "ai", controls: { slices: 4, root: 54 }, reverse: true });
+    expect(ok("add_notes", { intervention_id: iv, track: "Batería rota", notes: "C3 1.1 1/8 v100\nE3 1.2 1/8 v100" })).toMatch(/outside the keys of its slices/);
+  });
+
+  it("takes what a clip of the song plays", async () => {
+    const [audio] = session.run("pista", [{ type: "addTrack", spec: { name: "Voz", kind: "audio" } }]) as [string];
+    const [[clip]] = session.run("audio", [{ type: "addClips", trackId: audio, at: 0, files: [{ file: "v.wav", name: "Voz.wav", length: 10 }] }]) as [string[]];
+    session.run("recorte", [{ type: "updatePart", id: clip!, changes: { end: 1920 } }]);
+    const { seconds } = session.song.parts![clip!]!.audio!;
+    const said = await set({ sound: clip });
+    expect(said).toMatch(/to \d+(\.\d)? %/);
+    expect(orderedTracks(session.song).at(-1)!.sampler!.controls!.end).toBeCloseTo(seconds * 10, 1);
+  });
+
+  it("refuses what it cannot do, and changes nothing", async () => {
+    const before = session.song.trackOrder.length;
+    expect(await set({ mode: "loop" })).toMatch(/Say the 'track'.*or the 'sound'/);
+    expect(await set({ sound: "Madre.wav" })).toMatch(/whole path/);
+    expect(await set({ sound: "/x/roto.wav" })).toMatch(/could not be read.*Nothing was changed/);
+    expect(await set({ track: "t1", mode: "loop" })).toMatch(/does not play through a sampler/);
+    expect(await set({ sound: "/x/a.wav", start: 80, end: 20 })).toMatch(/end must come after/);
+    expect(session.song.trackOrder.length).toBe(before);
+    expect(await set({ sound: "/x/largo.wav" })).toMatch(/lasts 95 s: the sampler keeps its first 60/);
+  });
+
+  it("automates its controls without the engine", async () => {
+    await set({ sound: "/x/Madre.wav" });
+    const auto = (parameter: string, lines: string) => desk.callAsync("c1", "automate", { intervention_id: iv, channel: "Madre", parameter, lines });
+    const r = await auto("instrument: Filter", "1-4 200>1.5 kHz");
+    expect(r.ok ? r.text : r.error).toMatch(/Filter/);
+    const points = trackByName("Madre").automation!["inst:#1"]!.points;
+    expect(points.some((p) => Math.abs(p.value - 0.5) < 1e-6)).toBe(true);
+    const no = await auto("instrument: Slices", "1-4 2>8");
+    expect(no.ok ? "" : no.error).toMatch(/cannot be automated.*Tune, Filter/);
   });
 });

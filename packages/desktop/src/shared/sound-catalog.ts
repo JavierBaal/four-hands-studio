@@ -7,6 +7,7 @@ import type { EnginePlugin } from "./engine.js";
 import type { Lang } from "./i18n.js";
 import { PALETTE, type PaletteItem, paletteName } from "./instruments.js";
 import type { BankPreset } from "./soundbank-info.js";
+import { SAMPLER_INSTRUMENT } from "./sampler.js";
 import { TRANSITIONS_INSTRUMENT, transitionsName } from "./transitions.js";
 
 export const CATEGORIES = ["keys", "strings", "winds", "brass", "perc", "synths", "samplers", "ideas", "other"] as const;
@@ -126,6 +127,8 @@ export function buildCatalog(input: CatalogInput): SoundItem[] {
   if (input.engine) {
     const key = pluginKey(TRANSITIONS_INSTRUMENT.id);
     items.push({ key, name: transitionsName(input.lang), source: input.builtInLabel, origin: "builtin", category: moved[key] ?? "synths", target: { kind: "plugin", plugin: TRANSITIONS_INSTRUMENT } });
+    const sampler = pluginKey(SAMPLER_INSTRUMENT.id);
+    items.push({ key: sampler, name: SAMPLER_INSTRUMENT.name, source: input.builtInLabel, origin: "builtin", category: moved[sampler] ?? "synths", target: { kind: "plugin", plugin: SAMPLER_INSTRUMENT } });
   }
   for (const bank of input.banks) {
     for (const preset of bank.presets) {

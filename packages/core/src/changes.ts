@@ -4,6 +4,7 @@
  * grouped by kind (notes per track, harmony, form, song, tracks, annotations). Pure: the app keeps
  * the earlier version and passes both.
  */
+import { samplerSummary } from "./sampler.js";
 import { busList } from "./buses.js";
 import { CURVE_MODULES, curvePreset, curvePointsText } from "./curves.js";
 import { insertName, paramDefs, paramText } from "./effects.js";
@@ -182,6 +183,7 @@ export function changesText(before: Song, after: Song, options: ChangesOptions):
     const d: string[] = [];
     if (old.name !== t.name) d.push(`renamed from ${old.name}`);
     if (old.program !== t.program || old.sound?.name !== t.sound?.name) d.push(`sound ${t.sound ? `"${t.sound.name}"` : `program ${t.program}`}`);
+    if (JSON.stringify(old.sampler) !== JSON.stringify(t.sampler) && t.sampler) d.push(`sampler: ${samplerSummary(t.sampler)}`);
     if (old.volume !== t.volume) d.push(`vol ${Math.round(old.volume * 100)} → ${Math.round(t.volume * 100)}`);
     if (old.pan !== t.pan) d.push(`pan ${Math.round(old.pan * 100)} → ${Math.round(t.pan * 100)}`);
     d.push(...routeChanges(before, after, old, t));

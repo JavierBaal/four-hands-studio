@@ -126,6 +126,15 @@ const track = z.object({
   output: z.enum(["external", "plugin"]).optional(),
   plugin: z.object({ id: z.string().min(1).max(2000), name: z.string().min(1).max(200) }).optional(),
   library: z.object({ id: z.string().min(1).max(100), name: z.string().min(1).max(200) }).optional(),
+  sampler: z
+    .object({
+      sound: z.object({ file: z.string().regex(/^[\w.-]{1,200}$/), name: z.string().min(1).max(255), seconds: z.number().gt(0).max(24 * 3600) }).optional(),
+      mode: z.enum(["keyboard", "slices", "loop"]),
+      reverse: z.literal(true).optional(),
+      controls: z.record(z.string().max(40), z.number()).optional(),
+      rootFrom: z.enum(["name", "heard", "user", "ai"]).optional(),
+    })
+    .optional(),
   extraEvents: z.array(passthrough),
   sound: z.object({ bank: z.string().min(1).max(255), program: int.min(0).max(127), bankMSB: int.min(0).max(127), name: z.string().max(100) }).optional(),
   inserts: z.array(insert).max(64).optional(),

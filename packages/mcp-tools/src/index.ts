@@ -19,7 +19,7 @@
 import { z } from "zod";
 
 /** Bumped whenever a tool, its parameters or its meaning changes. The app refuses other bridges. */
-export const TOOLS_VERSION = 45;
+export const TOOLS_VERSION = 46;
 
 /**
  * Track colours by name (H3.2). The app's palette (desktop/src/shared/track-colors.ts) has the same
@@ -49,7 +49,7 @@ To change only the pitches of a rhythm the user drew or played, use repitch_note
 
 You can do whatever the user can do in the app: play and stop (playback), move their view and selection
 (set_view), undo (undo), freeze tracks (freeze_tracks), bring files in (add_files), look for samples in
-their folders, let them hear one and put it in the song (find_samples, preview_sample, use_sample), open and save songs
+their folders, let them hear one and put it in the song (find_samples, preview_sample, use_sample), play any sound with the keys (set_sampler), open and save songs
 (song_file), references (references) and settings (get_settings, change_settings). The user is working at the
 same screen: do those when they ask for them or when what they asked needs them, and say what you did.
 To show a place without moving anything, use point_to.
@@ -172,7 +172,7 @@ export const TOOLS: readonly ToolDefinition[] = [
     description:
       "List the sounds you can give a track: the built-in palette with each instrument's real range and how each sound behaves " +
       "(fast or slow attack, whether it holds a long note or dies out, how long it rings after the note ends), and the sound banks the user installed. " +
-      "Four Hands' own Transitions instrument (risers, impacts, sweeps, sub drops…: each key an effect, as long as its note), with what each key does. " +
+      "Four Hands' own Transitions instrument (risers, impacts, sweeps, sub drops…: each key an effect, as long as its note), with what each key does. Its Sampler, that plays any sound with the keys, is set with set_sampler. " +
       "Also the instrument plugins Four Hands hosts on this computer (Kontakt, Omnisphere…), with their vendor and category. " +
       "With bank, that bank's sounds with the same profile and the keys each has samples for (silent outside them). The profile comes from the sound's own data: " +
       "trust it over the name (a slow-attack choir cannot do short hits; an unlooped sample dies out on a long note). " +
@@ -709,6 +709,37 @@ export const TOOLS: readonly ToolDefinition[] = [
     annotations: write,
   },
   {
+    name: "set_sampler",
+    title: "Play a sound with the keys",
+    description:
+      "Four Hands' own sampler: a track that plays one sound with its notes. Makes a new track, or changes the sampler of one; only what you give changes. Three modes: " +
+      "'keyboard' (each key plays the sound higher or lower, as a tape does: higher is also shorter; root is the key that plays it as it is), " +
+      "'slices' (2 to 16 equal parts, one per key from C3 up, at the same height: write them with add_notes, C3 the first, C#3 the second…) and " +
+      "'loop' (a moment of the sound goes round while the note lasts: pads and drones out of anything; under 100 ms it buzzes). " +
+      "The answer says what it has now and the shape of the sound: how loud it is along it, its hits and its silences. You cannot hear it: say what you did and ask how it sounds. " +
+      "To move Tune, Filter, Loop position, Loop size or Volume along the song, automate 'instrument: Filter'. One sound per track: for two, two tracks.",
+    inputSchema: {
+      intervention_id: INTERVENTION,
+      track: z.string().optional().describe("The track, id or name. A new one if omitted"),
+      name: z.string().optional().describe("For a new track, its name; the sound's if omitted"),
+      sound: z.string().max(1000).optional().describe("An audio file's whole path (a sample from find_samples too), or an audio clip of the song by its id, 'p12': what the clip plays. Its first 60 s"),
+      mode: z.enum(["keyboard", "slices", "loop"]).optional(),
+      root: z.string().optional().describe(`The note the sound is, when what Four Hands worked out is wrong. ${PITCH_HELP}`),
+      start: z.number().min(0).max(100).optional().describe("Where the part used starts, % of the sound"),
+      end: z.number().min(0).max(100).optional().describe("Where it ends, %"),
+      reverse: z.boolean().optional().describe("Backwards. Slices then start from the end of the sound"),
+      slices: z.number().int().min(2).max(16).optional(),
+      loop_position: z.number().min(0).max(100).optional().describe("Loop: where its window starts, % of the sound"),
+      loop_size: z.number().min(30).max(2000).optional().describe("Loop: how long its window is, ms (250 by default)"),
+      tune: z.number().min(-24).max(24).optional().describe("Semitones"),
+      filter: z.number().min(100).max(20000).optional().describe("Low-pass, Hz; 20000 leaves it open"),
+      attack: z.number().min(2).max(3000).optional().describe("ms"),
+      release: z.number().min(20).max(5000).optional().describe("ms until it is silent once the key is up"),
+      volume: z.number().min(-36).max(24).optional().describe("dB, for a sound that comes too loud or too soft; to balance, set_mix"),
+    },
+    annotations: write,
+  },
+  {
     name: "set_mix",
     title: "Balance the mix",
     description:
@@ -1137,7 +1168,7 @@ export const TOOLS: readonly ToolDefinition[] = [
       show: z.string().optional().describe(`Bars that fill the piano roll: ${RANGE_HELP}`),
       show_arrangement: z.string().optional().describe("Bars that fill the arrangement; 'all' for the whole song"),
       rows: z.enum(["taller", "shorter"]).optional().describe("The piano roll's rows, one step"),
-      main: z.enum(["piano_roll", "console"]).optional().describe("What is under the arrangement"),
+      main: z.enum(["piano_roll", "sampler", "console"]).optional().describe("What is under the arrangement ('sampler': the active track's, if it plays through one)"),
       console: z.enum(["wide", "narrow", "full", "normal"]).optional().describe("Wide or narrow strips; 'full' hides the arrangement, 'normal' brings it back"),
       side: z.enum(["track", "sounds", "ai", "closed"]).optional().describe("The side column"),
       tool: z.enum(["arrow", "pencil", "eraser", "zoom", "scissors"]).optional(),
@@ -1293,7 +1324,7 @@ export const TOOLS: readonly ToolDefinition[] = [
  * Tools that may take as long as the song or longer (rendering, reading a clip, looking for plugins):
  * the bridge waits 20 minutes for them instead of 5 seconds. analyze_mix, only when it renders.
  */
-export const SLOW_TOOLS: ReadonlySet<string> = new Set(["export_audio", "set_clip", "get_clip_notes", "freeze_tracks", "add_files", "references", "song_file", "change_settings", "playback", "set_view", "get_settings", "find_samples", "preview_sample", "use_sample"]);
+export const SLOW_TOOLS: ReadonlySet<string> = new Set(["export_audio", "set_clip", "get_clip_notes", "freeze_tracks", "add_files", "references", "song_file", "change_settings", "playback", "set_view", "get_settings", "find_samples", "preview_sample", "use_sample", "set_sampler"]);
 
 export interface PromptDefinition {
   name: string;

@@ -4,6 +4,7 @@
  * drop…) and a note lasts what the transition lasts. So its pitches are not notes of the music:
  * whoever reads harmony, register or range skips them, as it skips drums.
  */
+import { isSliced } from "./sampler-track.js";
 import type { Track } from "./model.js";
 
 /** What a track's `plugin` says for it (the engine makes it from this id: engine/src/Transitions.h). */
@@ -16,7 +17,7 @@ export function isTransitions(track: Pick<Track, "output" | "plugin"> | null | u
   return track?.output === "plugin" && track.plugin?.id === TRANSITIONS_PLUGIN.id;
 }
 
-/** A track whose keys choose sounds and not pitches: drums, or the transitions. */
-export function isKit(track: Pick<Track, "channel" | "output" | "plugin"> | null | undefined): boolean {
-  return track?.channel === 9 || isTransitions(track);
+/** A track whose keys choose sounds and not pitches: drums, the transitions, or a sampler in slices. */
+export function isKit(track: Pick<Track, "channel" | "output" | "plugin" | "sampler"> | null | undefined): boolean {
+  return track?.channel === 9 || isTransitions(track) || isSliced(track);
 }

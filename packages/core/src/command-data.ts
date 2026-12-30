@@ -34,6 +34,7 @@ import {
 } from "./commands.js";
 import { type CloneOptions, cloneTrack } from "./clone-track.js";
 import { type FreezeSpec, freezeTracks, frozenToAudio, unfreezeTracks } from "./frozen.js";
+import { type SamplerChanges, setSampler } from "./sampler.js";
 import { CommandError, type Transaction } from "./document.js";
 import { type ClipFile, type ClipFit, type ClipShaping, addClips, reverseClips, reversedBefore, setClipFit, setClipShape } from "./audio-clips.js";
 import { type PartChanges, type PartMove, type PartSpec, addPart, duplicateParts, mergeParts, moveParts, removeParts, repeatParts, splitPart, updatePart } from "./parts.js";
@@ -47,8 +48,8 @@ export type CommandData =
   | { type: "updateNotes"; changes: NoteChange[] }
   | { type: "moveNotes"; ids: string[]; ticks?: number; semitones?: number }
   | { type: "deleteNotes"; ids: string[] }
-  /** `index`: its place in the track order (by default, last), in the same step (A5a: notes under their voice). */
-  | { type: "addTrack"; spec: TrackSpec; index?: number }
+  /** `index`: its place in the track order (by default, last), in the same step (A5a: notes under their voice); `sampler`: it plays through one. */
+  | { type: "addTrack"; spec: TrackSpec; index?: number; sampler?: SamplerChanges }
   | { type: "updateTrack"; id: string; changes: TrackChanges }
   /** The track again under it, with its instrument, effects and mix (clone-track.ts); `content`: its music too. */
   | ({ type: "cloneTrack"; id: string } & CloneOptions)
@@ -56,6 +57,8 @@ export type CommandData =
   | { type: "freezeTracks"; tracks: FreezeSpec[] }
   | { type: "unfreezeTracks"; ids: string[] }
   | { type: "frozenToAudio"; id: string; name: string }
+  /** The sampler of a track (sampler.ts); one that is not a sampler becomes one. */
+  | { type: "setSampler"; id: string; changes: SamplerChanges }
   | { type: "removeTrack"; id: string }
   | { type: "moveTrack"; id: string; index: number }
   | { type: "setPedal"; trackId: string; spans: PedalSpan[] }
@@ -102,6 +105,9 @@ export type CommandResult = string[] | string | null;
 
 export function runCommand(tx: Transaction, c: CommandData): CommandResult {
   switch (c.type) {
+    case "setSampler":
+      setSampler(tx, c.id, c.changes);
+      return null;
     case "addNotes":
       return addNotes(tx, c.trackId, c.notes);
     case "updateNotes":
@@ -125,6 +131,7 @@ export function runCommand(tx: Transaction, c: CommandData): CommandResult {
       return null;
     case "addTrack": {
       const id = addTrack(tx, c.spec);
+      if (c.sampler) setSampler(tx, id, c.sampler);
       if (c.index !== undefined) moveTrack(tx, id, c.index);
       return id;
     }

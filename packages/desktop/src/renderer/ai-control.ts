@@ -82,6 +82,7 @@ async function changeView(p: WindowParts, a: ViewAsk): Promise<{ problem?: strin
   if (a.resetLayout) Object.assign(next, { ...LAYOUT_DEFAULTS, arrZoom: null, panelPeek: false });
   if (a.open?.what === "samples") a = { ...a, side: "sounds" };
   if (a.main) next.bottom = a.main === "console" ? "mix" : "editor";
+  if (a.main === "piano_roll" || a.main === "sampler") next.rollTab = a.main === "sampler" ? "sampler" : "notes";
   if (a.console === "wide" || a.console === "narrow") next.mixNarrow = a.console === "narrow";
   else if (a.console) next.mixMax = a.console === "full";
   if (a.side === "closed") Object.assign(next, { panelOpen: false, compactPanel: false, panelPeek: false });

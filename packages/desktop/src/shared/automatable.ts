@@ -4,10 +4,11 @@
  * the plugin that plays it. A plugin's parameters are only known to the engine, so its group says
  * whom to ask and the list fills it in.
  */
-import { type AutomationOwner, type Song, insertName, isTransitions, laneValueAt, laneValueText, lanesOf, paramDefs, parseLaneKey } from "@fourhands/core";
+import { type AutomationOwner, type Song, SAMPLER_CONTROLS, insertName, isSampler, isTransitions, laneValueAt, laneValueText, lanesOf, paramDefs, parseLaneKey } from "@fourhands/core";
 import { staticValue } from "./automation.js";
 import type { Lang, Translate } from "./i18n.js";
 import { paramLabel } from "./param-labels.js";
+import { SAMPLER_INSTRUMENT, samplerLabel } from "./sampler.js";
 import { TRANSITION_CONTROLS, transitionsName } from "./transitions.js";
 
 /** A plugin of the song: an effect, or the instrument of a track. */
@@ -60,6 +61,7 @@ export function automatableGroups(song: Song, owner: AutomationOwner, lang: Lang
     else out.push({ id: x.id, name, params: paramDefs(x.kind).map((d) => ({ ...param(`fx:${x.id}:${d.id}`, paramLabel(d, lang)), also: d.name })) });
   }
   if (track && isTransitions(track)) out.push({ id: "inst", name: transitionsName(lang), params: TRANSITION_CONTROLS.map((name, i) => param(`inst:#${i}`, name)) });
+  else if (track && isSampler(track)) out.push({ id: "inst", name: SAMPLER_INSTRUMENT.name, params: SAMPLER_CONTROLS.filter((c) => c.moves).map((c) => ({ ...param(`inst:#${c.index}`, samplerLabel(c.id, t)), also: c.name })) });
   else if (track?.output === "plugin" && track.plugin) out.push({ id: "inst", name: track.plugin.name, plugin: { track: owner }, params: [] });
   return out;
 }

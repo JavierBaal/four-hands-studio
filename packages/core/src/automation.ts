@@ -20,6 +20,7 @@ import { CommandError, type Transaction } from "./document.js";
 import { OWN_EFFECTS, findInsert, insertName, paramText } from "./effects.js";
 import { formatPosition } from "./compact.js";
 import { PPQ } from "./time.js";
+import { SAMPLER_CONTROLS, isSampler, samplerFromTravel, samplerText } from "./sampler.js";
 import { TRANSITIONS_TUNE, isTransitions } from "./transitions.js";
 import { type AutomationLane, type AutoPoint, type Insert, type Song, barAt } from "./model.js";
 
@@ -324,6 +325,10 @@ export function laneValueText(song: Song, key: string, value: number, lang: "es"
       return def ? paramText(def, value, lang) : String(value);
     }
     case "instrument":
+      if (owner !== undefined && isSampler(song.tracks[owner])) {
+        const c = SAMPLER_CONTROLS[k.index];
+        return c ? samplerText(c.id, samplerFromTravel(c.id, value), lang) : dec(value, 2);
+      }
       // Four Hands' own instrument says its values as it reads them: "50 %", "+3.0 st".
       if (owner !== undefined && isTransitions(song.tracks[owner])) {
         const st = value * 24 - 12;

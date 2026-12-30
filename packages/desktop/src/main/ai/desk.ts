@@ -16,12 +16,13 @@
  * H3 applies changes directly. Proposal mode (H4, off by default: Tu IA > Lo que escribe) only
  * changes what closing does: the intervention leaves the song and waits as a proposal.
  */
+import path from "node:path";
 import type { EngineLevels, EngineLoad } from "../../shared/mix.js";
 import { curveLines, levelsText } from "./texts.js";
 import { type AnalysisContext, mixReport, referenceReport } from "./listen.js";
 import type { ChannelAnalysis } from "../../shared/analysis.js";
 import { type LoudnessTarget, TARGETS } from "../../shared/analysis.js";
-import { TRANSITIONS_PLUGIN, isTransitions, CLIP_BPM_MAX, CLIP_BPM_MIN, CLIP_GAIN_MAX, CLIP_GAIN_MIN, CLIP_SEMITONES, type ClipFit, type ClipShaping, SILENCE_DB, clipSource, clipWarp, reverseClips, reversedBefore, setClipFit, setClipShape, automationOwners, bpmAt, kindName, laneLabel, laneText, lanesOf, shiftAutomation, writeAutomation, setAutomation } from "@fourhands/core";
+import { clipName, SAMPLER_CONTROLS, SAMPLER_PLUGIN, type SamplerChanges, isSampler, isSliced, samplerSummary, samplerText, samplerToTravel, setSampler, TRANSITIONS_PLUGIN, isTransitions, CLIP_BPM_MAX, CLIP_BPM_MIN, CLIP_GAIN_MAX, CLIP_GAIN_MIN, CLIP_SEMITONES, type ClipFit, type ClipShaping, SILENCE_DB, clipSource, clipWarp, reverseClips, reversedBefore, setClipFit, setClipShape, automationOwners, bpmAt, kindName, laneLabel, laneText, lanesOf, shiftAutomation, writeAutomation, setAutomation } from "@fourhands/core";
 import { staticValue } from "../../shared/automation.js";
 import { parsePan } from "../../shared/mix.js";
 import { type ChainTarget, type CurveModule, type CurvePoint, CURVE_MODULES, parseCurve, type Insert, type InsertKind, type InsertSpec, DYNAMIC_BANDS, OWN_EFFECTS, OWN_KINDS, SIDECHAIN_KINDS, type Sidechain, addInsert, allInserts, chainOf, findInsert, insertName, moveInsert, paramDefs, paramText, removeInsert, updateInsert, parseParamValue, NOTE_VALUES } from "@fourhands/core";
@@ -121,6 +122,7 @@ import {
   isBusId,
   orderedSections,
 } from "@fourhands/core";
+import { type AddedSound, SAMPLER_SECONDS, shapeText, slicesKeyboard, soundChanges } from "../../shared/sampler.js";
 import { TRANSITION_KEYS, transitionsText } from "../../shared/transitions.js";
 import { NAMED_PROGRAMS, PALETTE } from "../../shared/instruments.js";
 import type { AiApply, AiClientInfo, AiMark, AiRecent, AiState, AiTone, AiWriting, PatchMessage, SoundBankInfo } from "../../shared/protocol.js";
@@ -208,6 +210,9 @@ export interface AiDeskOptions {
   /** A text of the app in its language, for the history. */
   label?: (key: keyof Strings, params: Record<string, string | number>) => string;
   /** A4a, A4b: a file's own tempo and key, as the user or its name say, or heard in it (set_clip). */
+  /** SA2: a sound for a sampler, into the audio folder with the note it is; and a file's waveform. */
+  samplerSound?: (source: string | { file: string; name: string }) => Promise<AddedSound>;
+  soundPeaks?: (file: string) => Promise<Uint8Array | null>;
   clipFacts?: (file: string, name: string) => Promise<FileFacts>;
   now?: () => number;
   /** 5 minutes (docs/mcp.md, 5.1). */
@@ -851,6 +856,11 @@ export class AiDesk {
   private rangeOfTrack(trackId: string): { range: readonly [number, number]; what: string; skip?: ReadonlySet<number> } | undefined {
     const track = this.song.tracks[trackId];
     if (!track) return undefined;
+    if (isSliced(track)) {
+      const { low, high } = slicesKeyboard(track.sampler).range;
+      return { range: [low, high], what: "the keys of its slices (they will not sound)" };
+    }
+    if (isSampler(track)) return undefined;
     if (isTransitions(track)) return { range: [TRANSITION_KEYS[0]!.pitch, TRANSITION_KEYS.at(-1)!.pitch], what: "the keys of the transitions (they will not sound)" };
     const card = this.cardOf(trackId);
     if (card?.range)
@@ -2091,6 +2101,7 @@ export class AiDesk {
   /** "plugin / Kontakt 8" → the plugin the engine found (by name, then by the start of it). */
   private plugin(text: string): { id: string; name: string } {
     if (isTransitionsSound(text)) return { ...TRANSITIONS_PLUGIN };
+    if (isSamplerSound(text)) return { ...SAMPLER_PLUGIN };
     const key = fold(text.slice(text.indexOf("/") + 1));
     const list = this.pluginList();
     const found = list.find((p) => fold(p.name) === key) ?? list.find((p) => fold(p.name).startsWith(key));
@@ -2410,6 +2421,82 @@ export class AiDesk {
     },
 
     // A4a, A4b, A2: a clip's own tempo and key, whether it follows the song's, its volume and its fades, as in its track's card.
+    // SA2 (docs/mcp.md, 6): the sampler of a track, or a new one.
+    set_sampler: async (conn, args) => {
+      this.intervention(conn, args);
+      const trackText = this.str(args, "track", false);
+      let trackId = trackText ? this.track(trackText) : null;
+      if (trackId && this.song.tracks[trackId]!.kind === "audio") throw new MusicError(`${this.song.tracks[trackId]!.name} is an audio track: leave 'track' out for a new one`);
+      if (!trackId && this.song.trackOrder.length >= MAX_TRACKS) throw new MusicError(`The song already has ${MAX_TRACKS} tracks, the most it can have`);
+      const changes: SamplerChanges = {};
+      const controls: NonNullable<SamplerChanges["controls"]> = {};
+      const mode = this.str(args, "mode", false);
+      if (mode !== undefined) changes.mode = mode as SamplerChanges["mode"] & string;
+      if (args.reverse !== undefined) {
+        if (typeof args.reverse !== "boolean") throw new MusicError("reverse is true or false");
+        changes.reverse = args.reverse;
+      }
+      for (const [arg, id] of Object.entries({ start: "start", end: "end", slices: "slices", loop_position: "position", loop_size: "size", tune: "tune", filter: "filter", attack: "attack", release: "release", volume: "volume" } as const)) {
+        const v = this.num(args, arg);
+        if (v !== undefined) controls[id] = v;
+      }
+      const root = this.str(args, "root", false);
+      if (root !== undefined) {
+        controls.root = parsePitch(root);
+        changes.rootFrom = "ai";
+      }
+      const soundText = this.str(args, "sound", false);
+      if (!trackId && !soundText) throw new MusicError("Say the 'track' whose sampler changes, or the 'sound' of a new one");
+      if (trackId && !isSampler(this.song.tracks[trackId]) && !soundText) throw new MusicError(`${this.song.tracks[trackId]!.name} does not play through a sampler: give it a 'sound' to make it one`);
+      if (!soundText && !Object.keys(changes).length && !Object.keys(controls).length) throw new MusicError("Say what to change: sound, mode, root, start, end, reverse, slices, loop_position, loop_size, tune, filter, attack, release or volume");
+      const notes: string[] = [];
+      let from: SamplerChanges = {};
+      let soundName = "";
+      if (soundText) {
+        const document = this.session.document;
+        let source: string | { file: string; name: string };
+        const whole = /^p\d+$/i.test(soundText) ? this.clip(soundText).audio : null;
+        if (whole) {
+          source = { file: whole.file, name: whole.name };
+          const kept = Math.min(SAMPLER_SECONDS, whole.length);
+          const stretch = clipSource(whole);
+          if (stretch.offset >= kept - 0.05) throw new MusicError(`${soundText} starts after the first ${SAMPLER_SECONDS} s of its file, which is all the sampler keeps`);
+          const at = (sec: number) => Math.round((Math.min(kept, sec) / kept) * 10000) / 100;
+          from = { controls: { start: at(stretch.offset), end: at(stretch.offset + stretch.seconds) }, ...(whole.reverse ? { reverse: true } : {}) };
+        } else {
+          if (!path.isAbsolute(soundText) && !path.win32.isAbsolute(soundText)) throw new MusicError("'sound' is an audio file's whole path (find_samples says a sample's) or a clip's id, 'p12'");
+          source = soundText;
+        }
+        if (!this.options.samplerSound) throw new MusicError("This copy of Four Hands cannot do that from here");
+        const added = await this.options.samplerSound(source);
+        if (!added.ok) throw new MusicError(`${added.name} could not be read: ${added.error}. Nothing was changed`);
+        if (this.session.document !== document) throw new MusicError("The user opened another song meanwhile. Nothing was changed");
+        if (trackId && !this.song.tracks[trackId]) throw new MusicError("The user deleted that track meanwhile");
+        const own = soundChanges(added);
+        from = { ...own, ...from, controls: { ...own.controls, ...from.controls } };
+        soundName = added.name;
+        if (added.seconds > SAMPLER_SECONDS) notes.push(`it lasts ${Math.round(added.seconds)} s: the sampler keeps its first ${SAMPLER_SECONDS}`);
+      }
+      // Again: it may have closed while the file was being read.
+      const iv = this.intervention(conn, args);
+      const name = this.str(args, "name", false)?.trim() || clipName(soundName);
+      trackId = this.write(iv, (tx) => {
+        const id = trackId ?? addTrack(tx, { name });
+        setSampler(tx, id, { ...from, ...changes, controls: { ...from.controls, ...controls } });
+        return id;
+      });
+      iv.trackIds.add(trackId);
+      iv.other.push(`track ${this.song.tracks[trackId]!.name}`);
+      this.emit();
+      const s = this.song.tracks[trackId]!.sampler!;
+      const peaks = s.sound ? await this.options.soundPeaks?.(s.sound.file) : null;
+      return [
+        `Track ${trackId} "${this.song.tracks[trackId]!.name}", sampler: ${samplerSummary(s)}. ${this.rev()}`,
+        ...(peaks ? [`The whole sound: ${shapeText(peaks, s.sound!.seconds)}.`] : []),
+        ...(notes.length ? [`Note: ${notes.join("; ")}.`] : []),
+      ].join("\n");
+    },
+
     set_clip: async (conn, args) => {
       this.intervention(conn, args);
       const names = args.clips;
@@ -2680,6 +2767,17 @@ export class AiDesk {
     const name = m[2]!.trim();
     if (/^(instrument|instrumento)$/i.test(m[1]!.trim())) {
       if (owner === "master" || isBusId(owner) || this.song.tracks[owner]?.output !== "plugin") throw new MusicError("Only a track played by a plugin has instrument parameters");
+      if (isSampler(this.song.tracks[owner])) {
+        // Its controls are the song's: no need to ask the engine.
+        const mine = SAMPLER_CONTROLS.filter((c) => c.moves);
+        const c = mine.find((x) => fold(x.name) === fold(name)) ?? mine.find((x) => fold(x.name).startsWith(fold(name)));
+        if (!c) throw new MusicError(`The sampler's '${name}' cannot be automated. These can: ${mine.map((x) => x.name).join(", ")}`);
+        const read = (v: string): number | null => {
+          const n = readValue(v.replace(/\s*(st|semitones?|%)$/i, ""), c.unit);
+          return n === null || n < c.min || n > c.max ? null : samplerToTravel(c.id, n);
+        };
+        return { key: `inst:#${c.index}`, label: `the sampler's ${c.name}`, name: c.name, hint: `from ${samplerText(c.id, c.min)} to ${samplerText(c.id, c.max)}`, read: async (v) => read(v) };
+      }
       const params = await this.options.instrumentParams?.(owner);
       if (!params) throw new MusicError("The audio engine is not running or has not loaded this instrument yet: ask the user to play the song once, then try again");
       const p = params.find((q) => fold(q.name) === fold(name)) ?? params.find((q) => fold(q.name).startsWith(fold(name)));
@@ -2828,7 +2926,12 @@ export class AiDesk {
 
 /** "plugin / Kontakt 8" chooses a plugin; anything else with a slash is a bank's sound. */
 function isPluginSound(text: string): boolean {
-  return /^\s*plugins?\s*\//i.test(text) || isTransitionsSound(text);
+  return /^\s*plugins?\s*\//i.test(text) || isTransitionsSound(text) || isSamplerSound(text);
+}
+
+/** SA2: "Sampler", empty until set_sampler gives it a sound. */
+function isSamplerSound(text: string): boolean {
+  return /^(?:[^/]*\/)?\s*sampler\s*$/i.test(text);
 }
 
 /** FX2: "Transitions", with or without who makes it before a slash. */
@@ -2882,6 +2985,7 @@ function describeTrack(song: Song, id: string): string {
   const t = song.tracks[id]!;
   const parts = [t.name];
   if (isTransitions(t)) parts.push(transitionsText());
+  else if (isSampler(t)) parts.push(`Sampler: ${samplerSummary(t.sampler)}`);
   else if (t.sound) parts.push(`sound "${t.sound.name}" from ${t.sound.bank}`);
   else if (t.program === null || t.channel === 9) parts.push("drums");
   else parts.push(`program ${t.program}`);

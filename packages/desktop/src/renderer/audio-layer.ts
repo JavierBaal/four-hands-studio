@@ -4,7 +4,7 @@
  * as one command at the end, so the whole take undoes in one step, and it is never quantized.
  */
 import { currentProposal, songWithProposal } from "./proposals.js";
-import { type Note, OWN_EFFECTS, type PedalSpan, type Song, type Track, PPQ, allInserts, audible, findInsert, isTransitions, barAt, barStart, busList, orderedSections, reverbLevel, secondsBetween, isAudioTrack, trackParts, songAsHeard, type FreezeSpec, type Part } from "@fourhands/core";
+import { type Note, OWN_EFFECTS, type PedalSpan, type Song, type Track, PPQ, allInserts, audible, findInsert, isTransitions, barAt, barStart, busList, orderedSections, reverbLevel, secondsBetween, isAudioTrack, trackParts, songAsHeard, type FreezeSpec, type Part, SAMPLER_PLUGIN, type SamplerSettings, isSampler, samplerControls } from "@fourhands/core";
 import { PREVIEW_MS, previewControllers } from "../shared/transitions.js";
 import { clipFiles } from "../shared/clip-events.js";
 import { type FileFacts, type FitState, type FitWanted, clipPlays, fitsWanted, isFittedFile, isSteady } from "../shared/clip-fit.js";
@@ -779,6 +779,7 @@ export class AudioLayer {
       this.pluginParamsSent.set(x.id, { params: { ...now }, base: { ...before.base, ...(x.pluginBase ?? {}) } });
     }
     for (const id of [...this.pluginParamsSent.keys()]) if (!seen.has(id)) this.pluginParamsSent.delete(id);
+    this.ensureSamplers();
   }
 
   /** DI3: a track's strip, for an effect that listens to its notes (none if it sounds outside). */
@@ -1059,6 +1060,7 @@ export class AudioLayer {
         if (epoch !== this.songEpoch) return;
         this.engineLoading.delete(key);
         if (r.ok) {
+          this.samplersSent.delete(slot);
           // Frozen while it loaded: its slot plays its audio now.
           if (!this.replica.song.tracks[id]?.frozen) this.engineLoaded.set(slot, plugin.id);
           if (this.pluginProblem?.name === plugin.name) this.pluginProblem = null;
@@ -1071,9 +1073,60 @@ export class AudioLayer {
         // new engine may already be up, and it skipped this plugin while it was loading here).
         else setTimeout(() => this.ensurePlugins(), 500);
         this.player.setup();
+        this.ensureSamplers();
         this.changed();
       });
     }
+    this.ensureSamplers();
+  }
+
+  /**
+   * SA2: every sampler's slot has its sound and its controls, sent again when they change. From the
+   * song heard, so Con / Sin and proposals reach it too.
+   */
+  private ensureSamplers(): void {
+    if (this.engineStatus.state !== "ready" || this.leaving) return;
+    const song = this.heard();
+    for (const slot of [...this.samplersSent.keys()]) if (this.engineLoaded.get(slot) !== SAMPLER_PLUGIN.id) this.samplersSent.delete(slot);
+    for (const id of song.trackOrder) {
+      const track = song.tracks[id]!;
+      if (!isSampler(track)) continue;
+      const slot = this.stripOf(track);
+      if (this.engineLoaded.get(slot) !== SAMPLER_PLUGIN.id) continue;
+      const file = track.sampler?.sound?.file ?? null;
+      const controls = samplerControls(track.sampler);
+      // A control whose lane went needs its value again: the engine kept the lane's last one.
+      const sig = JSON.stringify([controls, Object.keys(track.automation ?? {}).filter((k) => k.startsWith("inst:"))]);
+      const before = this.samplersSent.get(slot);
+      if (before?.file === file && before.sig === sig) continue;
+      const same = before !== undefined && before.file === file;
+      const now = { file, sig, state: same ? before.state : file ? ("loading" as const) : ("ready" as const) };
+      this.samplersSent.set(slot, now);
+      void this.bridge.engineSampler(slot, same ? null : file, controls).then((r) => {
+        // Changed again meanwhile: whoever asked last for a sound says how it went.
+        const current = this.samplersSent.get(slot);
+        if (same || current?.file !== file) return;
+        current.state = r.ok ? "ready" : "failed";
+        this.changed();
+      });
+    }
+  }
+  private samplersSent = new Map<number, { file: string | null; sig: string; state: "loading" | "ready" | "failed" }>();
+
+  /** How a sampler's sound is in the engine; null when it is not there yet (no engine, or another instrument). */
+  samplerState(trackId: string): "loading" | "ready" | "failed" | null {
+    const track = this.replica.song.tracks[trackId];
+    return track ? (this.samplersSent.get(this.stripOf(track))?.state ?? null) : null;
+  }
+
+  /** SA2: a sampler as it would be while a control moves: only the sound changes (the song, on release). */
+  previewSampler(trackId: string, settings: SamplerSettings): void {
+    const track = this.replica.song.tracks[trackId];
+    const sent = track && this.samplersSent.get(this.stripOf(track));
+    if (!sent || this.engineStatus.state !== "ready") return;
+    // What the song says goes again after this, whatever it is by then.
+    sent.sig = "";
+    void this.bridge.engineSampler(this.stripOf(track), null, samplerControls(settings));
   }
 
   /** The user chose this plugin for a track: try it again even if it failed before. */
@@ -1096,7 +1149,9 @@ export class AudioLayer {
   /** Is the plugin of this track loaded and ready to sound? */
   pluginReady(trackId: string, pluginId: string): boolean {
     const track = this.replica.song.tracks[trackId];
-    return !!track && this.engineStatus.state === "ready" && this.engineLoaded.get(this.stripOf(track)) === pluginId;
+    if (!track || this.engineStatus.state !== "ready" || this.engineLoaded.get(this.stripOf(track)) !== pluginId) return false;
+    // A sampler still reading its sound would be exported silent. One whose sound is missing stays silent.
+    return pluginId !== SAMPLER_PLUGIN.id || this.samplerState(trackId) !== "loading";
   }
 
   subscribe = (l: () => void): (() => void) => {
@@ -1477,6 +1532,22 @@ export class AudioLayer {
     return new Set(this.held.keys());
   }
 
+  /** Every note played by hand that is down, whatever plays it, and since when. */
+  heldPitches(): ReadonlyMap<number, number> {
+    return this.player.heldPitches();
+  }
+
+  /** A sampler shows the keys that are down. */
+  private onSampler(): boolean {
+    return isSampler(activeTrack(this.replica.song));
+  }
+
+  /** The computer keyboard as a piano, on or off; on, its A is this note. */
+  pianoFrom(base: number): void {
+    if (!this.pianoMode) this.keyboard = { ...this.keyboard, base };
+    this.togglePiano();
+  }
+
   togglePiano(): void {
     this.pianoMode = !this.pianoMode;
     if (!this.pianoMode) this.releaseAll();
@@ -1492,7 +1563,7 @@ export class AudioLayer {
       if (action.note > 127 || this.held.has(e.code)) return true;
       this.held.set(e.code, action.note);
       this.player.liveOn(action.note, this.keyboard.velocity, this.channel(), e.timeStamp, "keyboard");
-      if (this.keyGuide) this.changed();
+      if (this.keyGuide || this.onSampler()) this.changed();
     } else {
       this.releaseAll();
       this.keyboard = action.state;
@@ -1506,7 +1577,7 @@ export class AudioLayer {
     if (note === undefined) return false;
     this.held.delete(e.code);
     this.player.liveOff(note);
-    if (this.keyGuide) this.changed();
+    if (this.keyGuide || this.onSampler()) this.changed();
     return true;
   }
 
@@ -1514,7 +1585,7 @@ export class AudioLayer {
     for (const note of this.held.values()) this.player.liveOff(note);
     const had = this.held.size > 0;
     this.held.clear();
-    if (had && this.keyGuide) this.changed();
+    if (had && (this.keyGuide || this.onSampler())) this.changed();
   }
 
   // -------------------------------------------------------------------------
@@ -1686,6 +1757,13 @@ export class AudioLayer {
   /** F2.2 part B: the master fader while it moves (the song changes on release). */
   previewMaster(volume: number): void {
     if (this.engineStatus.state === "ready") this.bridge.engineMix([], masterGain(volume));
+  }
+
+  /** SA2: a key of the sampler's own keyboard, for as long as it is held (recorded, as any played key). */
+  playKey(pitch: number, down: boolean): void {
+    if (down) this.player.liveOn(pitch, 100, this.channel());
+    else this.player.liveOff(pitch);
+    this.changed();
   }
 
   audition(pitch: number, velocity: number): void {

@@ -228,6 +228,7 @@ export const CH = {
   enginePlugins: "fh:engine-plugins",
   engineScanning: "fh:engine-scanning",
   engineLoad: "fh:engine-load",
+  engineSampler: "fh:engine-sampler",
   engineShow: "fh:engine-show",
   engineUnload: "fh:engine-unload",
   engineMidi: "fh:engine-midi",
@@ -275,6 +276,7 @@ export const CH = {
   referenceAddFiles: "fh:reference-add-files",
   // A1: audio tracks (main/audio-library.ts).
   audioImport: "fh:audio-import",
+  soundImport: "fh:sound-import",
   audioProgress: "fh:audio-progress",
   audioPick: "fh:audio-pick",
   audioPeaks: "fh:audio-peaks",

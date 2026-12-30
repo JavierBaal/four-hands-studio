@@ -3,9 +3,9 @@
  * items 4–6). Draws, and passes the pointer to the Editor (editor.ts).
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { CURVE_DEFAULT, type Note, type Song, barAt, isAudioTrack, isTransitions, keyAt, orderedTracks, trackParts } from "@fourhands/core";
+import { CURVE_DEFAULT, type Note, type Song, barAt, isAudioTrack, keyAt, orderedTracks, trackParts } from "@fourhands/core";
 import { activeTrack, notesByTrack, trackColors, useApp, useSize, useSong, useView } from "../context.js";
-import { transitionName, transitionsKeyboard } from "../../shared/transitions.js";
+import { kitKeyName, kitKeyboard } from "../../shared/kits.js";
 import { durationName, noteName, scalePitchClasses } from "../music.js";
 import { hitTest } from "../roll/edit.js";
 import { clipPeaks, drawClipWave, drawCurve, drawGrid, drawKeyboard, drawNotes, drawPartEdges, drawPedal, drawStroke, drawVelocity, prepare } from "../roll/draw.js";
@@ -130,7 +130,7 @@ export function RollArea({ v, editor, audio, playhead, onResize, onWheel, onKeyP
     let frame = 0;
     const draw = () => {
       const keys = keysRef.current && prepare(keysRef.current);
-      if (keys) drawKeyboard(keys, v, view.noteNames, isTransitions(track) ? transitionsKeyboard(lang) : track?.output === "plugin" ? audio.libraryCard(track.library?.id) : undefined);
+      if (keys) drawKeyboard(keys, v, view.noteNames, kitKeyboard(track, lang) ?? (track?.output === "plugin" ? audio.libraryCard(track.library?.id) : undefined));
       const notes = notesRef.current && prepare(notesRef.current);
       const now = performance.now();
       const fresh = new Map<string, number>();
@@ -154,7 +154,7 @@ export function RollArea({ v, editor, audio, playhead, onResize, onWheel, onKeyP
           offColor: track ? colors.get(track.id) : undefined,
           scale: null,
           names: view.noteNames,
-          keyName: isTransitions(track) ? (pitch) => transitionName(pitch, lang) : undefined,
+          keyName: kitKeyboard(track, lang) ? (pitch) => kitKeyName(track, pitch, lang) : undefined,
           song,
           band: null,
           playhead,
@@ -416,7 +416,7 @@ function NoteLabel({ note, x, y, width }: { note: Note | undefined; x: number; y
   const view = useView();
   const song = useSong();
   if (!note) return null;
-  const kit = isTransitions(song.tracks[note.trackId]) ? transitionName(note.pitch, lang) : undefined;
+  const kit = kitKeyName(song.tracks[note.trackId], note.pitch, lang);
   const parts = [kit ?? noteName(note.pitch, view.noteNames, keyAt(song, note.start)), `${t("velocity").toLowerCase()} ${note.velocity}`, durationName(note.duration, lang)];
   return (
     <div className="notetip" role="tooltip" style={x > width - 240 ? { right: width - x + 12, top: Math.max(4, y - 30) } : { left: x + 12, top: Math.max(4, y - 30) }}>

@@ -6,7 +6,7 @@ import type { Op, Path } from "./document.js";
 import type { FrozenAudio, Song, Track } from "./model.js";
 
 /** A track's fields that are in its frozen audio, always. */
-const INSIDE = new Set(["kind", "program", "sound", "output", "plugin", "pedal", "extraEvents", "curves"]);
+const INSIDE = new Set(["kind", "program", "sound", "output", "plugin", "sampler", "pedal", "extraEvents", "curves"]);
 
 /** Whether an automation lane is in the audio: the instrument's always, the effects' when they are. */
 export const laneInside = (frozen: FrozenAudio, key: string): boolean => key.startsWith("inst:") || (!!frozen.effects && key.startsWith("fx:"));

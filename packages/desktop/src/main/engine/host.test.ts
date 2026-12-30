@@ -1,4 +1,6 @@
 import type { OutputSetting } from "../../shared/engine.js";
+import { SAMPLER_CONTROLS, samplerToTravel } from "@fourhands/core";
+import { SamplerLoads } from "./sampler-loads.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -176,6 +178,37 @@ describe("engine host (test S2)", () => {
       expect((await h.request({ type: "getState", slot: 4 })).data).toBe(state.data);
     }
     h.stop();
+  });
+
+  // SA2: a sampler gets its sound, only the last of two asked for in a row, and says what it cannot read.
+  it.skipIf(!fs.existsSync(real))("gives a sampler its sound (SA2)", async () => {
+    const { h } = host([real]);
+    await h.start();
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fh-sa2-"));
+    const wav = (name: string) => {
+      const data = Buffer.alloc(48000 * 2);
+      for (let i = 0; i < 48000; i++) data.writeInt16LE(Math.round(Math.sin(i / 20) * 9000), i * 2);
+      const head = Buffer.from("524946460000000057415645666d74201000000001000100 80bb0000 00770100 0200100064617461 00000000".replace(/ /g, ""), "hex");
+      head.writeUInt32LE(36 + data.length, 4);
+      head.writeUInt32LE(data.length, 40);
+      fs.writeFileSync(path.join(dir, name), Buffer.concat([head, data]));
+      return path.join(dir, name);
+    };
+    const loads = new SamplerLoads();
+    expect((await h.request({ type: "load", slot: 2, id: "fourhands:sampler" })).name).toBe("Sampler");
+    const [first, second] = await Promise.all([loads.set(h, 2, wav("a.wav"), { mode: 2 }), loads.set(h, 2, wav("b.wav"), { mode: 1 })]);
+    expect(first.ok).toBe(false);
+    expect(second).toEqual({ ok: true });
+    expect(await loads.set(h, 2, null, { tune: 3 })).toEqual({ ok: true });
+    expect(await loads.set(h, 2, path.join(dir, "no.wav"), {})).toEqual({ ok: false, error: "The file is not there" });
+    // The controls the song keeps are the engine's, by name, number and travel (core sampler.ts).
+    const params = (await h.request({ type: "params", slot: 2 })).params as Array<{ index: number; name: string; value: number }>;
+    for (const c of SAMPLER_CONTROLS) {
+      expect(params[c.index]!.name).toBe(c.name);
+      if (c.id !== "tune") expect(params[c.index]!.value, c.id).toBeCloseTo(samplerToTravel(c.id, c.usual), 4);
+    }
+    h.stop();
+    fs.rmSync(dir, { recursive: true, force: true });
   });
 
   // A1: the real engine prepares an audio file (waveform) and an audio track's slot takes it.

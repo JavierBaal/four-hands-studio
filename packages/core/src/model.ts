@@ -196,8 +196,32 @@ export interface Track {
    * default bank plays `program`. `program` stays the General MIDI program for MIDI export.
    */
   sound?: TrackSound;
+  /** The sampler's sound and everything set in it (sampler.ts), when `plugin` is Four Hands' own. Absent: as it comes, without a sound. */
+  sampler?: SamplerSettings;
   /** Frozen: it plays this audio instead of its plugin, and its score cannot change (frozen.ts). Absent: it is not. */
   frozen?: FrozenAudio;
+}
+
+export type SamplerMode = "keyboard" | "slices" | "loop";
+
+/** A sound of the sampler: a file of the audio folder, its original name and how long it is. */
+export interface SamplerSound {
+  file: string;
+  name: string;
+  /** Seconds. */
+  seconds: number;
+}
+
+export interface SamplerSettings {
+  sound?: SamplerSound;
+  /** Its keys play the sound higher and lower, cut in equal parts, or a moment of it going round. */
+  mode: SamplerMode;
+  /** Backwards. Start, end and loop place still speak of the sound as it is in its file. */
+  reverse?: true;
+  /** Its controls (sampler.ts, SAMPLER_CONTROLS), in their units; one that is not here is at its usual value. */
+  controls?: Record<string, number>;
+  /** Who said the note the sound is. Absent: nobody, it is taken for a C4. */
+  rootFrom?: "name" | "heard" | "user" | "ai";
 }
 
 /**

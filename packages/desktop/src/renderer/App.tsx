@@ -3,8 +3,9 @@
  * The layout follows the approved sketches; below 1000 px of width the compact layout applies.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { type Note, isTransitions, trackParts } from "@fourhands/core";
-import { transitionsKeyboard } from "../shared/transitions.js";
+import { type Note, isSampler, trackParts } from "@fourhands/core";
+import { kitKeyboard } from "../shared/kits.js";
+import { SamplerTabs, SamplerView } from "./components/SamplerView.js";
 import { Rail } from "./components/ActivityPanel.js";
 import { SidePanel } from "./components/SidePanel.js";
 import { AiCompareBar, AiProposalBar, AiWritingBar } from "./components/AiPresence.js";
@@ -83,7 +84,7 @@ export function App({ audio, onEditor }: AppProps) {
     view.set({ centredTrack: track.id });
     const notes = notesByTrack(song).get(track.id) ?? [];
     if (notes.length === 0) {
-      const keys = isTransitions(track) ? transitionsKeyboard("en").range : { low: 60, high: 72 };
+      const keys = kitKeyboard(track, "en")?.range ?? { low: 60, high: 72 };
       view.set({ scrollY: centerOnPitches(rollView, keys.low, keys.high) });
       return;
     }
@@ -454,6 +455,7 @@ export function App({ audio, onEditor }: AppProps) {
   // F2.2 part B: with the console, the arrangement has its own height; by default it leaves the
   // console CONSOLE_MIN pixels, and never more than the tracks need.
   const mixing = v.bottom === "mix";
+  const sampling = isSampler(track) && v.rollTab === "sampler";
   const mixArrMax = Math.max(arrMin, (workSize.height || 800) - CONSOLE_MIN);
   const mixArrDefault = Math.min(arrNatural, mixArrMax);
   const arrShown = mixing ? Math.min(v.mixArrHeight ?? mixArrDefault, mixArrMax) : Math.min(v.arrHeight ?? arrDefault, arrMax);
@@ -531,6 +533,14 @@ export function App({ audio, onEditor }: AppProps) {
           {mixing && <Console audio={audio} onSelectTrack={selectTrack} onToggle={toggleTrack} />}
           {!mixing && (
           <section className="roll" aria-label={t("pianoRoll")}>
+            <SamplerTabs />
+            {sampling ? (
+              <>
+                <FrozenBar audio={audio} />
+                <SamplerView key={track!.id} audio={audio} track={track!} />
+              </>
+            ) : (
+            <>
             <RollToolbar
               onGridMenu={(anchor) => {
                 const r = anchor.getBoundingClientRect();
@@ -540,6 +550,8 @@ export function App({ audio, onEditor }: AppProps) {
             <FrozenBar audio={audio} />
             <RollArea v={rollView} editor={editor} audio={audio} playhead={playhead} onResize={setRollSize} onWheel={onWheel} onKeyPress={(p) => audio.audition(p, 90)} />
             <KeyGuide audio={audio} />
+            </>
+            )}
           </section>
           )}
         </div>

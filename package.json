@@ -25,6 +25,7 @@
     "bancos": "npm run build -w @fourhands/desktop && node packages/desktop/scripts/bancos.mjs",
     "escucha": "npm run start -w @fourhands/desktop -- --escucha",
     "congelar": "npm run build -w @fourhands/desktop && xvfb-run -a node packages/desktop/scripts/congelar.mjs",
+    "sampler": "npm run build -w @fourhands/desktop && xvfb-run -a node packages/desktop/scripts/sampler.mjs",
     "exportar": "npm run build -w @fourhands/desktop && xvfb-run -a node packages/desktop/scripts/exportar.mjs",
     "mando": "npm run build:bridge && npm run build -w @fourhands/desktop && xvfb-run -a node packages/desktop/scripts/mando.mjs",
     "puente": "npm run build:bridge && npm run build -w @fourhands/desktop && xvfb-run -a node packages/desktop/scripts/puente.mjs"

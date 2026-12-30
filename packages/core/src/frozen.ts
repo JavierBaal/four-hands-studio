@@ -79,7 +79,7 @@ export function frozenToAudio(tx: Transaction, id: string, name: string): string
   const copyId = cloneTrack(tx, id, { name });
   const copy = tx.song.tracks[copyId]!;
   const audio: Track = { ...structuredClone(copy), kind: "audio", program: null, mute: track.mute, solo: track.solo };
-  for (const key of ["output", "plugin", "library", "sound", "curves", "frozen"] as const) delete audio[key];
+  for (const key of ["output", "plugin", "sampler", "library", "sound", "curves", "frozen"] as const) delete audio[key];
   if (frozen.effects) delete audio.inserts;
   if (kept.length) {
     const lanes: Record<string, AutomationLane> = {};

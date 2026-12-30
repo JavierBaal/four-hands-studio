@@ -41,6 +41,7 @@ const NEED_INTERVENTION = [
   "annotate",
   "remove_annotations",
   "set_clip",
+  "set_sampler",
   "edit_parts",
   "update_bus",
 ];

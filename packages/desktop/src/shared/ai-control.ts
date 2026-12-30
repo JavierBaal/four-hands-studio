@@ -72,7 +72,7 @@ export interface ViewAsk {
   /** Ticks that fill the arrangement; null for the whole song. */
   arrangement?: { start: number; end: number } | null;
   rows?: "taller" | "shorter";
-  main?: "piano_roll" | "console";
+  main?: "piano_roll" | "sampler" | "console";
   console?: "wide" | "narrow" | "full" | "normal";
   side?: "track" | "sounds" | "ai" | "closed";
   tool?: "arrow" | "pencil" | "eraser" | "zoom" | "scissors";

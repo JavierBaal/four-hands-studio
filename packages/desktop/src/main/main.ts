@@ -23,7 +23,7 @@ import { DEMO_FILE, copyDemo } from "./demo.js";
 import { PluginWatch } from "./plugin-watch.js";
 import { InsertChains, type ChainLink } from "./insert-chains.js";
 import { LoadedPlugins } from "./loaded-plugins.js";
-import { type PluginStates, type Song, ai, allInserts, runCommands } from "@fourhands/core";
+import { type PluginStates, type Song, ai, allInserts, isSampler, runCommands } from "@fourhands/core";
 import { readSplice, spliceFiles } from "./splice.js";
 import { SampleIndex } from "./samples.js";
 import type { PreviewRequest, SampleFacts } from "../shared/samples.js";
@@ -31,6 +31,10 @@ import type { AppControl, AskWindow, WindowAskKind } from "../shared/ai-control.
 import { SoundLibrary } from "./sound-library.js";
 import { LibraryCatalogFile } from "./library-catalog.js";
 import { EngineHost } from "./engine/host.js";
+import { type AddedSound, type RootNote, SAMPLER_SECONDS } from "../shared/sampler.js";
+import { type SamplerLoad, SamplerLoads } from "./engine/sampler-loads.js";
+import { rootNote } from "./root-note.js";
+import { readWavMono } from "./voice/wav.js";
 import { type EngineLevels, type EngineLoad, engineLoad } from "../shared/mix.js";
 import { PROTECTION_LEVELS, outputSetting, protectionLevel, type OutputSetting, type EngineLoadResult, type EngineMidiEvent, type EnginePlugin, type EngineSoundsResult, type ProtectionLevel } from "../shared/engine.js";
 import { CATEGORIES, RECENT_MAX, type SoundCategory, type SoundPrefs } from "../shared/sound-catalog.js";
@@ -495,7 +499,8 @@ async function collectPluginStates(song: Song, slots?: Set<number>, insertIds?: 
   for (const id of song.trackOrder) {
     const track = song.tracks[id];
     // A frozen track's slot plays its audio: its plugin's state is the one it left with.
-    if (track?.output !== "plugin" || !track.plugin || track.frozen) continue;
+    // The sampler's settings are in the song (and its state would carry a path of this computer).
+    if (track?.output !== "plugin" || !track.plugin || track.frozen || isSampler(track)) continue;
     const slot = stripOfTrack(track);
     if ((slots !== undefined || insertIds !== undefined) && !slots?.has(slot)) continue;
     // Only from a plugin this engine has loaded with what the song had: one just restarted answers
@@ -891,6 +896,8 @@ async function startAi(): Promise<void> {
       },
     },
     clipFacts: (file, name) => audioLibrary().facts(file, name),
+    samplerSound: importSound,
+    soundPeaks: (file) => audioLibrary().peaks(file),
     app: () => appControl,
     label: (key, params) => t(key, params),
     reference: (id) => {
@@ -1271,6 +1278,39 @@ async function addAudioFiles(files: string[]): Promise<AddedAudio[]> {
   return out;
 }
 
+/** A sound for the sampler (docs/architecture.md, 4.8): kept in the audio folder, with the note it is. */
+const samplerLoads = new SamplerLoads();
+async function importSound(source: string | { file: string; name: string }): Promise<AddedSound> {
+  const name = typeof source === "string" ? path.basename(source) : String(source?.name ?? "");
+  try {
+    let file: string;
+    let seconds: number;
+    if (typeof source === "string") {
+      if (!isAudioPath(source)) throw new Error("It is not an audio file");
+      const kept = await audioLibrary().keep(source, name);
+      [file, seconds] = [kept.file, kept.meta.seconds];
+    } else {
+      file = source.file;
+      const known = audioLibrary().has(file) ? await audioLibrary().secondsOf(file) : null;
+      if (known === null) throw new Error("missing");
+      seconds = known;
+    }
+    let root: RootNote | null = null;
+    try {
+      const { samples, rate } = readWavMono(await fs.promises.readFile(audioLibrary().wavPath(file)), 0, SAMPLER_SECONDS);
+      root = rootNote(name, samples, rate);
+    } catch {
+      // A WAV this cannot read (the engine may): its note stays unknown.
+    }
+    appendLog({ type: "sampler_added", name, ok: true, seconds, root });
+    return { ok: true, file, name, seconds, root };
+  } catch (e) {
+    const error = e instanceof Error ? e.message : String(e);
+    appendLog({ type: "sampler_added", name, ok: false, error });
+    return { ok: false, name, error };
+  }
+}
+
 // The sample browser (docs/architecture.md, 4.7). Its thread listens to one file at a time and stays.
 let samplesWorker: Worker | null = null;
 let samplesAsked = 0;
@@ -1645,6 +1685,18 @@ function registerIpc(): void {
       return { ok: false, error: (error as Error).message };
     }
   });
+  ipcMain.handle(CH.engineSampler, async (_e, slot: unknown, file: unknown, controls: unknown): Promise<SamplerLoad> => {
+    if (typeof slot !== "number" || !engine) return { ok: false, error: "The engine is not running" };
+    if (typeof file === "string" && !audioLibrary().has(file)) return { ok: false, error: "missing" };
+    const started = Date.now();
+    try {
+      const done = await samplerLoads.set(engine, slot, typeof file === "string" ? audioLibrary().wavPath(file) : null, (controls ?? {}) as Record<string, number>);
+      if (typeof file === "string") appendLog({ type: "sampler_sound", slot, file, ok: done.ok, ms: Date.now() - started, ...(done.ok ? {} : { error: done.error }) });
+      return done;
+    } catch (error) {
+      return { ok: false, error: (error as Error).message };
+    }
+  });
   ipcMain.on(CH.engineUnload, (_e, slot: unknown) => {
     loadedPlugins.slotGone(Number(slot));
     if (engine?.current.state === "ready") void engine.request({ type: "unload", slot: Number(slot) }).then(() => appendLog({ type: "engine_unloaded", slot })).catch(() => {});
@@ -1905,6 +1957,7 @@ function registerIpc(): void {
   });
   // A1: audio files for audio tracks, one after another (the engine prepares one at a time).
   ipcMain.handle(CH.audioImport, (_e, files: unknown) => addAudioFiles((Array.isArray(files) ? files : []).filter((f): f is string => typeof f === "string" && isAudioPath(f))));
+  ipcMain.handle(CH.soundImport, (_e, source: unknown) => importSound(source as string | { file: string; name: string }));
   ipcMain.handle(CH.audioPick, async () => {
     if (!win) return [];
     const pick = await dialog.showOpenDialog(win, { filters: [{ name: t("audioFileFilter"), extensions: AUDIO_FILES }], properties: ["openFile", "multiSelections"] });

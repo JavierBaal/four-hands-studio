@@ -29,6 +29,7 @@ import {
   historyLine,
   isAudioTrack,
   isTransitions,
+  isSampler,
   keyAt,
   keyShift,
   keyText,
@@ -304,6 +305,7 @@ export function appTools(kit: DeskKit): Record<string, Tool> {
         const t = song().tracks[kit.track(rest)]!;
         if (!t.plugin || t.output !== "plugin") throw new MusicError(`${t.name} does not play through a plugin`);
         if (isTransitions(t)) throw new MusicError("Transitions has no window: its keys are in the piano roll and its parameters in the automation lanes");
+        if (isSampler(t)) throw new MusicError("The sampler has no window: it is a tab of the piano roll (main: 'sampler')");
         if (t.frozen) throw new MusicError(`${t.name} is frozen, so its plugin is not in the engine: unfreeze it first (freeze_tracks)`);
         return { what: "instrument", id: t.id };
       }
@@ -388,7 +390,7 @@ export function appTools(kit: DeskKit): Record<string, Tool> {
       if (value !== undefined) view[key] = value;
     };
     set("rows", oneOf(args, "rows", ["taller", "shorter"] as const));
-    set("main", oneOf(args, "main", ["piano_roll", "console"] as const));
+    set("main", oneOf(args, "main", ["piano_roll", "sampler", "console"] as const));
     set("console", oneOf(args, "console", ["wide", "narrow", "full", "normal"] as const));
     set("side", oneOf(args, "side", ["track", "sounds", "ai", "closed"] as const));
     set("tool", oneOf(args, "tool", ["arrow", "pencil", "eraser", "zoom", "scissors"] as const));

@@ -192,6 +192,18 @@ The user's sample folders, whatever their brand, in Sounds › Samples (`ESTUDIO
 - **Going in** is the way of any audio file (`dropAudio`): copied by content to the audio folder, one undo step, on the audio track it was let go of or on a new one.
 - **The AI** has `find_samples`, `preview_sample` and `use_sample`, and the folders and stars in `change_settings` ([mcp.md](mcp.md), 7.1).
 
+### 4.8 The sampler
+
+A track that plays one sound with its keys (phases SA1 and SA2, 30/12/2026; `ESTUDIO_SAMPLER.md`, sketch approved by Fran that day). The sound of it, its limits and its controls: [audio-engine.md](audio-engine.md), 23.
+
+- **It is an instrument of the app's own**, as Transitions is: the track's plugin is `fourhands:sampler`, so effects, automation, export, stems, freezing and copying a track need nothing new. What it plays is in the song and not in a plugin's state: `Track.sampler` holds the sound (a file of the audio folder, its name and its seconds), the mode, backwards, and only the controls that are not at rest. `setSampler` (`sampler.ts`) is the one command that writes it, with its undo; giving the track another instrument takes it away in the same step.
+- **The sound comes from anywhere** (`importSound` in `main.ts`): a file from outside, a sample of the browser (4.7) or a clip of the song, copied by content to the audio folder like any audio. A clip gives its stretch as Start and End, as it was recorded: without the tempo or the key it was fitted to.
+- **Its own note** (`main/root-note.ts`): the one its name says and, if it says none, the one it is heard to have, marked «~» until the user or the AI sets it. The octave is always listened to, because names do not say it. A sound with no clear note stays at C4.
+- **The window tells the engine** (`ensureSamplers` in `renderer/audio-layer.ts`) what changed after every change of the song, and while a control is dragged, before the song has it. `main/engine/sampler-loads.ts` waits until the file is read, so playback and exports do not begin without it. A file that is not there is said in the track and in its tab.
+- **In slices the notes are places, not heights:** the piano roll names the rows with their slice, and the scale, transposing in key and harmony leave them alone, as in a drum kit (`isKit`).
+- **Automation** uses the controls' numbers in the engine (`inst:#n`). Their order never changes.
+- **The AI** has `set_sampler` ([mcp.md](mcp.md), 7).
+
 ## 5. The command layer
 
 ### 5.1 Commands and transactions
