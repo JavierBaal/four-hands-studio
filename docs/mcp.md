@@ -22,7 +22,7 @@ The tool definitions themselves (names, descriptions, parameters and annotations
 2. **Musical language, not MIDI:** no note numbers or ticks on the surface.
 3. **Read before writing:** every write starts from a known revision of the song.
 4. **The same rules as the mouse** ([piano-roll.md](piano-roll.md)): moving keeps each note's deviation; quantizing is an explicit decision.
-5. **The AI never moves the user's view, selection or playback.** To show something, it points.
+5. **Whatever the user can do in the app, their AI can do too** (Fran's rule, 30/12/2026; section 7.1). The user works at the same screen, so it plays, moves the view, undoes or changes settings when they ask or when what they asked needs it, and says so. To show a place without moving anything, it points.
 6. **Cheap in context:** summaries and reading by ranges before dumping the whole song.
 7. **Errors in musical language** that the AI can correct by itself ("bar 90 does not exist: the song has 52").
 
@@ -146,7 +146,7 @@ The user can keep editing while the AI works.
 
 ### 5.3 Accepting and discarding
 
-Only the user accepts or discards a proposal, in the app. There is no tool for it.
+The decision is the user's. They accept or discard it in the app, or tell their AI to do it (`resolve_proposal`, 30/12/2026), which never decides on its own.
 
 ## 6. Writing
 
@@ -177,49 +177,73 @@ All need `intervention_id`.
 | `set_tempo_changes` | The tempo changes after the start: jumps, `rit.` and `accel.` ramps and fermatas. Answers with the new length of the music |
 | `set_key_changes` | The key changes, each from a bar line on. Note names, degrees in `move_notes` and `analyze` follow the key at each moment |
 | `annotate` | Leaves a short text annotation over some bars |
-| `remove_annotations` | Removes the AI's own annotations that no longer describe the music (destructive) |
+| `remove_annotations` | Removes the AI's own annotations that no longer describe the music, and the user's by their ids when they ask for it (`the_users`, tools version 44) (destructive) |
 
 **Tracks and mix**
 
 | Tool | What it does |
 |---|---|
-| `add_track` / `update_track` | Creates a track, or changes its name, instrument, sound (built-in, a user bank, `plugin / <name>` or, tools version 39, 24/12/2026, `Transitions`: Four Hands' own kit of risers, impacts and sweeps; docs/audio-engine.md, 20.2), volume, pan, mute or colour |
+| `add_track` / `update_track` | Creates a track, or changes its name, instrument, sound (built-in, a user bank, `plugin / <name>` or, tools version 39, 24/12/2026, `Transitions`: Four Hands' own kit of risers, impacts and sweeps; docs/audio-engine.md, 20.2), volume, pan, mute, colour, where it sounds (`output`: here or through the MIDI port) and, an audio track, its waveform over the piano roll (`guide`), both since tools version 44 |
 | `duplicate_track` | The track again under it (tools version 43, 28/12/2026): its instrument and its effects with what they hold, its mix, output, sends and library card; empty, or with its music (`with_content`). As «Duplicar pista» in the track's menu |
 | `move_parts` | Moves or copies phrases and audio clips (tools version 43): `to` or `by`, `to_track`, `copy`, `times`. What they would cover is refused and named, unless `replace`; and even then, never notes the user changed after the revision the AI read |
+| `edit_parts` | Renames, resizes and joins phrases and clips, and adds an empty phrase (tools version 44, 30/12/2026) |
 | `split_part` | Cuts a phrase or a clip at one or several positions (tools version 43). No note is cut and the sound does not change |
 | `remove_parts` | Removes phrases with their notes, or clips (tools version 43; destructive). The audio file stays |
 | `move_track` | Reorders a track |
 | `remove_track` | Removes a track and its notes (destructive; only when the user asks or agrees) |
-| `set_mix` | Volume, pan, mute, output and sends of several tracks and buses, and the master volume, in one step. On an automated volume or send it moves the whole curve by the difference (ESTUDIO_AUTOMATIZACION.md, A6) and says so; an automated balance is refused (change it with `automate`) |
+| `set_mix` | Volume, pan, mute, solo (tools version 44: to listen to a few tracks apart, never a way to mix), output and sends of several tracks and buses, and the master volume, in one step. On an automated volume or send it moves the whole curve by the difference (ESTUDIO_AUTOMATIZACION.md, A6) and says so; an automated balance is refused (change it with `automate`) |
 | `automate` | Mix automation (tools version 29, 09/12/2026; docs/audio-engine.md, 10.4): a track's, bus's or the Master's volume (dB), balance, send level (dB), an effect's parameter (own: by name; plugin: the plugin's name and value text, converted by the engine) or the instrument plugin's. One line per span: '17-24 -12>-4' a line, '25-40 -4' held, '41-44 clear', 'all clear'. Each line changes only its bars and the lane goes back to its old value where the span ends; a new lane keeps the static value outside its spans. Its description says automation is for balance and space, not musical dynamics (velocity, CC11, CC1) |
 | `add_bus` / `remove_bus` | Creates a bus (a channel with its own effects, fader and output) or removes one; what went through it goes on to where the bus went |
+| `update_bus` | A bus's name, colour and place among the buses (tools version 44) |
 | `add_effect` / `set_effect` / `move_effect` / `remove_effect` | Insert effects on a track, bus or the master: Four Hands' own (EQ, compressor, limiter with a true-peak ceiling, reverb, delay, and for mastering multiband, stereo width and saturation; dynamic EQ bands, and a compressor or EQ that listens to another track's notes with `Listen to`; and `curves`, tools version 38, 24/12/2026, with a distortion and bands since version 40, 25/12/2026 (`Distortion curve: hit`, `Distortion bands: mid, high`), and bits, noise, width and pan since version 41, the same day (`Pan curve: sway`): the eight moved by curves written as text, `Volume curve: pump` or `Volume curve: 0 0% curve 5, 3/4 100%, 1 100%`, that follow the bars or another track's notes; docs/audio-engine.md, 19) or plugin effects, with their parameters |
-| `set_library_card` | Fills the library card of a plugin track: what the sample library responds to (velocity, CC11, CC1), its range and keyswitches. The card lives in the user's catalog and serves every song |
+| `set_library_card` | Fills the library card of a plugin track: what the sample library responds to (velocity, CC11, CC1), its range and keyswitches. The card lives in the user's catalog and serves every song. `unlink` leaves the track without one |
 
 ## 7. Without an intervention
 
 | Tool | What it does |
 |---|---|
 | `point_to` | Points the user to a place (range, tracks, notes) with a short reason. A mark appears on their screen; if they click it, the app takes them there. It changes nothing and does not move the view |
-| `export_audio` | Writes the mix of the song or its loop to WAV, MP3 or both in the user's Exportaciones folder, rendered offline in the engine, as File › Export audio does (docs/audio-engine.md, 10). Answers where the files are and their loudness and true peak. It changes nothing in the song, never overwrites a file and never normalises. With `stems` (tools version 26, 04/12/2026) it also writes stems in the same pass, in a folder `<song> - stems`: `groups` (what goes into the bus where everything meets), `tracks` (every track and the buses that make sound from sends), `sum` (exactly what reaches the Master) or names; `with_mix: false` leaves the mix out. The answer lists each stem with its loudness and peak, the ones that never sounded, and whether they add up to the mix and why not (docs/audio-engine.md, 10.1) |
+| `export_audio` | Writes the mix of the song or its loop to WAV, MP3 or both in the user's Exportaciones folder, rendered offline in the engine, as File › Export audio does (docs/audio-engine.md, 10). Answers where the files are and their loudness and true peak. It changes nothing in the song, never overwrites a file and never normalises. `folder` chooses another folder (tools version 44). With `stems` (tools version 26, 04/12/2026) it also writes stems in the same pass, in a folder `<song> - stems`: `groups` (what goes into the bus where everything meets), `tracks` (every track and the buses that make sound from sends), `sum` (exactly what reaches the Master) or names; `with_mix: false` leaves the mix out. The answer lists each stem with its loudness and peak, the ones that never sounded, and whether they add up to the mix and why not (docs/audio-engine.md, 10.1) |
 | `set_clip` | An audio clip's own tempo and key, whether it goes with the song's, its own volume, its fades and whether it plays backwards (tools version 35, 23/12/2026; the key, version 36; volume and fades, version 37; `reverse` and `reversed_copy_before`, version 42, 25/12/2026; docs/architecture.md, 4.5): `clips` (ids or names), `follow_tempo` and `bpm`, `fit_key` and `key`, `semitones` by hand, and `gain_db` (−24 to +12, apart from the track's), `fade_in` and `fade_out` in seconds, which sound at once. `reverse` turns round what each clip plays, in its place and with its fades (false leaves it as recorded); `reversed_copy_before` puts before each one a reversed copy that ends where it starts, and the answer lists the new clips. `bpm` and `key` are the ones it was recorded in; without them it uses what the user said of that file, what its name says or what Four Hands hears, and answers which; when it hears no beat or no clear key it changes nothing and says to give it or ask the user. It needs an intervention, as any write. The app adjusts the audio on its own, with the clip silent and its progress on it; the answer does not wait. It says that the MIDI notes stay where they are |
-| `get_clip_notes` | Writes down the notes of an audio clip, as the clip's menu does (tools version 34, 22/12/2026; docs/architecture.md, 4.5): `source` is `voice` (one track, one velocity) or `instrument` (a track per instrument heard, with velocities, no drums). It transcribes with a model on the user's computer and never composes. **Whose notes:** the user's (they played or sang them); the history entry's actor is the AI. **One undo step of its own,** so it is refused while the AI's intervention is open, and it goes straight into the song in proposal mode too, since what it writes is the user's. **It never downloads the model:** without it, the answer says how the user can. One reading at a time, whoever asked; the user sees the progress on the clip, and the view does not move when it ends |
+| `get_clip_notes` | Writes down the notes of an audio clip, as the clip's menu does (tools version 34, 22/12/2026; docs/architecture.md, 4.5): `source` is `voice` (one track, one velocity) or `instrument` (a track per instrument heard, with velocities, no drums). It transcribes with a model on the user's computer and never composes. **Whose notes:** the user's (they played or sang them); the history entry's actor is the AI. **One undo step of its own,** so it is refused while the AI's intervention is open, and it goes straight into the song in proposal mode too, since what it writes is the user's. **The model:** without it, the answer says how big its download is, and `download_model` gets it once the user agrees (tools version 44). One reading at a time, whoever asked; the user sees the progress on the clip, and the view does not move when it ends |
+
+### 7.1 The rest of the app
+
+Fran's rule of 30/12/2026: every tool and every option Four Hands offers has to be within the AI's reach. Until then the AI could not touch the view, the selection, playback, proposals or settings, on purpose. Tools version 44 brought what was missing:
+
+| Tool | What it does |
+|---|---|
+| `freeze_tracks` | Freezes tracks that play through a plugin, with their effects or without them, unfreezes them, freezes them again after a tempo change, turns them into audio tracks and cancels a freeze under way ([architecture.md](architecture.md), 4.6). An undo step of its own |
+| `undo` | Undoes and redoes steps, or goes to one of `get_history`, and says whose each one was. Refused while any intervention is open, which it would cut in two |
+| `resolve_proposal` | Accepts or discards a pending proposal, when the user has said which |
+| `playback` | Plays, stops and records; the start, the loop, the metronome, the computer keyboard as a piano, and hearing the song with or without the last change. It answers at once |
+| `set_view` | The active track, the selection, the cursor, the bars in sight, the editor or the console, the side column, the tool, the grid, the layers and lanes, and any window: a plugin's, an effect's, the settings, the export, a folder |
+| `add_files` | Brings files in by their path: audio as clips, MIDI as notes (the user's), sound banks and skills |
+| `find_samples` | Since version 45: looks in the user's sample folders by words, tags, kind, key and tempo, those that go best with the song first ([architecture.md](architecture.md), 4.7). Read-only |
+| `preview_sample` | Plays one for the user, over the song or alone, without putting it in the song; the browser opens on it |
+| `use_sample` | Puts one in the song as a clip, at its tempo and in its key unless told otherwise. An undo step of its own |
+| `references` | The user's reference tracks: list, add, choose, remove, by default, listen to them and match their loudness |
+| `song_file` | Lists, opens, creates and saves songs, and exports the MIDI. It never writes over a file that exists |
+| `get_settings` / `change_settings` | Every setting: the audio output, the protection, the MIDI port, plugins and their folders, favourite and hidden sounds, sample folders and starred samples, skills, opinions, how the AI's writing goes in, and the user's name. Changing them is marked destructive, because there is no undo |
+
+**How it stays true.** `packages/desktop/src/main/ai/coverage.ts` says with which tool the AI does each command of the song, each shortcut, each menu entry and each door of the window that changes something. The types ask for an entry for each one, so what is added without thinking of the AI does not compile, and its test checks that the tools exist.
+
+**What stays out,** each with its reason there: closing the app (it closes the connection too), connecting Claude (it already is), "About", and the user's own ways out of an export or a download they are watching.
 
 ## 8. What is missing on purpose
 
 - **No tool composes, harmonizes, varies or orchestrates by itself.** A variation is written by the user's AI: it reads the section, thinks and writes. A "make a variation" tool would be a generator inside the app.
 - **What there is are mechanical, deterministic transformations** (move, transpose within the scale, quantize, copy, shape velocities) that always do the same thing with the same input.
-- **No tools to accept or discard proposals,** or to move the view, the selection or playback.
 
 ## 9. Server instructions
 
-The MCP server sends general instructions that the client gives to the model. Not every client uses them, so everything essential is repeated in the description of each tool it affects: interventions, the revision read, keeping the deviation and never moving the view. The current text is `SERVER_INSTRUCTIONS` in [`packages/mcp-tools/src/index.ts`](../packages/mcp-tools/src/index.ts). In short, it asks the AI to:
+The MCP server sends general instructions that the client gives to the model. Not every client uses them, so everything essential is repeated in the description of each tool it affects: interventions, the revision read, keeping the deviation and what is only done when the user asks. The current text is `SERVER_INSTRUCTIONS` in [`packages/mcp-tools/src/index.ts`](../packages/mcp-tools/src/index.ts). In short, it asks the AI to:
 
 - start each turn with `get_user_context` (and `get_changes_since` when the user changed something), and `get_song_overview` the first time;
 - load the `four-hands-basics` skill by name at the start of every conversation, then the skills that fit the request;
 - write inside interventions with short descriptions in the user's language;
 - respect what the user played, and quantize only when asked;
-- never move the user's view; point instead;
+- do what the user does in the app (play, move the view, undo, freeze, files, settings) when they ask or when what they asked needs it, and point when showing is enough;
 - talk to the user with their note-name and octave convention, although the tools always use scientific pitch;
 - use `analyze` as its ears before handing back;
 - **give honest opinions:** every opinion comes from the score, the good with the same evidence as the bad, never giving in just because the user insists, never praising its own work. The user can choose the tone ("direct" or "with tact"), never the honesty.
@@ -247,7 +271,7 @@ Execution errors come back as results with `isError`, in musical language and wi
 | Range that does not exist | "Bar 90 does not exist: the song has 52 bars." |
 | A badly written line | "Line 3: 'E#9' is outside the MIDI range. Nothing was written." |
 | A note the user changed | "n482 changed since r1532 (now F5 at 17.2). Read it again with read_notes." |
-| A frozen track | "«Dron» is frozen: it plays as rendered audio […]. Only the user can unfreeze it […]: ask them to." |
+| A frozen track | "«Dron» is frozen: it plays as rendered audio […]. Unfreeze it first (freeze_tracks […]), and freeze it again afterwards." |
 | Closed intervention | "Intervention i12 was closed after 5 minutes without activity. Start another with begin_intervention." |
 | Outside the instrument's range | Not an error: it is written, and `analyze` reports it |
 

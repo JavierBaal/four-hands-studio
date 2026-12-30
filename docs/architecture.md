@@ -176,6 +176,22 @@ Audio tracks hold audio files to compose over: a voice, a loop, the stems of a g
   - **One change on purpose:** dettato loses the notes that were already sounding when the recording starts; here they start with it, because a clip is often cut in the middle of a chord.
   - **Tests:** `instrument.test.ts` without networks; `instrument-e2e.test.ts` stage by stage and from the WAV against dettato's own program, with recordings that are not in the repository (its header says how).
 
+### 4.7 The sample browser
+
+The user's sample folders, whatever their brand, in Sounds › Samples (`ESTUDIO_NAVEGADOR_SAMPLES.md`; sketch approved by Fran on 30/12/2026). Nothing of this is in the song until a sample goes in, and then it is an ordinary audio clip (4.5).
+
+- **The folders are read, never written** (`main/samples.ts`, `SampleIndex`): every audio file in them and in the folders inside. First the names, then the lengths from the WAV headers, and what the name does not say (tempo, key) is listened to in the background, one file at a time, on a thread of its own (`main/samples-worker.ts`) that rests while the song plays or is exported. The files on the screen go first; their waveform is drawn then. Recordings over a minute are not listened to by themselves. What was found is kept in `samples.json` of the app's data, by path, size and date: it is done once. A disk that is not there keeps what was known of it.
+- **What a sample is** (`shared/samples.ts`, pure): loop or one-shot, tempo and key from the first of these that says it (order approved by Fran on 30/12/2026):
+  1. **Splice's own app** (`main/splice.ts`), for the samples downloaded with it: a copy of its `sounds.db` is read, only when a folder has a `Samples/packs`, never written and without connecting to Splice. Each sample is matched by its path inside `packs`, so a library that was moved still matches. It brings tags too, which the search looks at. Its format is not public: if it changes, those samples are read like the others.
+  2. **The name, and then the nearest folder** (`shared/pack-names.ts`): «126bpm», a number on its own from 60 to 200, or stuck to a short word («syn126»); a key, or a capital letter on its own, which says only the note. A number on its own counts only in a loop. With several, the one that makes whole bars, or the last. Measured against 9,808 samples of Splice: the tempo of 99 % of the loops and the note of 96 %.
+  3. **The file's «acid» chunk**, if its beats last what the file does: many programs leave a 120 nobody wrote.
+  4. **Listening.** What was heard is marked «~», also when the note is written and only major or minor was heard.
+- **"Best fit" first** (`fitCost`): the least stretching, counting its tempo at half or double (`nearestTimes`), and the least transposition (`keyShift`). While the background listening goes on, rows do not change places under the mouse.
+- **It is heard as it will go in.** `previewOf` (the engine's request; [audio-engine.md](audio-engine.md), 22) and `arrivesAs` (the clip) come from the same `fitting`, so tempo and semitones are the same in both. The preview stretches in real time with Rubber Band's quality for playing; the clip uses the copy made at leisure (4.5).
+- **A loop keeps the bar** (`loopBeats`, `exactTempo`): whole bars; a tail after the last one does not make it a bar longer, six beats in a song in four wait for the bar, and a tempo that the name rounds (127 for 127.9) is worked out from its length.
+- **Going in** is the way of any audio file (`dropAudio`): copied by content to the audio folder, one undo step, on the audio track it was let go of or on a new one.
+- **The AI** has `find_samples`, `preview_sample` and `use_sample`, and the folders and stars in `change_settings` ([mcp.md](mcp.md), 7.1).
+
 ## 5. The command layer
 
 ### 5.1 Commands and transactions
@@ -223,6 +239,15 @@ Claude Desktop asks for permission the first time each tool is used. "Allow alwa
 
 - The annotations are the permission interface the user sees, and a test checks which tools are read-only.
 - Each tool's `title` is short and clear, because the user sees it in Claude's settings.
+
+### 6.4 What the AI does in the app
+
+Since 30/12/2026 the AI can do whatever the user can ([mcp.md](mcp.md), 7.1), not only change the song. The desk (`main/ai/desk.ts`) still answers every tool; those of the app are in `main/ai/app-tools.ts`, and reach it through one interface, `AppControl` (`shared/ai-control.ts`):
+
+- **What changes the song** (freezing, files) is a transaction signed by the AI, an undo step of its own, through the same commands as the window.
+- **What lives in the main process** (songs, files, references) is done there, by the same functions the menus call.
+- **What lives in the window** (playback, the view, the settings) is asked of it over IPC (`fh:ai-ask`, `fh:ai-answer`), and `renderer/ai-control.ts` calls the same methods as the buttons and the keys. The window answers what happened, so the AI hears "it did not start" instead of supposing it did.
+- `main/ai/coverage.ts` keeps the rule: something new in the app without its tool, or a written reason, does not compile.
 
 ## 7. Sound and MIDI input
 
@@ -310,7 +335,7 @@ The repository needs **Node 24** (npm 11); with npm 10 the install fails because
 
 - **Core:** tests for every command, the authorship rule, deviation when moving, conflicts and proposals, and the MIDI round trip of `Dilatacion.mid`.
 - **MCP tools:** a simulated MCP client walks the main user journeys against the core, without the interface.
-- **End to end:** Playwright drives the real Electron app (`npm run arranque`, `npm run puente`, `npm run interaccion`), including a real MCP client talking to the packed bridge.
+- **End to end:** Playwright drives the real Electron app (`npm run arranque`, `npm run puente`, `npm run mando`, `npm run interaccion`), including a real MCP client talking to the packed bridge.
 
 ### 11.3 Tools
 

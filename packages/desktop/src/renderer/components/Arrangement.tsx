@@ -30,6 +30,7 @@ import { Splitter } from "./Splitter.js";
 import { SoundOriginIcon } from "./SidePanel.js";
 import { FrozenIcon, PluginWindowIcon, WaveIcon } from "./Icons.js";
 import { SOUND_DRAG } from "./SoundsBrowser.js";
+import { SAMPLE_DRAG } from "./SamplesBrowser.js";
 import { LAYOUT_DEFAULTS } from "../view.js";
 import { formatDb, formatPan } from "../../shared/mix.js";
 import type { Track } from "@fourhands/core";
@@ -81,7 +82,13 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
     const row = rowAt(rows, e.clientY - rect.top);
     return row?.kind === "track" ? (song.tracks[row.id] ?? null) : null;
   };
-  const dragsSound = (e: React.DragEvent) => e.dataTransfer.types.includes(SOUND_DRAG);
+  const dragsSound = (e: React.DragEvent) => e.dataTransfer.types.includes(SOUND_DRAG) || e.dataTransfer.types.includes(SAMPLE_DRAG);
+  /** A sample let go of: on that track if it is of audio, on a new one otherwise. */
+  const dropSample = (e: React.DragEvent, trackId: string | null, tick: number) => {
+    const id = e.dataTransfer.getData(SAMPLE_DRAG);
+    if (id) void actions.addSample(id, { trackId, tick });
+    return !!id;
+  };
   // Files dragged in (a MIDI phrase out of a plugin, a .mid from the file browser): MIDI lands
   // on the track under the mouse; anything else goes on to the window's own handling.
   const dragsFiles = (e: React.DragEvent) => e.dataTransfer.types.includes("Files");
@@ -116,6 +123,7 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
       e.preventDefault();
       e.stopPropagation();
       setSoundOver(null);
+      if (dropSample(e, trackId, song.context.cursor)) return;
       const item = soundFrom(e);
       if (!item) return;
       if (trackId) actions.applySound(trackId, item);
@@ -959,8 +967,10 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
           if (!dragsSound(e)) return;
           e.preventDefault();
           setSoundOver(null);
-          const item = soundFrom(e);
           const track = laneTrack(e);
+          const rect = e.currentTarget.getBoundingClientRect();
+          if (dropSample(e, track?.id ?? null, t0 + ((e.clientX - rect.left) / rect.width) * total)) return;
+          const item = soundFrom(e);
           if (!item) return;
           if (track) actions.applySound(track.id, item);
           else void actions.addTrackWithSound(item);

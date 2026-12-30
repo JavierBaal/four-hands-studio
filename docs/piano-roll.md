@@ -194,7 +194,7 @@ For playing and recording without a MIDI keyboard. Technical detail in [architec
 
 ### 8.3 Dropping a MIDI phrase
 
-A phrase dragged out of a plugin (which hands it over as a temporary .mid) or a .mid from the file browser lands as notes, as in the DAWs (`midi-drop.ts`). Added on 16/12/2026 at Fran's request.
+A phrase dragged out of a plugin (which hands it over as a temporary .mid) or a .mid from the file browser lands as notes, as in the DAWs (`shared/midi-drop.ts`; the user's AI brings files in with the same plan, add_files). Added on 16/12/2026 at Fran's request.
 
 - **On a track's row in the arrangement:** on that track, where it is let go of. **On a track's header:** on that track, at the cursor. **On the piano roll:** on the edited track, where it is let go of.
 - **Under the tracks:** one new track per track of the file with notes, with the file's instrument and its name (or the file's name).

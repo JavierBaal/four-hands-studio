@@ -5,7 +5,7 @@
 //                                                          offline and checks it sounds (exit code)
 //   FourHandsEngine --render <bank> <song.mid> <out.wav>   plays a MIDI file with the built-in sounds
 //                                                          offline, to compare them with the app's
-//   FourHandsEngine --bench <folder with VST3> [strips] [seconds]
+//   FourHandsEngine --bench <folder with VST3> [strips] [seconds] [loop.wav]
 //                                                          the load test (09/11/2026): many plugin tracks
 //                                                          with effects, in real time, with a thread that
 //                                                          talks to the engine like the app; prints where
@@ -16,6 +16,7 @@
 #include "CrashDump.h"
 #include "Engine.h"
 #include "Link.h"
+#include "PreviewTest.h"
 #include "SoundFontSynth.h"
 #include "Effects.h"
 #include "SequencerTest.h"
@@ -1471,6 +1472,8 @@ int selfTest (const juce::String& folder)
         return out;
     if (const auto freeze = fh::freezeSelfTest(); freeze != 0)
         return freeze;
+    if (const auto preview = fh::previewSelfTest(); preview != 0)
+        return preview;
     if (const auto place = fh::songPlaceSelfTest(); place != 0)
         return place;
     if (const auto clips = fh::clipSelfTest(); clips != 0)
@@ -1659,7 +1662,8 @@ int renderSong (const juce::String& bankPath, const juce::String& midiPath, cons
  * and a reverb, chords and a CC11 curve on all of them, blocks of 512 at 48 kHz paced in real time,
  * and a second thread doing what the app does while it plays (notes 200 ms ahead, meters, faders).
  */
-static int bench (const juce::String& folder, int strips, double seconds)
+/** With `sample` (a loop at 100 BPM), another preview of it is asked for every two seconds (docs/audio-engine.md, 22). */
+static int bench (const juce::String& folder, int strips, double seconds, const juce::String& sample)
 {
     fh::Engine engine;
     const auto pedal = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("fh-engine-bench-scan.txt");
@@ -1728,6 +1732,18 @@ static int bench (const juce::String& folder, int strips, double seconds)
             std::this_thread::sleep_for (std::chrono::milliseconds (20));
         }
     });
+    std::atomic<int> previews { 0 };
+    std::atomic<double> slowest { 0 }, slowestSpeed { 1.0e9 };
+    engine.preview().onReady = [&] (const fh::Preview::Said& said) {
+        previews.fetch_add (1);
+        slowest.store (juce::jmax (slowest.load(), said.ms));
+    };
+    engine.preview().onWhole = [&] (const fh::Preview::Said& said) {
+        slowestSpeed.store (juce::jmin (slowestSpeed.load(), said.speed));
+    };
+    engine.scheduleTransport (0, { true, 0, 120, 4, 4, 0 });
+    // FH_BENCH_PROTECTION: the protection against dropouts, in ms, as the app has it (60).
+    engine.setProtection (juce::SystemStats::getEnvironmentVariable ("FH_BENCH_PROTECTION", "0").getDoubleValue());
     juce::AudioBuffer<float> out (2, block);
     const double budgetMs = 1000.0 * block / rate;
     const int blocks = (int) (seconds * rate / block);
@@ -1738,6 +1754,17 @@ static int bench (const juce::String& folder, int strips, double seconds)
     {
         std::array<float*, 2> ptrs { out.getWritePointer (0), out.getWritePointer (1) };
         engine.audioDeviceIOCallbackWithContext (nullptr, 0, ptrs.data(), 2, block, {});
+        if (sample.isNotEmpty() && b % 188 == 47)
+        {
+            fh::Preview::Request ask;
+            ask.id = juce::String (b);
+            ask.file = juce::File (sample);
+            ask.bpm = 100;
+            ask.beats = 16;
+            ask.semitones = 1 + (b / 188) % 5;
+            ask.loop = true;
+            engine.preview().play (ask);
+        }
         next += budgetMs;
         const double wait = next - juce::Time::getMillisecondCounterHiRes();
         if (wait > 0)
@@ -1761,6 +1788,8 @@ static int bench (const juce::String& folder, int strips, double seconds)
     app.join();
     if (total.blocks == 0)
         return 4;
+    if (sample.isNotEmpty())
+        std::cout << "BENCH previews " << previews.load() << ", heard at the latest after " << slowest.load() << " ms, made at least " << slowestSpeed.load() << " times faster than they play" << std::endl;
     double stripsMs = 0, worstStrip = 0;
     for (int i = 0; i < strips; ++i)
         stripsMs += total.stripSum[(size_t) i], worstStrip = juce::jmax (worstStrip, total.stripMax[(size_t) i]);
@@ -1820,7 +1849,7 @@ public:
             const auto i = args.indexOf ("--bench");
             const int strips = juce::jlimit (1, 256, args[i + 2].getIntValue() > 0 ? args[i + 2].getIntValue() : 20);
             const double seconds = args[i + 3].getDoubleValue() > 0 ? args[i + 3].getDoubleValue() : 10.0;
-            setApplicationReturnValue (bench (args[i + 1].unquoted(), strips, seconds));
+            setApplicationReturnValue (bench (args[i + 1].unquoted(), strips, seconds, i + 4 < args.size() ? args[i + 4].unquoted() : juce::String()));
             quit();
             return;
         }
@@ -1843,6 +1872,14 @@ public:
             const int tracks = i + 1 < args.size() ? args[i + 1].unquoted().getIntValue() : 16;
             const double burn = i + 2 < args.size() ? args[i + 2].unquoted().getDoubleValue() : 500.0;
             setApplicationReturnValue (fh::parallelBench (tracks > 0 ? tracks : 16, burn > 0 ? burn : 500.0));
+            quit();
+            return;
+        }
+        if (args.contains ("--preview-test"))
+        {
+            const auto code = fh::previewSelfTest();
+            std::cout << (code == 0 ? "OK" : "FAIL") << std::endl;
+            setApplicationReturnValue (code);
             quit();
             return;
         }

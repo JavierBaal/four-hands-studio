@@ -3,7 +3,7 @@ import { PROMPTS, SERVER_INSTRUCTIONS, TOOLS } from "./index.js";
 
 const byName = Object.fromEntries(TOOLS.map((t) => [t.name, t]));
 
-const READ_ONLY = ["analyze_mix", "compare_reference", "list_effect_parameters", "read_automation", "get_song_overview", "get_user_context", "read_notes", "analyze", "get_changes_since", "get_history", "summarize", "list_instruments", "get_levels", "list_skills", "load_skill", "point_to"];
+const READ_ONLY = ["analyze_mix", "compare_reference", "list_effect_parameters", "read_automation", "get_song_overview", "get_user_context", "read_notes", "analyze", "get_changes_since", "get_history", "summarize", "list_instruments", "get_levels", "list_skills", "load_skill", "point_to", "get_settings", "find_samples"];
 const NEED_INTERVENTION = [
   "set_library_card",
   "add_effect",
@@ -39,7 +39,13 @@ const NEED_INTERVENTION = [
   "move_track",
   "remove_track",
   "annotate",
-  "remove_annotations", "set_clip"];
+  "remove_annotations",
+  "set_clip",
+  "edit_parts",
+  "update_bus",
+];
+/** What the app does besides the song, or as a step of its own (30/12/2026; docs/mcp.md, 7.1). */
+const OF_THE_APP = ["freeze_tracks", "undo", "resolve_proposal", "playback", "set_view", "add_files", "preview_sample", "use_sample", "references", "song_file", "change_settings"];
 
 describe("tool definitions", () => {
   it("have unique snake_case names", () => {
@@ -57,16 +63,17 @@ describe("tool definitions", () => {
   });
 
   // The annotations decide the permission group the user sees.
-  it("reading tools are read-only, the rest are writes, and only deleting notes, parts, tracks, annotations, buses or effects is destructive", () => {
+  it("reading tools are read-only, the rest are writes, and only deleting notes, parts, tracks, annotations, buses or effects, or changing the user's settings, is destructive", () => {
     expect(TOOLS.filter((t) => t.annotations.readOnlyHint).map((t) => t.name).sort()).toEqual([...READ_ONLY].sort());
-    expect(TOOLS.filter((t) => t.annotations.destructiveHint).map((t) => t.name)).toEqual(["delete_notes", "remove_bus", "remove_effect", "remove_parts", "remove_track", "remove_annotations"]);
+    expect(TOOLS.filter((t) => t.annotations.destructiveHint).map((t) => t.name)).toEqual(["delete_notes", "remove_bus", "remove_effect", "remove_parts", "remove_track", "remove_annotations", "change_settings"]);
   });
 
   it("every write tool needs an intervention", () => {
     for (const n of NEED_INTERVENTION) expect(Object.keys(byName[n]?.inputSchema ?? {}), n).toContain("intervention_id");
     // + begin_intervention, export_audio (it writes a file, not the song) and get_clip_notes (the
     // user's notes, in a step of their own).
-    expect(TOOLS.length).toBe(READ_ONLY.length + NEED_INTERVENTION.length + 3);
+    expect(TOOLS.length).toBe(READ_ONLY.length + NEED_INTERVENTION.length + OF_THE_APP.length + 3);
+    for (const n of OF_THE_APP) expect(Object.keys(byName[n]?.inputSchema ?? {}), n).not.toContain("intervention_id");
   });
 
   it("set_clip asks for the audio's tempo and key, not the wanted ones, and for nothing it cannot hear (A4a, A4b)", () => {
@@ -76,12 +83,12 @@ describe("tool definitions", () => {
     expect(t.description).toMatch(/hears no beat .* no clear key .* ask the user/);
   });
 
-  it("get_clip_notes transcribes and never composes, and leaves the download to the user (A5b)", () => {
+  it("get_clip_notes transcribes and never composes, and downloads the model only with the user's yes (A5b)", () => {
     const t = byName.get_clip_notes!;
     expect(t.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: false });
     expect(t.description).toMatch(/never composes/);
     expect(t.description).toMatch(/The notes are the user's/);
-    expect(t.description).toMatch(/only the user can download it/);
+    expect(t.description).toMatch(/with their yes pass download_model true/);
   });
 
   it("export_audio writes files only, never over an earlier export, and does not normalise (F2.4)", () => {
@@ -133,11 +140,19 @@ describe("tool definitions", () => {
     }
   });
 
-  it("the AI never gets the user's listening tools (solo) and reads the mix before changing it", () => {
-    expect(Object.keys(byName.set_mix?.inputSchema ?? {})).not.toContain("solo");
-    expect(Object.keys(byName.update_track?.inputSchema ?? {})).not.toContain("solo");
+  it("the AI has solo too, never as a way to mix, and reads the mix before changing it", () => {
+    expect(byName.set_mix?.description).toMatch(/solo is for listening to a few tracks apart, never a way to mix/);
     expect(byName.set_mix?.description).toMatch(/get_song_overview/);
     expect(byName.get_song_overview?.description).toMatch(/volume, pan, mute, output and sends/);
+  });
+
+  it("what is the user's to decide is done only when they say so (30/12/2026)", () => {
+    expect(byName.resolve_proposal?.description).toMatch(/only when they have told you in the conversation/);
+    expect(byName.change_settings?.description).toMatch(/Only when the user asks for it or says yes/);
+    expect(byName.undo?.description).toMatch(/if the step is the user's, only when they ask/);
+    expect(byName.song_file?.description).toMatch(/never writes over a file that exists/);
+    expect(byName.add_files?.description).toMatch(/Only files the user names/);
+    expect(SERVER_INSTRUCTIONS).toMatch(/do those when they ask for them or when what they asked needs them/);
   });
 
   it("no tool composes", () => {

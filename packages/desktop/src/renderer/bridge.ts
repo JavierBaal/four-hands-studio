@@ -13,6 +13,8 @@ import { checkSum, stemChoices, stemFileName, stemsFolderName, type StemKey } fr
 import type { ReferencesWindowState } from "../shared/references.js";
 import { harnessReferenceSeed } from "./harness-references.js";
 import type { ReferenceAction } from "./references-store.js";
+import { type PreviewRequest, type Sample, type SamplesChange, type SamplesState } from "../shared/samples.js";
+import type { WindowAskKind } from "../shared/ai-control.js";
 import type { FreezeRequest, FreezeResult } from "../shared/freeze.js";
 import type { ExportDefaults, ExportPlan, ExportProgress, ExportRangeKind, ExportRequest, ExportResult, ExportedStem } from "../shared/export.js";
 import { type AddedAudio, type AudioProgress, type AiApply, type AiState, type AiTone, DEFAULT_AI_APPLY, DEFAULT_AI_TONE, type FileState, type FolderKind, type Folders, type MenuAction, type ToolKind, NO_AI, type PatchMessage, type Reply, type Request, type SkillCardInfo, type SkillImportResult, type Snapshot, type SoundBankInfo, type ViewInfo, type NotesModelState, type NotesWorking, undoStateOf } from "../shared/protocol.js";
@@ -215,6 +217,29 @@ export interface Bridge {
   /** The AI's export_audio: the main process asks the window for what the engine plays. */
   onExportPlanRequest(listener: (request: { id: number; range: ExportRangeKind; stems?: StemKey[]; measure?: { from?: number; to?: number } }) => void): () => void;
   exportPlanReply(reply: { id: number; plan: ExportPlan | null; error?: string | undefined; measureFrom?: number }): void;
+  /** 30/12/2026: the sample browser (main/samples.ts): everything there is; the first call looks at the folders. */
+  samples(): Promise<SamplesChange>;
+  onSamplesChanged(listener: (change: SamplesChange) => void): () => void;
+  /** The files on the screen: listened to and drawn first. */
+  lookSamples(ids: string[]): void;
+  /** One file with all that can be known of it, listened to now if needed; null if it is not in the folders. */
+  knowSample(id: string): Promise<Sample | null>;
+  setSampleStars(ids: string[]): Promise<void>;
+  revealSample(id: string): void;
+  /** The system's folder dialog, then the scan. */
+  addSampleFolder(): Promise<void>;
+  removeSampleFolder(dir: string): Promise<void>;
+  rescanSamples(): Promise<void>;
+  /** Hears a sample over the song (docs/audio-engine.md, 22). */
+  preview(request: PreviewRequest): Promise<{ ok: boolean; error?: string }>;
+  previewStop(): void;
+  previewGain(gain: number): void;
+  /** Where it is, 0 to 1; -1 when nothing sounds. */
+  previewAt(): Promise<number>;
+  onPreviewReady(listener: (r: { id: string; ok: boolean; error: string }) => void): () => void;
+  /** 30/12/2026: what the user's AI asks the window to do (shared/ai-control.ts, renderer/ai-control.ts). */
+  onAiAsk(listener: (ask: { id: number; kind: WindowAskKind; ask: unknown }) => void): () => void;
+  aiAnswer(id: number, answer: { ok: true; value: unknown } | { ok: false; error: string }): void;
   /** Ajustes › Carpetas › Tu nombre: the artist of exported files. */
   userName(): Promise<string>;
   setUserName(name: string): Promise<string>;
@@ -257,11 +282,20 @@ export function memoryBridge(
     enginePlugins?: EnginePlugin[];
     /** The user's library cards at start. */
     libraries?: LibraryCard[];
+    /** The sample browser's files (interface tests). */
+    samples?: Sample[];
+    sampleFolders?: SamplesState["folders"];
   } = {},
-): Bridge & { doc: SongDocument; setAi(state: AiState): void; closed: string[]; freezeState: FreezeState; exportState: { defaults: ExportDefaults; requests: ExportRequest[]; cancelled: boolean; stepMs: number }; engine: { loaded: Map<number, string>; midi: EngineMidiEvent[]; shown: number[]; mix: EngineStrip[]; buses: EngineBusMix[]; routing?: EngineRouting; master?: number; meters?: EngineLevels; load?: EngineLoad; inserts: Map<number, EngineInsert[]>; shownInserts: string[]; failPlugin?: string; params: Array<[string, number, number]>; reduction?: number; transport: EngineTransportPoint[]; automation: EngineAutomationLane[]; published: Record<string, PluginParam[]>; strips?: StripsInfo; strip?: (e: StripEvent) => void } } {
+): Bridge & { previews: Array<PreviewRequest | null>; doc: SongDocument; setAi(state: AiState): void; closed: string[]; freezeState: FreezeState; exportState: { defaults: ExportDefaults; requests: ExportRequest[]; cancelled: boolean; stepMs: number }; engine: { loaded: Map<number, string>; midi: EngineMidiEvent[]; shown: number[]; mix: EngineStrip[]; buses: EngineBusMix[]; routing?: EngineRouting; master?: number; meters?: EngineLevels; load?: EngineLoad; inserts: Map<number, EngineInsert[]>; shownInserts: string[]; failPlugin?: string; params: Array<[string, number, number]>; reduction?: number; transport: EngineTransportPoint[]; automation: EngineAutomationLane[]; published: Record<string, PluginParam[]>; strips?: StripsInfo; strip?: (e: StripEvent) => void } } {
   const now = options.now ?? Date.now;
   const doc = new SongDocument(song, { now });
   const patchListeners = new Set<(m: PatchMessage) => void>();
+  const sampleList = options.samples ?? [];
+  const sampleState: SamplesState = { folders: options.sampleFolders ?? [], scanning: false, pending: 0, of: 0, stars: [] };
+  const sampleListeners = new Set<(c: SamplesChange) => void>();
+  const tellSamples = () => sampleListeners.forEach((l) => l({ state: { ...sampleState }, samples: [...sampleList], all: true }));
+  const previewListeners = new Set<(r: { id: string; ok: boolean; error: string }) => void>();
+  const previews: Array<PreviewRequest | null> = [];
   const fileListeners = new Set<(s: FileState) => void>();
   let historySent = 0;
   const file: FileState = { name: options.name ?? song.title, path: `/${song.title}.fourhands`, savedAt: now(), dirty: false, error: null, provisional: false };
@@ -619,6 +653,33 @@ const libraryListeners = new Set<(c: LibraryCatalog) => void>();
     freezeCancel: () => void (freezeState.cancelled = true),
     onFreezeProgress: (l) => on(freezeProgress, l),
     exportShow: (file) => console.log("[fh] show", file),
+    samples: async () => ({ state: { ...sampleState }, samples: [...sampleList], all: true }),
+    onSamplesChanged: (l) => on(sampleListeners, l),
+    lookSamples: () => {},
+    knowSample: async (id) => sampleList.find((s) => s.id === id) ?? null,
+    setSampleStars: async (ids) => void (sampleState.stars = ids),
+    revealSample: () => {},
+    addSampleFolder: async () => {
+      sampleState.folders = [{ path: "D:\\Samples\\Muestras", count: sampleList.length }];
+      tellSamples();
+    },
+    removeSampleFolder: async (dir) => {
+      sampleState.folders = sampleState.folders.filter((f) => f.path !== dir);
+      tellSamples();
+    },
+    rescanSamples: async () => {},
+    preview: async (request) => {
+      previews.push(request);
+      setTimeout(() => previewListeners.forEach((l) => l({ id: request.id, ok: true, error: "" })), 5);
+      return { ok: true };
+    },
+    previewStop: () => void previews.push(null),
+    previewGain: () => {},
+    previewAt: async () => 0.4,
+    onPreviewReady: (l) => on(previewListeners, l),
+    previews,
+    onAiAsk: () => () => {},
+    aiAnswer: () => {},
     onExportPlanRequest: () => () => {},
     exportPlanReply: () => {},
     userName: async () => exportState.defaults.artist,

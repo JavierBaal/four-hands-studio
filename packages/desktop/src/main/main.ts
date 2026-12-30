@@ -13,7 +13,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { BRIDGE_CONFIG_FILE, TOOLS_VERSION, bridgeConfigDir } from "@fourhands/mcp-tools";
 import { type Lang, langFrom, translator } from "../shared/i18n.js";
-import { type AiApply, type AiTone, CH, DEFAULT_AI_APPLY, DEFAULT_AI_TONE, type FolderKind, NO_AI, type MenuAction, type ToolKind, type Request, type SkillImportResult, type ViewInfo } from "../shared/protocol.js";
+import { type AddedAudio, type AiApply, type AiTone, CH, DEFAULT_AI_APPLY, DEFAULT_AI_TONE, type FolderKind, NO_AI, type MenuAction, type ToolKind, type Request, type SkillImportResult, type ViewInfo } from "../shared/protocol.js";
 import { AiDesk, type EffectParam } from "./ai/desk.js";
 import { SkillImportError, SkillLibrary, importSkillZip } from "./ai/skills.js";
 import { AiServer } from "./ai/server.js";
@@ -23,7 +23,11 @@ import { DEMO_FILE, copyDemo } from "./demo.js";
 import { PluginWatch } from "./plugin-watch.js";
 import { InsertChains, type ChainLink } from "./insert-chains.js";
 import { LoadedPlugins } from "./loaded-plugins.js";
-import { type PluginStates, type Song, allInserts } from "@fourhands/core";
+import { type PluginStates, type Song, ai, allInserts, runCommands } from "@fourhands/core";
+import { readSplice, spliceFiles } from "./splice.js";
+import { SampleIndex } from "./samples.js";
+import type { PreviewRequest, SampleFacts } from "../shared/samples.js";
+import type { AppControl, AskWindow, WindowAskKind } from "../shared/ai-control.js";
 import { SoundLibrary } from "./sound-library.js";
 import { LibraryCatalogFile } from "./library-catalog.js";
 import { EngineHost } from "./engine/host.js";
@@ -126,6 +130,9 @@ interface Settings {
   output?: OutputSetting;
   /** Ajustes > Tu nombre (F2.4): the artist written in exported files. */
   userName?: string;
+  /** 30/12/2026: the sample browser's folders, and the samples with a star. */
+  sampleFolders?: string[];
+  sampleStars?: string[];
   /** The export window as it was left (F2.4). No folder: the default one. */
   exportPrefs?: { folder?: string | undefined; wav: WavQuality | null; mp3: boolean };
 }
@@ -243,6 +250,12 @@ function engineHost(): EngineHost {
         win?.webContents.send(CH.engineStrip, { action, who: String(event.who ?? ""), index: Number(event.index ?? -1), name: String(event.name ?? "") });
         return;
       }
+      if (event.event === "previewReady") {
+        // The sample browser (docs/audio-engine.md, 22): it is heard from now, or why not.
+        if (!event.ok) appendLog({ type: "preview_failed", error: event.error });
+        win?.webContents.send(CH.previewReady, { id: String(event.id ?? ""), ok: event.ok === true, error: String(event.error ?? "") });
+        return;
+      }
       if (event.event !== "soundsLoaded") return;
       const key = `${String(event.id)}@${Number(event.offset)}`;
       const waiting = soundsWaiting.get(key);
@@ -263,13 +276,16 @@ let referenceLibrary: ReferenceLibraryFile | null = null;
 const refLibrary = () => (referenceLibrary ??= new ReferenceLibraryFile(path.join(dataDir(), "references.json")));
 let refs: ReferencesController | null = null;
 let lastReferences = "null";
+/** The AI client whose reference change is under way: the history says it was its. */
+let referenceBy: string | null = null;
 function references(): ReferencesController {
   refs ??= new ReferencesController({
     engine: () => engineHost(),
     library: refLibrary(),
     song: () => songs?.snapshot().song ?? null,
     run: (label, commands) => {
-      songs?.handle({ type: "run", label, commands });
+      if (referenceBy) songs?.document.transact({ actor: ai(referenceBy), label }, (tx) => runCommands(tx, commands));
+      else songs?.handle({ type: "run", label, commands });
     },
     mixLufs: () => {
       const l = lastAnalysis?.analysis.master?.integrated;
@@ -867,6 +883,7 @@ async function startAi(): Promise<void> {
     measureMix: measureForAi,
     clipNotes: {
       model: (kind) => notesReader().model(kind),
+      download: (kind) => notesReader().download(kind, (p) => win?.webContents.send(CH.notesModelProgress, p)),
       read: readClipNotes,
       commands: (song, clip, offset, tracks) => {
         const made = heardCommands(song, clip, offset, tracks, t, lang);
@@ -874,6 +891,8 @@ async function startAi(): Promise<void> {
       },
     },
     clipFacts: (file, name) => audioLibrary().facts(file, name),
+    app: () => appControl,
+    label: (key, params) => t(key, params),
     reference: (id) => {
       const r = refLibrary().get(id);
       return r ? { name: r.name, measure: r.measure, missing: !fs.existsSync(r.path) } : null;
@@ -1225,7 +1244,7 @@ async function runFreeze(request: FreezeRequest): Promise<FreezeResult> {
   return result;
 }
 
-async function exportForAi(choices: { range: "song" | "loop"; wav: WavQuality | null; mp3: boolean; title?: string | undefined; stems?: StemRequest | undefined }): Promise<ExportResult> {
+async function exportForAi(choices: { range: "song" | "loop"; wav: WavQuality | null; mp3: boolean; title?: string | undefined; stems?: StemRequest | undefined; folder?: string | undefined }): Promise<ExportResult> {
   const failed = (error: string): ExportResult => ({ ok: false, error, files: [], seconds: 0, lufs: -100, truePeak: -120 });
   if (rendering()) return failed("An export is already under way");
   if (!engine || engine.current.state !== "ready") return failed("The audio engine is not running");
@@ -1237,10 +1256,262 @@ async function exportForAi(choices: { range: "song" | "loop"; wav: WavQuality | 
   }
   if (!made.plan) return failed(made.error ?? "no plan");
   const song = songs?.snapshot().song;
+  // As in the export window: the folder chosen stays for the next ones.
+  if (choices.folder) writeSettings({ exportPrefs: { ...(readSettings().exportPrefs ?? { wav: exportDefaults().wav, mp3: exportDefaults().mp3 }), folder: choices.folder } });
   return runExport({ ...choices, title: choices.title?.trim() || song?.title || "Four Hands", artist: readSettings().userName ?? "", plan: made.plan }, "ai");
 }
 
+async function addAudioFiles(files: string[]): Promise<AddedAudio[]> {
+  const out: AddedAudio[] = [];
+  for (const [index, f] of files.entries()) {
+    const added = await audioLibrary().add(f, (done) => win?.webContents.send(CH.audioProgress, { index, done }));
+    appendLog({ type: "audio_added", name: added.name, ok: added.ok, ...(added.ok ? { seconds: added.length } : { error: added.error }) });
+    out.push(added);
+  }
+  return out;
+}
+
+// The sample browser (docs/architecture.md, 4.7). Its thread listens to one file at a time and stays.
+let samplesWorker: Worker | null = null;
+let samplesAsked = 0;
+const samplesWaiting = new Map<number, (r: { facts?: SampleFacts; error?: string }) => void>();
+function hearWav(wav: string, listen: boolean): Promise<SampleFacts> {
+  if (!samplesWorker) {
+    samplesWorker = new Worker(threadFile("samples-worker.mjs"));
+    samplesWorker.on("message", (m: { n: number; facts?: SampleFacts; error?: string }) => {
+      samplesWaiting.get(m.n)?.(m);
+      samplesWaiting.delete(m.n);
+    });
+    const gone = () => {
+      samplesWorker = null;
+      for (const answer of samplesWaiting.values()) answer({ error: "The listening thread stopped" });
+      samplesWaiting.clear();
+    };
+    samplesWorker.on("error", gone);
+    samplesWorker.on("exit", gone);
+    samplesWorker.unref();
+  }
+  const n = ++samplesAsked;
+  return new Promise((resolve, reject) => {
+    samplesWaiting.set(n, (r) => (r.facts ? resolve(r.facts) : reject(new Error(r.error ?? "Unreadable"))));
+    samplesWorker!.postMessage({ n, wav, listen });
+  });
+}
+async function hearSample(file: string, listen: boolean): Promise<SampleFacts> {
+  if (path.extname(file).toLowerCase() === ".wav") {
+    try {
+      return await hearWav(file, listen);
+    } catch {
+      // A WAV of a kind the app does not read itself (ADPCM, 8 bits): the engine decodes it, like the others.
+    }
+  }
+  const temp = path.join(app.getPath("temp"), `fh-sample-${process.pid}-${++samplesAsked}`);
+  try {
+    const done = await audioJob(file, `${temp}.wav`, `${temp}.peaks`, () => {});
+    if (!done.ok) throw new Error(done.error || "Unreadable");
+    return await hearWav(`${temp}.wav`, listen);
+  } finally {
+    for (const ext of ["wav", "peaks"]) fs.promises.rm(`${temp}.${ext}`, { force: true }).catch(() => {});
+  }
+}
+let sampleIndexMade: SampleIndex | null = null;
+const sampleIndex = () =>
+  (sampleIndexMade ??= new SampleIndex({
+    file: path.join(dataDir(), "samples.json"),
+    folders: () => readSettings().sampleFolders ?? [],
+    stars: () => readSettings().sampleStars ?? [],
+    hear: hearSample,
+    splice: () => readSplice(spliceFiles(), path.join(dataDir(), "temp")),
+    busy: () => enginePlaying || rendering(),
+    onChange: (change) => win?.webContents.send(CH.samplesChanged, change),
+    log: appendLog,
+  }));
+async function addSampleFolder(dir: string): Promise<void> {
+  const now = readSettings().sampleFolders ?? [];
+  if (!now.includes(dir)) writeSettings({ sampleFolders: [...now, dir] });
+  appendLog({ type: "sample_folder_added" });
+  await sampleIndex().folders();
+}
+async function removeSampleFolder(dir: string): Promise<void> {
+  writeSettings({ sampleFolders: (readSettings().sampleFolders ?? []).filter((d) => d !== dir) });
+  await sampleIndex().folders();
+}
+function setSampleStars(ids: string[]): void {
+  writeSettings({ sampleStars: ids });
+}
+async function previewSample(r: PreviewRequest): Promise<{ ok: boolean; error?: string }> {
+  if (rendering()) return { ok: false, error: t("freezeNoPlay") };
+  // Only what the browser shows: the window does not open any other file.
+  if (!sampleIndex().get(r.path)) return { ok: false, error: "Not in the sample folders" };
+  try {
+    await engineHost().start();
+    appendLog({ type: "preview", bpm: r.bpm, beats: r.beats, semitones: r.semitones, loop: r.loop, withSong: r.withSong, grid: r.grid, songBpm: r.songBpm, playing: enginePlaying });
+    await engineHost().request({ type: "preview", id: r.id, path: r.path, bpm: r.bpm, beats: r.beats, semitones: r.semitones, loop: r.loop, withSong: r.withSong, grid: r.grid, songBpm: r.songBpm, gain: r.gain });
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, error: (error as Error).message };
+  }
+}
+function registerSamples(): void {
+  ipcMain.handle(CH.samples, () => {
+    void sampleIndex().start();
+    return sampleIndex().all();
+  });
+  ipcMain.on(CH.samplesLook, (_e, ids: unknown) => sampleIndex().look((Array.isArray(ids) ? ids : []).map(String)));
+  ipcMain.handle(CH.sampleKnow, async (_e, id: unknown) => (await sampleIndex().know(String(id))) ?? null);
+  ipcMain.handle(CH.sampleStars, (_e, ids: unknown) => setSampleStars((Array.isArray(ids) ? ids : []).map(String)));
+  ipcMain.on(CH.sampleReveal, (_e, id: unknown) => {
+    if (sampleIndex().get(String(id))) shell.showItemInFolder(String(id));
+  });
+  ipcMain.handle(CH.sampleFolderAdd, async () => {
+    if (!win) return;
+    const pick = await dialog.showOpenDialog(win, { properties: ["openDirectory"] });
+    if (!pick.canceled && pick.filePaths[0]) void addSampleFolder(pick.filePaths[0]);
+  });
+  ipcMain.handle(CH.sampleFolderRemove, (_e, dir: unknown) => void removeSampleFolder(String(dir)));
+  ipcMain.handle(CH.samplesRescan, () => void sampleIndex().refresh());
+  ipcMain.handle(CH.preview, (_e, r: PreviewRequest) => previewSample(r));
+  ipcMain.on(CH.previewStop, () => engine?.current.state === "ready" && void engine.request({ type: "previewStop" }).catch(() => {}));
+  ipcMain.on(CH.previewGain, (_e, gain: unknown) => engine?.send({ type: "previewGain", gain: Number(gain) }));
+  ipcMain.handle(CH.previewAt, async () => {
+    if (engine?.current.state !== "ready") return -1;
+    return Number((await engine.request({ type: "previewAt" }).catch(() => ({ at: -1 }) as Record<string, unknown>)).at ?? -1);
+  });
+}
+
+async function importBanks(files: string[]): Promise<string[]> {
+  const done = await library!.import(files);
+  if (done.length) appendLog({ type: "sounds_imported", files: done });
+  return done;
+}
+
+function addPluginFolder(dir: string): void {
+  const now = readSettings().pluginFolders ?? [];
+  if (!now.includes(dir)) writeSettings({ pluginFolders: [...now, dir] });
+  appendLog({ type: "plugin_folder_added", dir });
+}
+
+// The test log (registro-app.jsonl) says what each reference measured, or why it failed.
+async function addReference(file: string): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
+  const r = await references().add(file);
+  const entry = r.ok ? references().state().library.find((e) => e.id === r.id) : undefined;
+  appendLog(r.ok ? { type: "reference_added", file: path.basename(file), lufs: entry?.lufs, range: entry?.range, truePeak: entry?.truePeak } : { type: "reference_failed", file: path.basename(file), error: r.error });
+  return r;
+}
+
+// ---------------------------------------------------------------------------
+// What the user's AI does in the app (30/12/2026; shared/ai-control.ts, main/ai/app-tools.ts).
+
+let windowAsked = 0;
+const windowWaiting = new Map<number, (answer: { ok: true; value: unknown } | { ok: false; error: string }) => void>();
+/** How long the window has for each thing; freezing renders the song and looking for plugins opens each one. */
+const WINDOW_WAIT_MS: Partial<Record<WindowAskKind, number>> = { freeze: 20 * 60_000, change: 20 * 60_000 };
+
+const askWindow: AskWindow = (kind, ask) => {
+  if (!win) return Promise.resolve({ ok: false, error: "The Four Hands window is not open" });
+  const id = ++windowAsked;
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      windowWaiting.delete(id);
+      resolve({ ok: false, error: "The Four Hands window did not answer in time" });
+    }, WINDOW_WAIT_MS[kind] ?? 15_000);
+    windowWaiting.set(id, (answer) => {
+      clearTimeout(timer);
+      windowWaiting.delete(id);
+      resolve(answer as never);
+    });
+    win!.webContents.send(CH.aiAsk, { id, kind, ask });
+  });
+};
+
+const appControl: AppControl = {
+  window: askWindow,
+  addAudio: addAudioFiles,
+  read: async (file) => new Uint8Array(await fs.promises.readFile(file)),
+  exists: (file, folder = false) => {
+    try {
+      const st = fs.statSync(file);
+      return folder ? st.isDirectory() : st.isFile();
+    } catch {
+      return false;
+    }
+  },
+  addBanks: importBanks,
+  addSkills: (files) => importSkills(files),
+  addPluginFolder,
+  samples: {
+    all: async () => {
+      // The first time, the names: with many files on a slow disk the lengths take longer.
+      await Promise.race([sampleIndex().start(), new Promise((r) => setTimeout(r, 8000))]);
+      return sampleIndex().all();
+    },
+    know: async (id) => (await sampleIndex().know(id)) ?? null,
+    addFolder: (dir) => void addSampleFolder(dir),
+    removeFolder: (dir) => void removeSampleFolder(dir),
+    rescan: () => void sampleIndex().refresh(),
+    setStars: (ids) => {
+      setSampleStars(ids);
+      win?.webContents.send(CH.samplesChanged, { state: sampleIndex().state(), samples: [], all: false });
+    },
+  },
+  references: () => references().state(),
+  reference: async (a, client) => {
+    const c = references();
+    appendLog({ type: "reference_by_ai", action: a.kind });
+    referenceBy = client;
+    try {
+      if (a.kind === "add") return await addReference(a.path);
+      if (a.kind === "choose") c.choose(a.id);
+      else if (a.kind === "removeFromSong") c.removeFromSong(a.id);
+      else if (a.kind === "inSong") c.setInSong(a.id, a.on);
+      else if (a.kind === "default") c.setDefault(a.id, a.on);
+      else if (a.kind === "listen") c.listen(a.on);
+      else if (a.kind === "matched") c.setMatched(a.on);
+      return { ok: true };
+    } finally {
+      referenceBy = null;
+    }
+  },
+  songs: {
+    get folder() {
+      return songsDir();
+    },
+    list: () => {
+      try {
+        return fs.readdirSync(songsDir()).filter((f) => f.endsWith(".fourhands")).map((f) => path.basename(f, ".fourhands")).sort((a, b) => a.localeCompare(b));
+      } catch {
+        return [];
+      }
+    },
+    state: () => songs!.fileState(),
+    create: () => songs!.newSong(),
+    open: async (file) => {
+      await songs!.load(file);
+      writeSettings({ lastFile: songs!.path });
+    },
+    demo: async () => {
+      const demo = copyDemo(path.join(here, DEMO_FILE), songsDir());
+      if (!demo) throw new Error("The demo song could not be copied to the songs folder");
+      await songs!.load(demo);
+      writeSettings({ lastFile: songs!.path });
+    },
+    save: () => songs!.saveNow(),
+    saveAs: async (file) => {
+      await songs!.saveAs(file);
+      writeSettings({ lastFile: songs!.path });
+      updateTitle();
+    },
+    exportMidi: (file) => songs!.exportMidi(file),
+    reveal: () => shell.showItemInFolder(songs!.path),
+  },
+};
+
 function registerExport(): void {
+  registerSamples();
+  ipcMain.on(CH.aiAnswer, (_e, id: unknown, answer: unknown) => {
+    const a = answer as { ok?: unknown; value?: unknown; error?: unknown } | null;
+    windowWaiting.get(Number(id))?.(a?.ok === true ? { ok: true, value: a.value } : { ok: false, error: String(a?.error ?? "The window could not do it") });
+  });
   ipcMain.on(CH.exportPlanReply, (_e, reply: { id: number; plan: ExportRequest["plan"] | null; error?: string; measureFrom?: number }) => {
     const waiting = planWaiting.get(reply?.id);
     planWaiting.delete(reply?.id);
@@ -1303,11 +1574,7 @@ function registerIpc(): void {
   ipcMain.handle(CH.sounds, () => library!.list());
   ipcMain.handle(CH.soundBank, (_e, id: string) => library!.load(id));
   ipcMain.on(CH.soundsFolder, () => void shell.openPath(library!.userDir));
-  ipcMain.handle(CH.soundsImport, async (_e, files: string[]) => {
-    const done = await library!.import(files);
-    if (done.length) appendLog({ type: "sounds_imported", files: done });
-    return done;
-  });
+  ipcMain.handle(CH.soundsImport, (_e, files: string[]) => importBanks(files));
   // Only the help links of the app: web pages, never files or other schemes.
   ipcMain.on(CH.openLink, (_e, url: string) => {
     if (/^https:\/\/[^\s]+$/.test(url)) void shell.openExternal(url);
@@ -1593,13 +1860,6 @@ function registerIpc(): void {
   catalog().onChange((c) => win?.webContents.send(CH.librariesChanged, c));
   // F2.4, second part: reference tracks.
   ipcMain.handle(CH.references, () => references().state());
-  // The test log (registro-app.jsonl) says what each reference measured, or why it failed.
-  const addReference = async (file: string) => {
-    const r = await references().add(file);
-    const entry = r.ok ? references().state().library.find((e) => e.id === r.id) : undefined;
-    appendLog(r.ok ? { type: "reference_added", file: path.basename(file), lufs: entry?.lufs, range: entry?.range, truePeak: entry?.truePeak } : { type: "reference_failed", file: path.basename(file), error: r.error });
-    return r;
-  };
   ipcMain.handle(CH.referenceAction, async (_e, a: { kind?: string; id?: string; on?: boolean; path?: string }) => {
     const c = references();
     if (a?.kind === "listen" || a?.kind === "matched") appendLog({ type: `reference_${a.kind}`, on: !!a.on });
@@ -1644,16 +1904,7 @@ function registerIpc(): void {
     return added;
   });
   // A1: audio files for audio tracks, one after another (the engine prepares one at a time).
-  ipcMain.handle(CH.audioImport, async (_e, files: unknown) => {
-    const list = (Array.isArray(files) ? files : []).filter((f): f is string => typeof f === "string" && isAudioPath(f));
-    const out = [];
-    for (const [index, f] of list.entries()) {
-      const added = await audioLibrary().add(f, (done) => win?.webContents.send(CH.audioProgress, { index, done }));
-      appendLog({ type: "audio_added", name: added.name, ok: added.ok, ...(added.ok ? { seconds: added.length } : { error: added.error }) });
-      out.push(added);
-    }
-    return out;
-  });
+  ipcMain.handle(CH.audioImport, (_e, files: unknown) => addAudioFiles((Array.isArray(files) ? files : []).filter((f): f is string => typeof f === "string" && isAudioPath(f))));
   ipcMain.handle(CH.audioPick, async () => {
     if (!win) return [];
     const pick = await dialog.showOpenDialog(win, { filters: [{ name: t("audioFileFilter"), extensions: AUDIO_FILES }], properties: ["openFile", "multiSelections"] });
@@ -1693,9 +1944,7 @@ function registerIpc(): void {
     const pick = await dialog.showOpenDialog(win, { properties: ["openDirectory"] });
     const dir = pick.canceled ? null : pick.filePaths[0];
     if (dir) {
-      const now = readSettings().pluginFolders ?? [];
-      if (!now.includes(dir)) writeSettings({ pluginFolders: [...now, dir] });
-      appendLog({ type: "plugin_folder_added", dir });
+      addPluginFolder(dir);
     }
     return pluginFolders();
   });

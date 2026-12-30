@@ -34,6 +34,8 @@ await Promise.all([
   build({ ...common, entryPoints: [path.join(src, "main", "voice", "voice-worker.ts")], outfile: path.join(out, "voice-worker.mjs"), platform: "node", format: "esm", target: "node22", external: ["onnxruntime-node"] }),
   // A4a: the tempo of an audio file.
   build({ ...common, entryPoints: [path.join(src, "main", "tempo", "listen-worker.ts")], outfile: path.join(out, "listen-worker.mjs"), platform: "node", format: "esm", target: "node22" }),
+  // The sample browser's: a thread that listens to the user's files.
+  build({ ...common, entryPoints: [path.join(src, "main", "samples-worker.ts")], outfile: path.join(out, "samples-worker.mjs"), platform: "node", format: "esm", target: "node22" }),
   // A5b: those of an instrument, the same way.
   build({ ...common, entryPoints: [path.join(src, "main", "instrument", "instrument-worker.ts")], outfile: path.join(out, "instrument-worker.mjs"), platform: "node", format: "esm", target: "node22", external: ["onnxruntime-node"] }),
   build({ ...common, entryPoints: [path.join(src, "main", "preload.ts")], outfile: path.join(out, "preload.cjs"), platform: "node", format: "cjs", target: "node22", external: ["electron"] }),

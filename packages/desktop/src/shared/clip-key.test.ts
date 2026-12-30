@@ -56,3 +56,12 @@ describe("the key of an audio file (A4b)", () => {
     expect(fileKey("Pad.wav", null)).toBeNull();
   });
 });
+
+it("reads the mode however it is written (names of Fran's packs, 30/12/2026)", () => {
+  expect(keyInName("VSH2_Loop_03_128_G#_Minor.wav")).toEqual({ tonic: 8, mode: "minor" });
+  expect(keyInName("Phrase_Minor_120_E_Minor_Pentatonic_loop.wav")).toEqual({ tonic: 4, mode: "minor" });
+  expect(keyInName("Loop_92_C_Major_Pentatonic.wav")).toEqual({ tonic: 0, mode: "major" });
+  expect(keyInName("break_loop_124_g_minor.wav")).toEqual({ tonic: 7, mode: "minor" });
+  expect(keyInName("ESM_126_lost_signal_em.wav")).toEqual({ tonic: 4, mode: "minor" });
+  expect(keyInName("Here I am.wav")).toBeNull();
+});

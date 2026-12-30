@@ -25,6 +25,8 @@ import { FreezeDialog, FrozenBar } from "./components/Frozen.js";
 import { ExportDialog } from "./components/ExportDialog.js";
 import { NotesModelDialog } from "./components/NotesModelDialog.js";
 import { SongActions } from "./song-actions.js";
+import { answerAi } from "./ai-control.js";
+import type { WindowAskKind } from "../shared/ai-control.js";
 import { Editor } from "./editor.js";
 import { type RollView, centerOnPitches, clampScrollY, stepRow, zoomAt, zoomRowsAt } from "./roll/geometry.js";
 import type { AudioLayer } from "./audio-layer.js";
@@ -370,6 +372,23 @@ export function App({ audio, onEditor }: AppProps) {
       }),
     [perform],
   );
+
+  // What the user's AI asks of the window (ai-control.ts), with the view as it is when it asks.
+  const showRef = useRef<(start: number, end: number) => void>(() => {});
+  showRef.current = (start, end) => {
+    if (!rollSize.width) return;
+    const pxPerTick = Math.max(0.004, Math.min(1.2, rollSize.width / Math.max(1, end - start)));
+    const id = replica.song.context.activeTrackId;
+    const pitches = (id ? (notesByTrack(replica.song).get(id) ?? []) : []).filter((n) => n.start < end && n.start + n.duration > start).map((n) => n.pitch);
+    view.animate({ startTick: start, pxPerTick, ...(pitches.length ? { scrollY: centerOnPitches(rollView, Math.min(...pitches), Math.max(...pitches)) } : {}) }, 260);
+    if (id) view.set({ centredTrack: id });
+  };
+  useEffect(() => {
+    const parts = { audio, actions, replica, view, bridge, lang, show: (start: number, end: number) => showRef.current(start, end) };
+    // For the harness too (scripts/interaccion.mjs), which has no main process to ask.
+    if (onEditor) Object.assign((window as unknown as { fhTest: object }).fhTest, { ask: (kind: WindowAskKind, ask: never) => answerAi(parts, kind, ask) });
+    return bridge.onAiAsk(({ id, kind, ask }) => void answerAi(parts, kind, ask as never).then((answer) => bridge.aiAnswer(id, answer)));
+  }, []);
 
   const onWheel = useCallback(
     (e: WheelEvent) => {

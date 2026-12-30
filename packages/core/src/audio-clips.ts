@@ -45,6 +45,9 @@ export interface ClipFile {
   /** Its own key, if known. */
   key?: KeySignature;
   keyFrom?: ClipFrom;
+  /** It arrives fitted to the song's key (a sample heard that way), and moved by hand. */
+  toKey?: boolean;
+  semitones?: number;
 }
 
 function checkFile(f: ClipFile): void {
@@ -53,6 +56,8 @@ function checkFile(f: ClipFile): void {
   check(Number.isFinite(f.length) && f.length > 0 && f.length < 24 * 3600, `Invalid audio length: ${f.length}`);
   if (f.bpm !== undefined) checkBpm(f.bpm);
   check(!f.follow || f.bpm !== undefined, "An audio file needs its own tempo to follow the song's");
+  check(!f.toKey || !!f.key, "An audio file needs its own key to go to the song's");
+  check(f.semitones === undefined || (Number.isInteger(f.semitones) && Math.abs(f.semitones) <= CLIP_SEMITONES), `Invalid semitones of an audio clip: ${f.semitones}`);
 }
 
 function checkBpm(bpm: number): void {
@@ -243,6 +248,8 @@ export function addClips(tx: Transaction, trackId: string, at: number, files: re
     if (f.bpm !== undefined) Object.assign(audio, { bpm: cleanBpm(f.bpm), bpmFrom: f.bpmFrom ?? tx.actor.by });
     if (f.follow) audio.follow = true;
     if (f.key) Object.assign(audio, { key: cleanKey(f.key), keyFrom: f.keyFrom ?? tx.actor.by });
+    if (f.toKey) audio.toKey = true;
+    if (f.semitones) audio.semitones = f.semitones;
     const end = clipNaturalEnd(tx.song, start, audio);
     cutClipsUnder(tx, trackId, start, end);
     const id = tx.nextId("p");

@@ -14,6 +14,7 @@ import { activeTrack, useActions, useApp, useSong } from "../context.js";
 import { trackColor } from "../theme.js";
 import type { MenuItem } from "../editor.js";
 import { BankIcon, KeysIcon, PlugIcon, SearchIcon, StarIcon } from "./Icons.js";
+import { SamplesBrowser } from "./SamplesBrowser.js";
 import { CategoryIcon } from "./CategoryIcon.js";
 
 /** The drag payload: the sound's catalog key. */
@@ -231,8 +232,11 @@ export function SoundsBrowser({ audio }: { audio: AudioLayer }) {
         <button role="radio" aria-checked={mode === "effects"} className={mode === "effects" ? "segb on" : "segb"} onClick={() => actions.setSoundsMode("effects")}>
           {t("sndEffects")}
         </button>
+        <button role="radio" aria-checked={mode === "samples"} className={mode === "samples" ? "segb on" : "segb"} onClick={() => actions.setSoundsMode("samples")}>
+          {t("sndSamples")}
+        </button>
       </span>
-      {mode === "effects" ? <EffectsBrowser audio={audio} /> : <InstrumentsBrowser audio={audio} />}
+      {mode === "samples" ? <SamplesBrowser audio={audio} /> : mode === "effects" ? <EffectsBrowser audio={audio} /> : <InstrumentsBrowser audio={audio} />}
     </div>
   );
 }
