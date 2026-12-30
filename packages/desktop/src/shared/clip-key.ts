@@ -76,7 +76,7 @@ export function keyInName(fileName: string): { tonic: number; mode: KeySignature
   const spanish = [...name.matchAll(/(?<!\p{L})(do|re|mi|fa|sol|la|si)[\s_-]?(#|♯|b|♭|sostenido|bemol)?[\s_-]?(mayor|menor)(?!\p{L})/giu)].at(-1);
   if (spanish) return { tonic: tonicOf(SOLFEGE[spanish[1]!.toLowerCase()]!, spanish[2]), mode: spanish[3]!.toLowerCase() === "menor" ? "minor" : "major" };
   let found: { tonic: number; mode: KeySignature["mode"] | null } | null = null;
-  for (const m of name.matchAll(/(?<![\p{L}\p{N}#♯])([A-G]|[a-g](?=[#♯]))([#♯♭b])?(?:([\s_-]?(?:minor|major|min|maj)|m|M)(?![\p{L}]))?(?![\p{L}\p{N}#♯])/gu)) {
+  for (const m of name.matchAll(/(?<![\p{L}\p{N}#♯])([A-G]|[a-g](?=[#♯]|[\s_-]?min(?:or)?(?!\p{L})|(?<=_[a-g])m$))([#♯♭b])?(?:([\s_-]?(?:[Mm]inor|[Mm]ajor|[Mm]in|[Mm]aj|MINOR|MAJOR|MIN|MAJ)|m|M)(?![\p{L}]))?(?![\p{L}\p{N}#♯])/gu)) {
     const said = m[3]?.replace(/^[\s_-]/, "");
     if (!said && !m[2]) {
       const before = name.slice(0, m.index);

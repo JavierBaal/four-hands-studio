@@ -12,6 +12,13 @@ describe("what a sample is", () => {
     expect(made("Hit", "One Shots", { seconds: 2, tempo: { bpm: 90, loop: true } }).bpm).toBeUndefined();
   });
 
+  it("goes by the nearest folder, and by what a pack's kit says of its tempo", () => {
+    expect(made("PLX_125_kick_crimson", "loops/drums/kits", { seconds: 7.68 }).loop).toBe(true);
+    expect(made("Room_Hat_01", "House/Loops and shots/Drum_Shots/Hats", { seconds: 0.3 }).loop).toBe(false);
+    expect(made("Kick March 120bpm", "", { seconds: 8 }).loop).toBe(true);
+    expect(made("Deep Kick 07", "", { seconds: 0.5 }).loop).toBe(false);
+  });
+
   it("listens only to what the name does not say, and never to a whole recording", () => {
     expect(worthListening(made("Loop_120_Am", "", { seconds: 8 }))).toBe(false);
     expect(worthListening(made("Loop_120", "", { seconds: 8 }))).toBe(true);

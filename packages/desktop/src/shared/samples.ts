@@ -60,14 +60,18 @@ export const SHAPE_POINTS = 96;
 /** A file longer than this is a recording: it is not listened to by itself. */
 export const LISTEN_MAX_SECONDS = 60;
 
-const HIT = /one[\s_-]?shots?|(?<!\p{L})(kicks?|snares?|claps?|hits?|stabs?|impacts?)(?!\p{L})/iu;
+/** Said outright, and what is usually played once unless something says it is a loop. */
+const ONCE = /one[\s_-]?shots?|(?<!\p{L})(single[\s_-]?)?(shots|hits)(?!\p{L})/iu;
+const HIT = /(?<!\p{L})(kicks?|snares?|claps?|hits?|stabs?|impacts?)(?!\p{L})/iu;
 const LOOP = /(?<!\p{L})loops?(?!\p{L})/iu;
 
 /** What a file is, from its name, where it is and what was heard in it. The name wins. */
 export function describeSample(id: string, folder: string, dir: string, name: string, facts: SampleFacts = {}): Sample {
   const { seconds, tempo, notes, shape } = facts;
   const named = tempoInName(name, seconds);
-  const saysLoop = LOOP.test(name) ? true : HIT.test(name) ? false : LOOP.test(dir) ? true : HIT.test(dir) ? false : undefined;
+  // The name first, then the nearest folder that says it: "Drums/Loops/Kick 125" is a loop.
+  const outright = [name, ...dir.split(/[\\/]/).reverse()].map((x) => (LOOP.test(x) ? true : ONCE.test(x) ? false : undefined)).find((x) => x !== undefined);
+  const saysLoop = outright ?? (named !== null && (seconds ?? 0) > 1 ? true : HIT.test(name) || HIT.test(dir) ? false : undefined);
   const loop = saysLoop ?? (named !== null ? seconds === undefined || seconds > 1 : !!tempo?.loop && (seconds ?? 0) > 1.5);
   const key = fileKey(name, notes ?? null);
   const bpm = named ?? (loop ? tempo?.bpm : undefined);
