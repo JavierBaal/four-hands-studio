@@ -29,7 +29,10 @@ import type { EffectItem, SoundItem } from "../shared/sound-catalog.js";
 import { type LibraryCard, emptyCard, newCardId } from "../shared/library-cards.js";
 import type { ViewStore } from "./view.js";
 import type { SkillImportResult, SoundBankInfo } from "../shared/protocol.js";
-import type { Bridge, StripEvent } from "./bridge.js";
+import { type Bridge, type StripEvent, memoryBridge } from "./bridge.js";
+import type { AddedAudio } from "../shared/protocol.js";
+import { arrivesAs } from "../shared/samples.js";
+import { SamplesStore, placeInSong } from "./samples-store.js";
 import type { BankPreset } from "../shared/soundbank-info.js";
 import type { Lang, Strings, Translate } from "../shared/i18n.js";
 import { activeTrack } from "./context.js";
@@ -114,7 +117,9 @@ export class SongActions {
    * The Sonidos tab shows instruments or effects (04/11/2026), and where an effect goes from
    * there: a track's chain or the Master's (null: the active track).
    */
-  soundsMode: "instruments" | "effects" = "instruments";
+  soundsMode: "instruments" | "effects" | "samples" = "instruments";
+  /** 30/12/2026: the sample browser, the third face of Sonidos. */
+  readonly samples: SamplesStore;
   /** F2.2 part C2: the window of an own effect that is open (one at a time), and where it was left. */
   effectWindow: { id: string } | null = null;
   effectWindowPos: { left: number; top: number } | null = null;
@@ -152,6 +157,7 @@ export class SongActions {
   ) {
     // Also when the user's AI asked for it (get_clip_notes): the clip shows it the same.
     this.bridge?.onEngineStrip((e) => this.stripAction(e));
+    this.samples = new SamplesStore(bridge ?? memoryBridge(this.song), () => this.song);
     if (this.audio) this.audio.onSay = (text) => this.say(text);
     this.replica.onFrozen = (name) => {
       const text = this.t("frozenLocked", { name });
@@ -177,10 +183,10 @@ export class SongActions {
   }
 
   /** Opens the Sonidos tab for this track (it becomes the active one). */
-  setSoundsMode(mode: "instruments" | "effects"): void {
+  setSoundsMode(mode: SongActions["soundsMode"]): void {
     if (this.soundsMode === mode) return;
     this.soundsMode = mode;
-    if (mode === "instruments") this.fxTarget = null;
+    if (mode !== "effects") this.fxTarget = null;
     this.changed();
   }
 
@@ -480,7 +486,11 @@ export class SongActions {
    * they fell; anywhere else, a new audio track for each. While they are prepared the arrangement
    * shows where they will go; then they go in, one undo step.
    */
-  async dropAudio(files: Array<File | string>, target: MidiDropTarget): Promise<void> {
+  async dropAudio(
+    files: Array<File | string>,
+    target: MidiDropTarget,
+    arrives: (a: Extract<AddedAudio, { ok: true }>, tick: number) => Partial<ClipFile> = (a, tick) => clipArrivesWith(a, bpmAt(this.song, tick)),
+  ): Promise<void> {
     if (!this.bridge || !files.length) return;
     const v = this.viewStore?.state;
     const tick = Math.max(0, v?.gridOn ? snapNearest(target.tick, gridTicks(v.grid)) : Math.round(target.tick));
@@ -502,7 +512,7 @@ export class SongActions {
       this.changed();
     }
     for (const a of added) if (!a.ok) this.say(this.t("audioNotAdded", { name: a.name, error: a.error }));
-    const ok: ClipFile[] = added.flatMap((a) => (a.ok ? [{ file: a.file, name: a.name, length: a.length, ...clipArrivesWith(a, bpmAt(this.song, tick)) }] : []));
+    const ok: ClipFile[] = added.flatMap((a) => (a.ok ? [{ file: a.file, name: a.name, length: a.length, ...arrives(a, tick) }] : []));
     if (!ok.length) return;
     if (onTrack) {
       const track = this.song.tracks[onTrack]!;
@@ -524,6 +534,23 @@ export class SongActions {
   async addAudio(trackId: string | null): Promise<void> {
     const paths = (await this.bridge?.pickAudio()) ?? [];
     if (paths.length) await this.dropAudio(paths, { trackId, tick: this.song.context.cursor });
+  }
+
+  /**
+   * A sample of the browser into the song, as it was heard there: at the song's tempo and key, if so
+   * chosen. `target` is where it was let go of; null, the cursor, on the active track if it is of audio.
+   */
+  async addSample(id: string, target: MidiDropTarget | null): Promise<void> {
+    const { samples } = this;
+    if (samples.chosen !== id) samples.choose(id);
+    const { how, tuning } = samples;
+    if (samples.heard) samples.stop();
+    // What it is, now: the browser may still be listening to it.
+    const sample = (await this.bridge?.knowSample(id)) ?? samples.samples.get(id);
+    if (!sample) return;
+    const active = this.song.context.activeTrackId;
+    const place = target ?? { trackId: active && isAudioTrack(this.song.tracks[active]) ? active : null, tick: this.song.context.cursor };
+    await this.dropAudio([id], place, (_a, tick) => arrivesAs(sample, how, tuning, placeInSong(this.song, tick)));
   }
 
   /** «Pista de audio…» at the top of the add-track menu (A1), before the long list of sounds. */

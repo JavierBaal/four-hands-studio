@@ -128,7 +128,7 @@ bool Preview::make (Voice& v, const Source& file, int mine, const std::function<
     const auto& source = file.audio;
     // The loop's length in the file: a file a little longer or shorter than its beats is cut or
     // completed with silence, so it does not drift off the bar.
-    const double fileBeats = v.request.bpm > 0 ? v.request.bpm : v.request.songBpm;
+    const double fileBeats = v.request.bpm > 0 ? v.request.bpm : v.songBpm;
     const int period = v.beats > 0 ? juce::jmax (1, (int) std::lround (v.beats * 60.0 / fileBeats * file.rate)) : source.getNumSamples();
     const double ratio = (double) v.length / period;
     const int have = source.getNumSamples();
@@ -323,10 +323,11 @@ void Preview::run()
         auto v = std::make_shared<Voice>();
         v->request = r;
         v->rate = to;
-        v->songBpm = r.bpm > 0 ? tempo : 0;
+        // A hit that comes back every so many beats needs the song's tempo too, at its own speed.
+        v->songBpm = r.bpm > 0 || (r.loop && r.beats > 0) ? tempo : 0;
         // Without beats a loop as long as its file still follows the song, but keeps no bar.
         v->beats = r.loop ? r.beats : 0;
-        const double seconds = v->beats > 0 ? v->beats * 60.0 / (r.bpm > 0 ? tempo : r.songBpm) : source->audio.getNumSamples() / source->rate * (r.bpm > 0 ? r.bpm / tempo : 1.0);
+        const double seconds = v->beats > 0 ? v->beats * 60.0 / tempo : source->audio.getNumSamples() / source->rate * (r.bpm > 0 ? r.bpm / tempo : 1.0);
         v->length = juce::jmax (1, (int) std::lround (juce::jmin (seconds, 2.0 * kMostSeconds) * to));
         v->sound.setSize (2, v->length);
         v->sound.clear();

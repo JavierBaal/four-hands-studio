@@ -388,6 +388,8 @@ A frozen track (docs/architecture.md, 4.6) plays its own sound from a file, so i
 
 ## 22. A sample heard over the song (30/12/2026)
 
+The engine half of the sample browser ([architecture.md](architecture.md), 4.7).
+
 The sample browser's other half (`ESTUDIO_NAVEGADOR_SAMPLES.md`, S0): a file of the user's folders heard before it goes into the song, at its tempo and in its key, in a loop, in its place in the bar.
 
 - **Why not a copy.** A clip that follows the song plays a copy stretched once by the finer engine, which studies the whole file first (section 18): 1.6 s for a loop of 8 s, on two cores. Going through a folder cannot wait for that. `Preview` (`src/Preview.h`) stretches the file into memory with Rubber Band's finer engine in real-time mode, as fast as the computer can, **from the point where the song is**, and it is heard as soon as 60 ms of it are made. Made whole, a loop costs only playing it. The copy that goes into the song is still made apart, so what was heard and what goes in can differ slightly.

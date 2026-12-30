@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { AiState, PatchMessage, SoundBankInfo } from "../../shared/protocol.js";
 import type { ExportResult } from "../../shared/export.js";
 import { heardCommands, type ReadNotesResult } from "../../shared/heard.js";
+import { type Sample, type SamplesState, describeSample } from "../../shared/samples.js";
 import { translator } from "../../shared/i18n.js";
 import { SongSession } from "../session.js";
 import { AiDesk, type ToolReply } from "./desk.js";
@@ -1927,6 +1928,67 @@ describe("the rest of the app (app-tools.ts)", () => {
     expect(Object.values(session.song.parts!).filter((p) => p.trackId === id)).toMatchObject([{ start: 2 * 3840 }]);
     expect(await go("add_files", { paths: [wav], track: id, at: "20.1" })).toMatch(/^Clips p\d+/);
     expect(session.history.at(-1)).toMatchObject({ actor: { by: "ai" }, label: "archivos añadidos: voz.wav" });
+  });
+
+  describe("the sample browser", () => {
+    const at = (name: string, facts = {}) => describeSample(`D:\\Packs\\${name}.wav`, "D:\\Packs", "", name, facts);
+    let list: Sample[];
+    let state: SamplesState;
+    beforeEach(() => {
+      list = [at("Dark_loop_120bpm_Amin", { seconds: 8 }), at("Far_loop_97bpm_F#min", { seconds: 8 }), at("Deep Kick One Shot", { seconds: 0.5 })];
+      state = { folders: [{ path: "D:\\Packs", count: 3 }], scanning: false, pending: 0, of: 0, stars: [] };
+      appControl!.samples = {
+        all: async () => ({ state, samples: list, all: true }),
+        know: async (id) => list.find((s) => s.id === id) ?? null,
+        addFolder: (d) => void did.push(`+${d}`),
+        removeFolder: (d) => void did.push(`-${d}`),
+        rescan: () => void did.push("rescan"),
+        setStars: (ids) => void (state.stars = ids),
+      };
+      answers.sample = () => ({ how: { loop: true, withSong: true, toTempo: true, toKey: true, gain: -6 } });
+    });
+
+    it("finds by words, kind, key and tempo, and says when there are no folders", async () => {
+      expect(await go("find_samples", { kind: "loops", tempo: "118-124" })).toMatch(/^1 of 3 samples.*\nDark_loop_120bpm_Amin · loop · 120 BPM.* · A minor.* · 8 s · D:\\Packs/);
+      expect(await go("find_samples", { search: "kick" })).toMatch(/Deep Kick One Shot · one-shot · key unknown/);
+      expect(await go("find_samples", { key: "F# minor" })).toMatch(/^1 of 3.*\nFar_loop/);
+      expect(await go("find_samples", { key: "F# major" })).toMatch(/^0 of 3/);
+      expect(await no("find_samples", { tempo: "rápido" })).toMatch(/tempo is 'song'/);
+      state.folders = [];
+      expect(await no("find_samples")).toMatch(/not chosen any sample folder/);
+    });
+
+    it("lets the user hear one without touching the song", async () => {
+      const r = session.song.revision;
+      expect(await go("preview_sample", { sample: "Dark_loop_120bpm_Amin", semitones: 1, loop: true })).toMatch(/The user hears Dark_loop.*use_sample puts it there/);
+      expect(asked.at(-1)).toEqual(["sample", { id: list[0]!.id, tuning: { times: null, semitones: 1 }, loop: true }]);
+      expect(session.song.revision).toBe(r);
+      answers.sample = () => ({ how: { loop: true, withSong: true, toTempo: true, toKey: true, gain: -6 }, problem: "The file is not there" });
+      expect(await no("preview_sample", { sample: list[0]!.id })).toMatch(/not there/);
+      expect(await no("preview_sample", { sample: "nada" })).toMatch(/find_samples looks/);
+    });
+
+    it("puts one in the song as it was heard, in one step", async () => {
+      const steps = session.history.length;
+      const said = await go("use_sample", { sample: list[0]!.id, at: "5.1", semitones: -2, count_tempo: "half" });
+      expect(said).toMatch(/^New audio track t\d+ .*from 5\.1, from 60 BPM/);
+      expect(session.history.length).toBe(steps + 1);
+      expect(session.history.at(-1)).toMatchObject({ actor: { by: "ai" } });
+      const clip = Object.values(session.song.parts!).find((p) => p.audio)!;
+      expect(clip).toMatchObject({ start: 4 * 3840, audio: { follow: true, bpm: 60, bpmFrom: "ai", toKey: true, semitones: -2 } });
+      expect(await go("use_sample", { sample: list[2]!.id, track: clip.trackId, at: "30.1", to_key: false })).toMatch(/^Clip p\d+ .*its own speed \(one-shot\)/);
+      expect(await no("use_sample", { sample: list[2]!.id, track: "t1" })).toMatch(/not an audio track/);
+    });
+
+    it("changes the folders and the stars", async () => {
+      await go("change_settings", { add_sample_folder: root });
+      await go("change_settings", { remove_sample_folder: "d:\\packs", rescan_samples: true });
+      expect(did).toEqual([`+${root}`, "-D:\\Packs", "rescan"]);
+      await go("change_settings", { star_samples: [list[2]!.id] });
+      expect(await go("find_samples", { kind: "favourites" })).toMatch(/^1 of 3.*\n★ Deep Kick/);
+      expect(await no("change_settings", { star_samples: ["nada"] })).toMatch(/not samples/);
+      expect(await no("change_settings", { remove_sample_folder: "E:\\x" })).toMatch(/not one of the sample folders/);
+    });
   });
 
   it("brings MIDI in as the user's notes, and nothing if a file is not MIDI", async () => {

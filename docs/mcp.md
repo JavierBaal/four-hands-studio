@@ -219,9 +219,12 @@ Fran's rule of 30/12/2026: every tool and every option Four Hands offers has to 
 | `playback` | Plays, stops and records; the start, the loop, the metronome, the computer keyboard as a piano, and hearing the song with or without the last change. It answers at once |
 | `set_view` | The active track, the selection, the cursor, the bars in sight, the editor or the console, the side column, the tool, the grid, the layers and lanes, and any window: a plugin's, an effect's, the settings, the export, a folder |
 | `add_files` | Brings files in by their path: audio as clips, MIDI as notes (the user's), sound banks and skills |
+| `find_samples` | Since version 45: looks in the user's sample folders by words, kind, key and tempo, those that go best with the song first ([architecture.md](architecture.md), 4.7). Read-only |
+| `preview_sample` | Plays one for the user, over the song or alone, without putting it in the song; the browser opens on it |
+| `use_sample` | Puts one in the song as a clip, at its tempo and in its key unless told otherwise. An undo step of its own |
 | `references` | The user's reference tracks: list, add, choose, remove, by default, listen to them and match their loudness |
 | `song_file` | Lists, opens, creates and saves songs, and exports the MIDI. It never writes over a file that exists |
-| `get_settings` / `change_settings` | Every setting: the audio output, the protection, the MIDI port, plugins and their folders, favourite and hidden sounds, skills, opinions, how the AI's writing goes in, and the user's name. Changing them is marked destructive, because there is no undo |
+| `get_settings` / `change_settings` | Every setting: the audio output, the protection, the MIDI port, plugins and their folders, favourite and hidden sounds, sample folders and starred samples, skills, opinions, how the AI's writing goes in, and the user's name. Changing them is marked destructive, because there is no undo |
 
 **How it stays true.** `packages/desktop/src/main/ai/coverage.ts` says with which tool the AI does each command of the song, each shortcut, each menu entry and each door of the window that changes something. The types ask for an entry for each one, so what is added without thinking of the AI does not compile, and its test checks that the tools exist.
 

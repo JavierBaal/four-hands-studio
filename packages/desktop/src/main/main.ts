@@ -24,6 +24,8 @@ import { PluginWatch } from "./plugin-watch.js";
 import { InsertChains, type ChainLink } from "./insert-chains.js";
 import { LoadedPlugins } from "./loaded-plugins.js";
 import { type PluginStates, type Song, ai, allInserts, runCommands } from "@fourhands/core";
+import { SampleIndex } from "./samples.js";
+import type { PreviewRequest, SampleFacts } from "../shared/samples.js";
 import type { AppControl, AskWindow, WindowAskKind } from "../shared/ai-control.js";
 import { SoundLibrary } from "./sound-library.js";
 import { LibraryCatalogFile } from "./library-catalog.js";
@@ -127,6 +129,9 @@ interface Settings {
   output?: OutputSetting;
   /** Ajustes > Tu nombre (F2.4): the artist written in exported files. */
   userName?: string;
+  /** 30/12/2026: the sample browser's folders, and the samples with a star. */
+  sampleFolders?: string[];
+  sampleStars?: string[];
   /** The export window as it was left (F2.4). No folder: the default one. */
   exportPrefs?: { folder?: string | undefined; wav: WavQuality | null; mp3: boolean };
 }
@@ -242,6 +247,12 @@ function engineHost(): EngineHost {
           win.focus();
         }
         win?.webContents.send(CH.engineStrip, { action, who: String(event.who ?? ""), index: Number(event.index ?? -1), name: String(event.name ?? "") });
+        return;
+      }
+      if (event.event === "previewReady") {
+        // The sample browser (docs/audio-engine.md, 22): it is heard from now, or why not.
+        if (!event.ok) appendLog({ type: "preview_failed", error: event.error });
+        win?.webContents.send(CH.previewReady, { id: String(event.id ?? ""), ok: event.ok === true, error: String(event.error ?? "") });
         return;
       }
       if (event.event !== "soundsLoaded") return;
@@ -1259,6 +1270,112 @@ async function addAudioFiles(files: string[]): Promise<AddedAudio[]> {
   return out;
 }
 
+// The sample browser (docs/architecture.md, 4.7). Its thread listens to one file at a time and stays.
+let samplesWorker: Worker | null = null;
+let samplesAsked = 0;
+const samplesWaiting = new Map<number, (r: { facts?: SampleFacts; error?: string }) => void>();
+function hearWav(wav: string, listen: boolean): Promise<SampleFacts> {
+  if (!samplesWorker) {
+    samplesWorker = new Worker(threadFile("samples-worker.mjs"));
+    samplesWorker.on("message", (m: { n: number; facts?: SampleFacts; error?: string }) => {
+      samplesWaiting.get(m.n)?.(m);
+      samplesWaiting.delete(m.n);
+    });
+    const gone = () => {
+      samplesWorker = null;
+      for (const answer of samplesWaiting.values()) answer({ error: "The listening thread stopped" });
+      samplesWaiting.clear();
+    };
+    samplesWorker.on("error", gone);
+    samplesWorker.on("exit", gone);
+    samplesWorker.unref();
+  }
+  const n = ++samplesAsked;
+  return new Promise((resolve, reject) => {
+    samplesWaiting.set(n, (r) => (r.facts ? resolve(r.facts) : reject(new Error(r.error ?? "Unreadable"))));
+    samplesWorker!.postMessage({ n, wav, listen });
+  });
+}
+async function hearSample(file: string, listen: boolean): Promise<SampleFacts> {
+  if (path.extname(file).toLowerCase() === ".wav") {
+    try {
+      return await hearWav(file, listen);
+    } catch {
+      // A WAV of a kind the app does not read itself (ADPCM, 8 bits): the engine decodes it, like the others.
+    }
+  }
+  const temp = path.join(app.getPath("temp"), `fh-sample-${process.pid}-${++samplesAsked}`);
+  try {
+    const done = await audioJob(file, `${temp}.wav`, `${temp}.peaks`, () => {});
+    if (!done.ok) throw new Error(done.error || "Unreadable");
+    return await hearWav(`${temp}.wav`, listen);
+  } finally {
+    for (const ext of ["wav", "peaks"]) fs.promises.rm(`${temp}.${ext}`, { force: true }).catch(() => {});
+  }
+}
+let sampleIndexMade: SampleIndex | null = null;
+const sampleIndex = () =>
+  (sampleIndexMade ??= new SampleIndex({
+    file: path.join(dataDir(), "samples.json"),
+    folders: () => readSettings().sampleFolders ?? [],
+    stars: () => readSettings().sampleStars ?? [],
+    hear: hearSample,
+    busy: () => enginePlaying || rendering(),
+    onChange: (change) => win?.webContents.send(CH.samplesChanged, change),
+    log: appendLog,
+  }));
+async function addSampleFolder(dir: string): Promise<void> {
+  const now = readSettings().sampleFolders ?? [];
+  if (!now.includes(dir)) writeSettings({ sampleFolders: [...now, dir] });
+  appendLog({ type: "sample_folder_added" });
+  await sampleIndex().folders();
+}
+async function removeSampleFolder(dir: string): Promise<void> {
+  writeSettings({ sampleFolders: (readSettings().sampleFolders ?? []).filter((d) => d !== dir) });
+  await sampleIndex().folders();
+}
+function setSampleStars(ids: string[]): void {
+  writeSettings({ sampleStars: ids });
+}
+async function previewSample(r: PreviewRequest): Promise<{ ok: boolean; error?: string }> {
+  if (rendering()) return { ok: false, error: t("freezeNoPlay") };
+  // Only what the browser shows: the window does not open any other file.
+  if (!sampleIndex().get(r.path)) return { ok: false, error: "Not in the sample folders" };
+  try {
+    await engineHost().start();
+    await engineHost().request({ type: "preview", id: r.id, path: r.path, bpm: r.bpm, beats: r.beats, semitones: r.semitones, loop: r.loop, withSong: r.withSong, songBpm: r.songBpm, gain: r.gain });
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, error: (error as Error).message };
+  }
+}
+function registerSamples(): void {
+  ipcMain.handle(CH.samples, () => {
+    void sampleIndex().start();
+    return sampleIndex().all();
+  });
+  ipcMain.on(CH.samplesLook, (_e, ids: unknown) => sampleIndex().look((Array.isArray(ids) ? ids : []).map(String)));
+  ipcMain.handle(CH.sampleKnow, async (_e, id: unknown) => (await sampleIndex().know(String(id))) ?? null);
+  ipcMain.handle(CH.sampleStars, (_e, ids: unknown) => setSampleStars((Array.isArray(ids) ? ids : []).map(String)));
+  ipcMain.on(CH.sampleReveal, (_e, id: unknown) => {
+    if (sampleIndex().get(String(id))) shell.showItemInFolder(String(id));
+  });
+  ipcMain.handle(CH.sampleFolderAdd, async () => {
+    if (!win) return;
+    const pick = await dialog.showOpenDialog(win, { properties: ["openDirectory"] });
+    if (!pick.canceled && pick.filePaths[0]) void addSampleFolder(pick.filePaths[0]);
+  });
+  ipcMain.handle(CH.sampleFolderRemove, (_e, dir: unknown) => void removeSampleFolder(String(dir)));
+  ipcMain.handle(CH.samplesRescan, () => void sampleIndex().refresh());
+  ipcMain.handle(CH.preview, (_e, r: PreviewRequest) => previewSample(r));
+  ipcMain.on(CH.previewStop, () => engine?.current.state === "ready" && void engine.request({ type: "previewStop" }).catch(() => {}));
+  ipcMain.on(CH.previewGain, (_e, gain: unknown) => engine?.send({ type: "previewGain", gain: Number(gain) }));
+  ipcMain.handle(CH.previewAt, async () => {
+    if (engine?.current.state !== "ready") return -1;
+    return Number((await engine.request({ type: "previewAt" }).catch(() => ({ at: -1 }) as Record<string, unknown>)).at ?? -1);
+  });
+}
+
 async function importBanks(files: string[]): Promise<string[]> {
   const done = await library!.import(files);
   if (done.length) appendLog({ type: "sounds_imported", files: done });
@@ -1319,6 +1436,21 @@ const appControl: AppControl = {
   addBanks: importBanks,
   addSkills: (files) => importSkills(files),
   addPluginFolder,
+  samples: {
+    all: async () => {
+      // The first time, the names: with many files on a slow disk the lengths take longer.
+      await Promise.race([sampleIndex().start(), new Promise((r) => setTimeout(r, 8000))]);
+      return sampleIndex().all();
+    },
+    know: async (id) => (await sampleIndex().know(id)) ?? null,
+    addFolder: (dir) => void addSampleFolder(dir),
+    removeFolder: (dir) => void removeSampleFolder(dir),
+    rescan: () => void sampleIndex().refresh(),
+    setStars: (ids) => {
+      setSampleStars(ids);
+      win?.webContents.send(CH.samplesChanged, { state: sampleIndex().state(), samples: [], all: false });
+    },
+  },
   references: () => references().state(),
   reference: async (a, client) => {
     const c = references();
@@ -1372,6 +1504,7 @@ const appControl: AppControl = {
 };
 
 function registerExport(): void {
+  registerSamples();
   ipcMain.on(CH.aiAnswer, (_e, id: unknown, answer: unknown) => {
     const a = answer as { ok?: unknown; value?: unknown; error?: unknown } | null;
     windowWaiting.get(Number(id))?.(a?.ok === true ? { ok: true, value: a.value } : { ok: false, error: String(a?.error ?? "The window could not do it") });

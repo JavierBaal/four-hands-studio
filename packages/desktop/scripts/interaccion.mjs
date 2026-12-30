@@ -2658,6 +2658,75 @@ check("«Usar otra ficha…» lists the catalog's cards and links the chosen one
   check("a click on the snowflake unfreezes it, its plugin comes back and its notes move again", !(await track(a)).frozen && (await head(0).locator(".plugb:not(.frz)").count()) === 1 && (await bar.count()) === 0);
 }
 
+// The sample browser (30/12/2026).
+{
+  const previews = () => page.evaluate(() => window.fhTest.ai.previews);
+  await page.evaluate(() => window.fhTest.actions.samples.setHow({ loop: true, withSong: true, toTempo: true, toKey: true, gain: -6 }));
+  await page.locator(".sndmode").count() || (await page.evaluate(() => window.fhTest.actions.openSounds(window.fhTest.replica.song.context.activeTrackId)));
+  if (!(await page.locator(".sndmode").count())) await page.locator(".rail button, .ptab").filter({ hasText: "Sonidos" }).first().click();
+  await settle();
+  await page.locator(".sndmode").getByText("Samples").click();
+  await settle();
+  check("samples: with no folder, it asks for one", (await page.locator(".smp.folders").count()) === 1 && /nunca cambia tus archivos/.test(await page.locator(".smp").innerText()));
+  await page.getByRole("button", { name: "Añadir carpeta…" }).click();
+  await settle();
+  const names = () => page.locator(".smprow .smpnm").allInnerTexts();
+  check("with one, its samples, only those on the screen as rows", /420 samples/.test(await page.locator(".smp").innerText()) && (await names()).length < 60, `${(await names()).length}`);
+  await page.locator(".smp input[type=search]").fill("deep kick");
+  await settle();
+  check("it searches by words", (await names()).every((n) => /^Deep Kick/.test(n)) && (await names()).length > 0, (await names()).join());
+  await page.locator(".smp input[type=search]").fill("");
+  await page.locator(".smp .sndchip").getByText("Loops", { exact: true }).click();
+  await settle();
+  const first = (await names())[0];
+  await page.locator(".smprow").first().click();
+  await page.waitForTimeout(250);
+  let p = (await previews()).at(-1);
+  check("a click plays it, at the song's tempo, in its key and in a loop", p && p.loop && p.withSong && p.bpm > 0 && p.beats > 0 && p.id.includes(first), JSON.stringify(p));
+  check("the panel under the list has its name and its waveform", (await page.locator(".smphead b").innerText()) === first && (await page.locator(".smpwave.big .past").count()) > 0);
+  await page.locator(".smpear").getByRole("switch", { name: "Al tempo de la canción" }).click();
+  await page.waitForTimeout(100);
+  p = (await previews()).at(-1);
+  check("out of tempo, it is asked for again at its own speed", p.bpm === 0, JSON.stringify(p));
+  await page.locator(".smpear").getByRole("switch", { name: "Al tempo de la canción" }).click();
+  await page.getByRole("button", { name: "Un semitono más" }).click();
+  await page.waitForTimeout(100);
+  const up = (await previews()).at(-1);
+  check("a semitone by hand is heard", up.semitones === p.semitones + 1, `${p.semitones} ${up.semitones}`);
+  const before = await song();
+  const tracksBefore = before.trackOrder.length;
+  const audioActive = before.tracks[before.context.activeTrackId]?.kind === "audio";
+  // Onto the empty part of the arrangement: a new audio track, as it was heard.
+  await page.evaluate((id) => {
+    const lanes = document.querySelector(".lanes");
+    const r = lanes.getBoundingClientRect();
+    const dataTransfer = new DataTransfer();
+    dataTransfer.setData("application/x-fourhands-sample", id);
+    const init = { bubbles: true, cancelable: true, dataTransfer, clientX: r.left + 40, clientY: r.bottom - 2 };
+    lanes.dispatchEvent(new DragEvent("dragover", init));
+    lanes.dispatchEvent(new DragEvent("drop", init));
+  }, up.id);
+  await page.waitForTimeout(200);
+  const now = await song();
+  const added = Object.values(now.parts).find((x) => !before.parts?.[x.id]);
+  check("dropped, it goes in as it was heard, in one step", !!added?.audio?.follow && added.audio.semitones === 1 && added.audio.bpm === up.bpm && now.trackOrder.length - tracksBefore <= 1, `${JSON.stringify(added)} ${audioActive}`);
+  check("and it stops sounding apart", (await previews()).at(-1) === null && (await page.locator(".smpgo .ibtn.on").count()) === 0);
+  await page.evaluate(() => window.fhTest.actions.closeMenus());
+  await page.locator(".smplist").focus();
+  const count = (await previews()).length;
+  await page.keyboard.press("ArrowDown");
+  await page.waitForTimeout(200);
+  check("the down arrow plays the next one, and moves no note", (await previews()).length === count + 1 && (await previews()).at(-1).id !== up.id && JSON.stringify((await song()).notes) === JSON.stringify(now.notes));
+  await page.locator(".smprow.on .st").click();
+  await page.locator(".smp .sndchip").getByText("Favoritos").click();
+  await settle();
+  check("the star keeps it in the favourites", (await names()).length === 1);
+  await page.locator(".smp .sndchip").getByText("Todo", { exact: true }).click();
+  await page.locator(".sndmode").getByText("Instrumentos").click();
+  await settle();
+  check("leaving the samples, silence", (await previews()).at(-1) === null);
+}
+
 // The summary at the very end, so every block above is counted.
 console.log(`${passed} passed, ${failures.length} failed`);
 for (const f of failures) console.log("FAIL", f);

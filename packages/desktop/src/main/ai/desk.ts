@@ -2836,7 +2836,7 @@ function isTransitionsSound(text: string): boolean {
   return /^(?:[^/]*\/)?\s*(?:transitions|transiciones)\s*$/i.test(text);
 }
 
-const READ_TOOLS = new Set(["get_settings", "list_effect_parameters", "get_song_overview", "get_user_context", "read_notes", "analyze", "get_changes_since", "get_history", "summarize", "list_instruments", "get_levels", "list_skills", "load_skill", "point_to"]);
+const READ_TOOLS = new Set(["find_samples", "get_settings", "list_effect_parameters", "get_song_overview", "get_user_context", "read_notes", "analyze", "get_changes_since", "get_history", "summarize", "list_instruments", "get_levels", "list_skills", "load_skill", "point_to"]);
 const NOT_READING_THE_SONG = new Set(["get_settings", "point_to", "list_skills", "load_skill"]);
 
 /** "Threshold: -24 dB" → ["Threshold", "-24 dB"]; also "Threshold = -24" and "threshold -24". */

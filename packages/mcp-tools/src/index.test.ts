@@ -3,7 +3,7 @@ import { PROMPTS, SERVER_INSTRUCTIONS, TOOLS } from "./index.js";
 
 const byName = Object.fromEntries(TOOLS.map((t) => [t.name, t]));
 
-const READ_ONLY = ["analyze_mix", "compare_reference", "list_effect_parameters", "read_automation", "get_song_overview", "get_user_context", "read_notes", "analyze", "get_changes_since", "get_history", "summarize", "list_instruments", "get_levels", "list_skills", "load_skill", "point_to", "get_settings"];
+const READ_ONLY = ["analyze_mix", "compare_reference", "list_effect_parameters", "read_automation", "get_song_overview", "get_user_context", "read_notes", "analyze", "get_changes_since", "get_history", "summarize", "list_instruments", "get_levels", "list_skills", "load_skill", "point_to", "get_settings", "find_samples"];
 const NEED_INTERVENTION = [
   "set_library_card",
   "add_effect",
@@ -45,7 +45,7 @@ const NEED_INTERVENTION = [
   "update_bus",
 ];
 /** What the app does besides the song, or as a step of its own (30/12/2026; docs/mcp.md, 7.1). */
-const OF_THE_APP = ["freeze_tracks", "undo", "resolve_proposal", "playback", "set_view", "add_files", "references", "song_file", "change_settings"];
+const OF_THE_APP = ["freeze_tracks", "undo", "resolve_proposal", "playback", "set_view", "add_files", "preview_sample", "use_sample", "references", "song_file", "change_settings"];
 
 describe("tool definitions", () => {
   it("have unique snake_case names", () => {

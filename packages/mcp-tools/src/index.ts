@@ -19,7 +19,7 @@
 import { z } from "zod";
 
 /** Bumped whenever a tool, its parameters or its meaning changes. The app refuses other bridges. */
-export const TOOLS_VERSION = 44;
+export const TOOLS_VERSION = 45;
 
 /**
  * Track colours by name (H3.2). The app's palette (desktop/src/shared/track-colors.ts) has the same
@@ -48,7 +48,8 @@ keep each note's deviation. Quantize only when the user asks or clearly wants it
 To change only the pitches of a rhythm the user drew or played, use repitch_notes.
 
 You can do whatever the user can do in the app: play and stop (playback), move their view and selection
-(set_view), undo (undo), freeze tracks (freeze_tracks), bring files in (add_files), open and save songs
+(set_view), undo (undo), freeze tracks (freeze_tracks), bring files in (add_files), look for samples in
+their folders, let them hear one and put it in the song (find_samples, preview_sample, use_sample), open and save songs
 (song_file), references (references) and settings (get_settings, change_settings). The user is working at the
 same screen: do those when they ask for them or when what they asked needs them, and say what you did.
 To show a place without moving anything, use point_to.
@@ -115,6 +116,14 @@ const BASE = z
 const TARGET_HELP = "Choose the notes with note_ids, or with range plus optional tracks.";
 const PROTECTED =
   "Notes the user changed after the revision you read are refused, and the answer says what changed: read them again first.";
+
+/** How a sample fits the song, to hear it and to put it in. */
+const sampleFit = {
+  to_tempo: z.boolean().optional().describe("A loop at the song's tempo"),
+  to_key: z.boolean().optional().describe("To the song's key, when its own is known; false for drums"),
+  count_tempo: z.enum(["half", "as_is", "double"]).optional().describe("How to count a loop's beats: a loop at 140 in a song at 70 is 'half'. The one that stretches least if omitted"),
+  semitones: z.number().int().min(-12).max(12).optional().describe("By hand, on top of the key"),
+};
 
 export const TOOLS: readonly ToolDefinition[] = [
   // -------------------------------------------------------------------------
@@ -1143,7 +1152,7 @@ export const TOOLS: readonly ToolDefinition[] = [
         .string()
         .optional()
         .describe(
-          "'instrument Violines' or 'effect x3' (its window), 'settings' or 'settings ai|sound|plugins|midi|folders|advanced', 'export', 'freeze' (freeze several), " +
+          "'instrument Violines' or 'effect x3' (its window), 'settings' or 'settings ai|sound|plugins|midi|folders|advanced', 'export', 'freeze' (freeze several), 'samples' (the sample browser), " +
             "'folder songs|exports|backups|sounds|skills' and 'song folder' (in the system's file manager), 'tool soundTest|blind|devTools' (the test windows), or 'nothing' to close the app's windows",
         ),
       reset_layout: z.boolean().optional().describe("Sizes and panels as they come"),
@@ -1161,6 +1170,51 @@ export const TOOLS: readonly ToolDefinition[] = [
       paths: z.array(z.string().max(1000)).min(1).max(50).describe("Whole paths on the user's computer"),
       track: z.string().optional().describe("An audio track for audio, a MIDI track for MIDI: id or name. New tracks if omitted"),
       at: z.string().optional().describe(`Where the first one starts (the cursor if omitted). ${POSITION_HELP}`),
+    },
+    annotations: write,
+  },
+  {
+    name: "find_samples",
+    title: "Find samples",
+    description:
+      "Looks in the user's own sample folders (Sounds › Samples), whatever the brand: loops and one-shots with their tempo, key, length and whole path. Those that go best with the song at the cursor come first: least stretching (counting half and double tempo) and least transposition. " +
+      "What is not in the file's name was worked out by listening ('~') and can be wrong. You cannot hear them: go by name, folder, tempo and key, let the user hear the candidates (preview_sample) and let them choose.",
+    inputSchema: {
+      search: z.string().max(200).optional().describe("Words of the name or its folders, all of them: 'dark pad', 'kick'. Sample packs are usually named in English"),
+      kind: z.enum(["loops", "one_shots", "favourites"]).optional(),
+      key: z.string().optional().describe("'song' (the same notes as the song's key), or a key: 'F# minor'"),
+      tempo: z.string().optional().describe("'song' (near the song's, or its half or double), or BPM: '120', '118-124'"),
+      folder: z.string().max(1000).optional().describe("One of the user's folders, by path or name"),
+      sort: z.enum(["fit", "name", "tempo"]).optional().describe("Default fit"),
+      limit: z.number().int().min(1).max(50).optional().describe("Default 15"),
+    },
+    annotations: readOnly,
+  },
+  {
+    name: "preview_sample",
+    title: "Let the user hear a sample",
+    description:
+      "Plays a sample of the user's folders for them, over the song if it is playing, at its tempo and in its key, without putting it in the song. The browser opens on it. One at a time; 'stop' ends it. What you leave out stays as the user has it. You do not hear it: ask them.",
+    inputSchema: {
+      sample: z.string().max(1000).optional().describe("Its whole path in find_samples, or its name if there is only one"),
+      stop: z.boolean().optional(),
+      loop: z.boolean().optional(),
+      with_song: z.boolean().optional().describe("Over the song, in its place of the bar; false: alone"),
+      ...sampleFit,
+    },
+    annotations: { ...readOnly, readOnlyHint: false, idempotentHint: true },
+  },
+  {
+    name: "use_sample",
+    title: "Put a sample in the song",
+    description:
+      "Puts a sample of the user's folders in the song as an audio clip, one undo step: no intervention, and end yours first. The file is copied, the user's own never changes. Unless you say otherwise it follows the song's tempo (loops) and goes to its key. " +
+      "Only what the user chose or asked you to choose.",
+    inputSchema: {
+      sample: z.string().max(1000).describe("Its whole path in find_samples, or its name if there is only one"),
+      track: z.string().optional().describe("An audio track, id or name. A new one if omitted"),
+      at: z.string().optional().describe(`Where it starts (the cursor if omitted). ${POSITION_HELP}`),
+      ...sampleFit,
     },
     annotations: write,
   },
@@ -1224,6 +1278,11 @@ export const TOOLS: readonly ToolDefinition[] = [
       opinions: z.enum(["direct", "gentle"]).optional().describe("How you give opinions"),
       writes: z.enum(["direct", "proposal"]).optional().describe("What you write: straight into the song, or as proposals the user reviews"),
       user_name: z.string().max(200).optional().describe("The artist in exported files"),
+      add_sample_folder: z.string().max(1000).optional().describe("Whole path of a folder with samples, for the sample browser; only one the user names"),
+      remove_sample_folder: z.string().max(1000).optional().describe("Out of the browser; its files are not touched"),
+      rescan_samples: z.boolean().optional().describe("true: look at the sample folders again"),
+      star_samples: z.array(z.string().max(1000)).max(100).optional().describe("Samples to make favourites, by whole path"),
+      unstar_samples: z.array(z.string().max(1000)).max(100).optional(),
     },
     annotations: destructive,
   },
@@ -1233,7 +1292,7 @@ export const TOOLS: readonly ToolDefinition[] = [
  * Tools that may take as long as the song or longer (rendering, reading a clip, looking for plugins):
  * the bridge waits 20 minutes for them instead of 5 seconds. analyze_mix, only when it renders.
  */
-export const SLOW_TOOLS: ReadonlySet<string> = new Set(["export_audio", "set_clip", "get_clip_notes", "freeze_tracks", "add_files", "references", "song_file", "change_settings", "playback", "set_view", "get_settings"]);
+export const SLOW_TOOLS: ReadonlySet<string> = new Set(["export_audio", "set_clip", "get_clip_notes", "freeze_tracks", "add_files", "references", "song_file", "change_settings", "playback", "set_view", "get_settings", "find_samples", "preview_sample", "use_sample"]);
 
 export interface PromptDefinition {
   name: string;

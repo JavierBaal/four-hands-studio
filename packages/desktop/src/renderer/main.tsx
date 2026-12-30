@@ -9,6 +9,7 @@ import { AudioLayer } from "./audio-layer.js";
 import { type Bridge, memoryBridge, windowBridge } from "./bridge.js";
 import { Ctx, activeTrack } from "./context.js";
 import { harnessAi, harnessSong } from "./harness.js";
+import { harnessSamples } from "./harness-samples.js";
 import { Replica } from "./replica.js";
 import { installTheme } from "./theme.js";
 import { ViewStore, initialView, type ViewState } from "./view.js";
@@ -37,6 +38,8 @@ async function start(): Promise<void> {
           inUserFolder: false,
         },
       ],
+      // The folder is added in the tests, as the user does.
+      samples: harnessSamples(),
       // The built-in skills, one of the user's and one of theirs that replaces a built-in one (off).
       skills: [
         ...["four-hands-basics", "feelings-to-music", "jury", "listening-review", "orchestration-register", "styles"].map((name) => ({

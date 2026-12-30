@@ -820,6 +820,61 @@ button.cfxcount { background: transparent; cursor: pointer; font-family: 'IBM Pl
 .sndmode { align-self: stretch; display: flex; }
 .sndmode .segb { flex: 1; }
 .sndfor .linkbtn { margin-left: auto; font-size: 12px; }
+/* Sonidos › Samples (30/12/2026). */
+.smp { display: flex; flex-direction: column; gap: 10px; min-height: 0; flex: 1; }
+.smp .sndby { flex-wrap: wrap; gap: 2px 8px; }
+.smp .sndby .hint { white-space: nowrap; }
+.smpsort { all: unset; cursor: pointer; font-size: 12px; color: var(--text-2); white-space: nowrap; }
+.smpsort:hover { color: var(--text); }
+.smpsort:focus-visible { outline: 2px solid var(--proposal-line); border-radius: 3px; }
+.smplist { flex: 1; min-height: 120px; overflow-y: auto; margin: 0 -6px; outline: none; }
+.smplist:focus-visible { box-shadow: inset 0 0 0 1px var(--line-on); border-radius: 6px; }
+.smpnone { padding: 0 6px; }
+.smprow { position: absolute; left: 0; right: 0; height: 48px; box-sizing: border-box; display: grid; grid-template-columns: 24px minmax(0, 1fr) 22px; gap: 8px; align-items: center; padding: 4px 6px; border-radius: 6px; cursor: default; }
+.smprow:hover { background: var(--bg-control); }
+.smprow.on { background: var(--bg-control-on); }
+.smpplay { width: 24px; height: 24px; display: grid; place-items: center; border-radius: 6px; color: var(--text-2); }
+.smprow.on .smpplay { color: var(--text); background: var(--bg-control-hover); }
+.smptext { min-width: 0; }
+.smpnm { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.smpmeta { display: flex; gap: 8px; align-items: center; font-size: 11.5px; color: var(--text-2); white-space: nowrap; margin-top: 3px; overflow: hidden; }
+.smpmeta .guess { font-style: italic; }
+.smpwave { width: 96px; height: 14px; flex: none; fill: var(--text-2); opacity: .75; }
+.smpwave.big { width: 100%; height: 44px; opacity: 1; fill: var(--line-on); }
+.smpwave .past { fill: var(--author-user); }
+.smprow .st { all: unset; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 5px; color: var(--line-on); cursor: pointer; }
+.smprow .st:hover { color: var(--text-2); }
+.smprow .st.on { color: var(--author-user); }
+.smprow .st:focus-visible { outline: 2px solid var(--proposal-line); }
+.smpear { padding: 12px 0 0; border-top: 1px solid var(--line-soft); display: flex; flex-direction: column; gap: 8px; }
+.smphead { display: flex; gap: 8px; align-items: center; }
+.smphead b { font-weight: 600; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.smpgo { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.smpgo .ibtn { min-width: 32px; height: 32px; padding: 0 6px; }
+.smpgo .tgl { height: 28px; padding: 0 8px; font-size: 12px; white-space: nowrap; }
+.smpstep button:focus-visible, .smpsw:focus-visible { outline: 2px solid var(--proposal-line); }
+.smpch { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px 8px; font-size: 12.5px; min-height: 26px; }
+.smpr, .smpch > :last-child:not(:first-child) { margin-left: auto; }
+.smpr { display: flex; align-items: center; gap: 8px; }
+.smpv { color: var(--text-2); font-family: 'IBM Plex Mono', monospace; font-size: 12px; white-space: nowrap; }
+.smpv b { color: var(--text); font-weight: 500; }
+.smpsw { all: unset; display: inline-flex; align-items: center; gap: 8px; cursor: pointer; white-space: nowrap; }
+.smpsw:disabled { cursor: default; opacity: .6; }
+.smpsw i { width: 30px; height: 17px; border-radius: 9px; background: var(--line-strong); position: relative; flex: none; }
+.smpsw i::after { content: ""; position: absolute; width: 13px; height: 13px; border-radius: 50%; top: 2px; left: 2px; background: var(--text-2); }
+.smpsw.on i { background: var(--toggle-on); box-shadow: inset 0 0 0 1px var(--line-on); }
+.smpsw.on i::after { left: 15px; background: var(--text); }
+.smpstep { display: inline-flex; align-items: center; border: 1px solid var(--line-control); border-radius: 6px; overflow: hidden; font-size: 11.5px; color: var(--text-2); }
+.smpstep button { all: unset; cursor: pointer; padding: 2px 7px; }
+.smpstep button:hover { color: var(--text); }
+.smpstep button:disabled { cursor: default; opacity: .45; }
+.smpstep .on { background: var(--bg-control-on); color: var(--text); }
+.smpstep span.on { padding: 2px 7px; min-width: 18px; text-align: center; }
+.smp.folders { overflow-y: auto; }
+.smp.folders p { margin: 0; }
+.smpfold { border: 1px solid var(--line-control); border-radius: 8px; padding: 10px 12px; display: flex; flex-direction: column; gap: 5px; }
+.smpfold b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.smp .setprog { margin-bottom: 6px; }
 /* Ventana de los efectos de Four Hands (F2.2 part C2): flotante, se arrastra por la cabecera. */
 .fxwin { position: fixed; z-index: 40; background: var(--bg-card); border: 1px solid var(--line-control); border-radius: 12px; box-shadow: 0 18px 48px rgba(0,0,0,.45); display: flex; flex-direction: column; min-width: 420px; max-width: calc(100vw - 16px); }
 .fxhead { display: flex; align-items: center; gap: 8px; padding: 8px 8px 8px 12px; border-bottom: 1px solid var(--line); cursor: grab; user-select: none; }

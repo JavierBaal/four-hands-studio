@@ -18,6 +18,7 @@ import {
   addTrack,
   addClips,
   barTicks,
+  PPQ,
   bpmAt,
   canFreeze,
   clipName,
@@ -28,8 +29,12 @@ import {
   historyLine,
   isAudioTrack,
   isTransitions,
+  keyAt,
+  keyShift,
+  keyText,
   midiFragment,
   notesInRange,
+  parseKey,
   parsePosition,
   positionText,
   resolveRange,
@@ -37,6 +42,7 @@ import {
   songEnd,
   unfreezeTracks,
 } from "@fourhands/core";
+import { type Sample, type SampleFilter, type SongPlace, type Times, type Tuning, NO_FILTER, arrivesAs, filterSamples, fitting, tonicOfKey } from "../../shared/samples.js";
 import type { AppControl, OpenAsk, SettingsChange, SettingsNow, ViewAsk, WindowAskKind, WindowAsks } from "../../shared/ai-control.js";
 import { clipArrivesWith } from "../../shared/clip-fit.js";
 import { PROTECTION_LEVELS, type ProtectionLevel } from "../../shared/engine.js";
@@ -322,10 +328,11 @@ export function appTools(kit: DeskKit): Record<string, Tool> {
       }
       case "export":
       case "freeze":
+      case "samples":
       case "nothing":
-        return { what: word!.toLowerCase() as "export" | "freeze" | "nothing" };
+        return { what: word!.toLowerCase() as "export" | "freeze" | "samples" | "nothing" };
     }
-    throw new MusicError(`'${what}' is not something to open: 'instrument <track>', 'effect <id>', 'settings [section]', 'export', 'freeze', 'folder <name>', 'song folder', 'tool <name>' or 'nothing'`);
+    throw new MusicError(`'${what}' is not something to open: 'instrument <track>', 'effect <id>', 'settings [section]', 'export', 'freeze', 'samples', 'folder <name>', 'song folder', 'tool <name>' or 'nothing'`);
   };
 
   const set_view: Tool = async (_conn, args) => {
@@ -499,6 +506,144 @@ export function appTools(kit: DeskKit): Record<string, Tool> {
     return `${out.join(". ")}. ${rev()}`;
   };
 
+  // -------------------------------------------------------------------------
+  // The sample browser (docs/architecture.md, 4.7)
+
+  const placeAt = (at: number): SongPlace => ({ bpm: bpmAt(song(), at), key: keyAt(song(), at), barBeats: barTicks(song().meter) / PPQ });
+  const round = (x: number) => Math.round(x * 100) / 100;
+  const sampleLine = (s: Sample, place: SongPlace): string => {
+    const f = fitting(s, { toTempo: true, toKey: true }, { times: null, semitones: 0 }, place);
+    const heard = (from: string | undefined) => (from === "heard" ? "~" : "");
+    return [
+      `${s.name}`,
+      s.loop ? "loop" : "one-shot",
+      s.bpm === undefined ? (s.loop ? "tempo unknown" : null) : `${heard(s.bpmFrom)}${round(s.bpm)} BPM${s.loop && f.times !== 1 ? ` (as ${round(s.bpm * f.times)})` : ""}`,
+      s.key ? `${heard(s.keyFrom)}${keyText(s.key)}${f.shift ? ` (${f.shift > 0 ? "+" : ""}${f.shift} to the song's)` : ""}` : "key unknown",
+      s.seconds === undefined ? null : `${round(s.seconds)} s`,
+      s.id,
+    ].filter(Boolean).join(" · ");
+  };
+  const allSamples = async () => {
+    const all = await app().samples.all();
+    if (!all.state.folders.length) throw new MusicError("The user has not chosen any sample folder: they do it in Sounds › Samples, or change_settings with add_sample_folder and a folder they name");
+    return all;
+  };
+  const sampleOf = async (args: Args): Promise<Sample> => {
+    const which = text(args, "sample");
+    if (!which) throw new MusicError("Say the 'sample': its whole path, or its name if there is only one");
+    const { samples } = await allSamples();
+    const found = samples.filter((s) => s.id === which);
+    const some = found.length ? found : samples.filter((s) => fold(s.name) === fold(which));
+    if (!some.length) throw new MusicError(`There is no sample '${which}' in the user's folders: find_samples looks for them`);
+    if (some.length > 1) throw new MusicError(`${some.length} samples have that name, say the path: ${some.slice(0, 5).map((s) => s.id).join(", ")}`);
+    return (await app().samples.know(some[0]!.id)) ?? some[0]!;
+  };
+  const tuningOf = (args: Args): Tuning => {
+    const count = oneOf(args, "count_tempo", ["half", "as_is", "double"] as const);
+    const semitones = args.semitones ?? 0;
+    if (typeof semitones !== "number" || !Number.isInteger(semitones) || Math.abs(semitones) > 12) throw new MusicError("semitones is a whole number from -12 to 12");
+    return { times: count ? ({ half: 0.5, as_is: 1, double: 2 } as const)[count] as Times : null, semitones };
+  };
+  /** How it goes into the song, in words. */
+  const fitText = (s: Sample, how: { toTempo: boolean; toKey: boolean }, tuning: Tuning, place: SongPlace): string => {
+    const f = fitting(s, how, tuning, place);
+    const tempo = !s.loop ? "at its own speed (one-shot)" : f.bpm === null ? `at its own speed${s.bpm === undefined ? ", its tempo is not known" : ""}` : `from ${round(f.bpm)} BPM to the song's ${round(place.bpm)}`;
+    const key = how.toKey && s.key ? `from ${keyText(s.key)} to ${keyText(place.key)}` : s.key ? `in its own key, ${keyText(s.key)}` : "its key is not known";
+    return `${tempo}; ${key}, ${f.semitones > 0 ? "+" : ""}${f.semitones} semitones`;
+  };
+
+  const find_samples: Tool = async (_conn, args) => {
+    const all = await allSamples();
+    const { state } = all;
+    const f: SampleFilter = { ...NO_FILTER, query: text(args, "search") ?? "" };
+    const kind = oneOf(args, "kind", ["loops", "one_shots", "favourites"] as const);
+    if (kind) f.kind = kind === "loops" ? "loops" : kind === "one_shots" ? "hits" : "stars";
+    const place = placeAt(song().context.cursor);
+    const key = text(args, "key");
+    let keep: (s: Sample) => boolean = () => true;
+    if (key && /^song$/i.test(key)) f.key = "song";
+    else if (key) {
+      const wanted = parseKey(key);
+      f.key = tonicOfKey(wanted);
+      keep = (s) => s.key!.mode === wanted.mode;
+    }
+    const tempo = text(args, "tempo");
+    if (tempo && /^song$/i.test(tempo)) f.tempo = "song";
+    else if (tempo) {
+      const m = /^(\d+(?:\.\d+)?)(?:\s*[-–]\s*(\d+(?:\.\d+)?))?$/.exec(tempo);
+      if (!m) throw new MusicError("tempo is 'song', or BPM: '120' or '118-124'");
+      f.tempo = m[2] ? [Number(m[1]), Number(m[2]) + 0.01] : [Number(m[1]) - 0.5, Number(m[1]) + 0.5];
+    }
+    const folder = text(args, "folder");
+    if (folder) {
+      const found = state.folders.filter((x) => fold(x.path) === fold(folder) || fold(fileName(x.path)) === fold(folder));
+      if (found.length !== 1) throw new MusicError(`The user's sample folders: ${state.folders.map((x) => x.path).join(", ")}`);
+      f.folder = found[0]!.path;
+    }
+    f.sort = oneOf(args, "sort", ["fit", "name", "tempo"] as const) ?? "fit";
+    const limit = Math.min(50, Math.max(1, Number(args.limit ?? 15) || 15));
+    const found = filterSamples(all.samples, f, new Set(state.stars), place).filter(keep);
+    const missing = state.folders.filter((x) => x.missing).map((x) => x.path);
+    return [
+      `${found.length} of ${all.samples.length} samples${found.length > limit ? `, the first ${limit}` : ""}${f.sort === "fit" ? ", those that go best with the song first" : ""}. The song at the cursor: ${round(place.bpm)} BPM, ${keyText(place.key)}. '~': worked out by listening, it can be wrong.`,
+      ...found.slice(0, limit).map((s) => `${state.stars.includes(s.id) ? "★ " : ""}${sampleLine(s, place)}`),
+      ...(state.scanning ? ["Four Hands is still reading the folders: there may be more in a moment."] : state.pending ? [`${state.pending} samples are still to be listened to: their tempo or key may be missing here.`] : []),
+      ...(missing.length ? [`Not there now (a disk not connected?): ${missing.join(", ")}`] : []),
+    ].join("\n");
+  };
+
+  const preview_sample: Tool = async (_conn, args) => {
+    if (flag(args, "stop")) {
+      await ask("sample", { stop: true });
+      return "The sample stopped.";
+    }
+    const s = await sampleOf(args);
+    const tuning = tuningOf(args);
+    const [loop, withSong, toTempo, toKey] = [flag(args, "loop"), flag(args, "with_song"), flag(args, "to_tempo"), flag(args, "to_key")];
+    const { how, problem } = await ask("sample", {
+      id: s.id,
+      tuning,
+      ...(loop === undefined ? {} : { loop }),
+      ...(withSong === undefined ? {} : { withSong }),
+      ...(toTempo === undefined ? {} : { toTempo }),
+      ...(toKey === undefined ? {} : { toKey }),
+    });
+    if (problem) throw new MusicError(`${s.name} does not sound: ${problem}`);
+    return `The user hears ${s.name}, ${how.loop ? "in a loop until it is stopped" : "once"}, ${how.withSong ? "over the song if it plays" : "without the song"}: ${fitText(s, how, tuning, placeAt(song().context.cursor))}. It is not in the song: use_sample puts it there.`;
+  };
+
+  const use_sample: Tool = async (conn, args) => {
+    const s = await sampleOf(args);
+    const tuning = tuningOf(args);
+    const how = { toTempo: flag(args, "to_tempo") ?? true, toKey: flag(args, "to_key") ?? true };
+    kit.noneOpen(conn.client, "the sample is an undo step of its own");
+    const trackText = text(args, "track");
+    const trackId = trackText ? kit.track(trackText) : null;
+    if (trackId && !isAudioTrack(song().tracks[trackId])) throw new MusicError(`${song().tracks[trackId]!.name} is not an audio track: leave 'track' out for a new one`);
+    if (!trackId && song().trackOrder.length >= kit.maxTracks) throw new MusicError(`The song has ${kit.maxTracks} tracks, the most it can have`);
+    const at = text(args, "at") ? tick(text(args, "at")!) : song().context.cursor;
+    const check = sameSong();
+    const { document } = kit.session();
+    const actor = kit.author(conn.client);
+    const [a] = await app().addAudio([s.id]);
+    check();
+    if (!a?.ok) throw new MusicError(`${s.name} could not be read: ${a?.error ?? "no answer"}`);
+    if (trackId && !song().tracks[trackId]) throw new MusicError("The user deleted that track meanwhile");
+    const place = placeAt(at);
+    const arrives = arrivesAs(s, how, tuning, place);
+    const file: ClipFile = { file: a.file, name: a.name, length: a.length, ...arrives, ...(arrives.bpmFrom === "user" ? { bpmFrom: "ai" as const } : {}) };
+    const label = kit.label("hSampleByAi", { file: a.name });
+    const said = `from ${positionText(song().meter, at)}, ${fitText(s, how, tuning, place)}`;
+    if (trackId) {
+      const [id] = document.transact({ actor, label }, (tx) => addClips(tx, trackId, at, [file]));
+      return `Clip ${id} «${song().parts![id!]!.name}» on ${song().tracks[trackId]!.name}, ${said}. Loop or trim it with move_parts and set_clip. ${rev()}`;
+    }
+    const guided = Object.values(song().tracks).some((t) => t.guide);
+    const id = document.transact({ actor, label }, (tx) => addTrack(tx, { name: clipName(a.name), kind: "audio", guide: !guided, clips: { at, files: [file] } }));
+    const clip = Object.values(song().parts ?? {}).find((p) => p.trackId === id);
+    return `New audio track ${id} "${song().tracks[id]!.name}", clip ${clip?.id}, ${said}. Loop or trim it with move_parts and set_clip. ${rev()}`;
+  };
+
   const references: Tool = async (conn, args) => {
     const action = oneOf(args, "action", ["list", "add", "choose", "remove", "default", "listen", "match"] as const) ?? "list";
     const on = flag(args, "on") ?? true;
@@ -612,9 +757,13 @@ export function appTools(kit: DeskKit): Record<string, Tool> {
     ].join("\n");
   };
 
-  const get_settings: Tool = async () => settingsText(await ask("settings", {}));
+  const get_settings: Tool = async () => {
+    const { folders, stars } = (await app().samples.all()).state;
+    return `${settingsText(await ask("settings", {}))}\nSample folders: ${folders.map((f) => `${f.path} (${f.missing ? "not there now" : f.count})`).join(", ") || "none"} · samples with a star: ${stars.length} (find_samples, kind favourites)`;
+  };
 
   const change_settings: Tool = async (_conn, args) => {
+    const done: string[] = [];
     const c: SettingsChange = {};
     const output: NonNullable<SettingsChange["output"]> = {};
     const mode = oneOf(args, "output_mode", ["shared", "fast", "exclusive"] as const);
@@ -652,9 +801,36 @@ export function appTools(kit: DeskKit): Record<string, Tool> {
     const remove = text(args, "remove_plugin_folder");
     if (remove) c.removePluginFolder = remove;
     if (flag(args, "scan_plugins")) c.scanPlugins = true;
-    const done: string[] = [];
     const add = text(args, "add_plugin_folder");
-    if (!add && !Object.keys(c).length) throw new MusicError("Say what to change: get_settings shows every setting");
+    // The sample browser's: they are the main process's, not the window's.
+    const { samples } = app();
+    const folder = text(args, "add_sample_folder");
+    if (folder) {
+      if (!absolute(folder) || !app().exists(folder, true)) throw new MusicError(`There is no folder ${folder}: give its whole path`);
+      samples.addFolder(folder);
+      done.push(`sample folder ${folder} added: Four Hands is reading it`);
+    }
+    const out = text(args, "remove_sample_folder");
+    if (out) {
+      const { folders } = (await samples.all()).state;
+      const found = folders.find((f) => fold(f.path) === fold(out));
+      if (!found) throw new MusicError(`${out} is not one of the sample folders: ${folders.map((f) => f.path).join(", ") || "there are none"}`);
+      samples.removeFolder(found.path);
+      done.push(`sample folder ${found.path} out of the browser (its files stay where they are)`);
+    }
+    if (flag(args, "rescan_samples")) {
+      samples.rescan();
+      done.push("looking at the sample folders again");
+    }
+    const [star, unstar] = [list(args, "star_samples"), list(args, "unstar_samples")];
+    if (star?.length || unstar?.length) {
+      const { samples: all, state } = await samples.all();
+      const unknown = [...(star ?? []), ...(unstar ?? [])].filter((id) => !all.some((s) => s.id === id) && !state.stars.includes(id));
+      if (unknown.length) throw new MusicError(`These are not samples, with their whole path: ${unknown.join(", ")}`);
+      samples.setStars([...new Set([...state.stars, ...(star ?? [])])].filter((id) => !unstar?.includes(id)));
+      done.push([star?.length ? `${star.length} with a star` : "", unstar?.length ? `${unstar.length} without it` : ""].filter(Boolean).join(", "));
+    }
+    if (!done.length && !add && !Object.keys(c).length) throw new MusicError("Say what to change: get_settings shows every setting");
     if (add) {
       if (!absolute(add) || !app().exists(add, true)) throw new MusicError(`There is no folder ${add}: give its whole path`);
       app().addPluginFolder(add);
@@ -668,5 +844,5 @@ export function appTools(kit: DeskKit): Record<string, Tool> {
     return text2;
   };
 
-  return { freeze_tracks, undo, resolve_proposal, playback, set_view, add_files, references, song_file, get_settings, change_settings };
+  return { freeze_tracks, undo, resolve_proposal, playback, set_view, add_files, find_samples, preview_sample, use_sample, references, song_file, get_settings, change_settings };
 }

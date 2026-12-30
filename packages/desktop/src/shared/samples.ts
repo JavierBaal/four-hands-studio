@@ -1,0 +1,224 @@
+/**
+ * The sample browser (ESTUDIO_NAVEGADOR_SAMPLES.md; docs/architecture.md, 4.7): what Four Hands knows
+ * of the files in the folders the user chose, how well each goes with the song, and how it is heard
+ * and goes in. Pure: the main process reads the folders (main/samples.ts), the window shows them.
+ */
+import { CLIP_BPM_MAX, CLIP_BPM_MIN, type ClipFile, type KeySignature, keyShift } from "@fourhands/core";
+import { type HeardNotes, fileKey, keyInName } from "./clip-key.js";
+import { tempoInName } from "./clip-fit.js";
+
+export interface Sample {
+  /** Its whole path: what tells it apart. */
+  id: string;
+  name: string;
+  /** The folder of the list it is in, and where inside it ("" at its top). */
+  folder: string;
+  dir: string;
+  /** Absent until its header is read. */
+  seconds?: number;
+  bpm?: number;
+  bpmFrom?: "name" | "heard";
+  key?: KeySignature;
+  keyFrom?: "name" | "heard";
+  /** Played once (a hit), or a loop. */
+  loop: boolean;
+  /** Its waveform, `SHAPE_POINTS` levels in base64, once it has been drawn. */
+  shape?: string;
+}
+
+export interface SampleFolder {
+  path: string;
+  count: number;
+  /** The disk is not there now: what was known of it is kept. */
+  missing?: true;
+}
+export interface SamplesState {
+  folders: SampleFolder[];
+  /** Looking for files. */
+  scanning: boolean;
+  /** Files still to be listened to, and how many there were. */
+  pending: number;
+  of: number;
+  stars: string[];
+}
+/** What changed since the last time: all of it after a scan. */
+export interface SamplesChange {
+  state: SamplesState;
+  samples: Sample[];
+  all: boolean;
+}
+
+/** What listening to a file found. */
+export interface SampleFacts {
+  seconds?: number | undefined;
+  tempo?: { bpm: number; loop: boolean } | null | undefined;
+  notes?: HeardNotes | null | undefined;
+  shape?: string | undefined;
+}
+
+export const SHAPE_POINTS = 96;
+/** A file longer than this is a recording: it is not listened to by itself. */
+export const LISTEN_MAX_SECONDS = 60;
+
+const HIT = /one[\s_-]?shots?|(?<!\p{L})(kicks?|snares?|claps?|hits?|stabs?|impacts?)(?!\p{L})/iu;
+const LOOP = /(?<!\p{L})loops?(?!\p{L})/iu;
+
+/** What a file is, from its name, where it is and what was heard in it. The name wins. */
+export function describeSample(id: string, folder: string, dir: string, name: string, facts: SampleFacts = {}): Sample {
+  const { seconds, tempo, notes, shape } = facts;
+  const named = tempoInName(name, seconds);
+  const saysLoop = LOOP.test(name) ? true : HIT.test(name) ? false : LOOP.test(dir) ? true : HIT.test(dir) ? false : undefined;
+  const loop = saysLoop ?? (named !== null ? seconds === undefined || seconds > 1 : !!tempo?.loop && (seconds ?? 0) > 1.5);
+  const key = fileKey(name, notes ?? null);
+  const bpm = named ?? (loop ? tempo?.bpm : undefined);
+  return {
+    id,
+    name,
+    folder,
+    dir,
+    loop,
+    ...(seconds === undefined ? {} : { seconds }),
+    ...(bpm === undefined ? {} : { bpm: Math.round(bpm * 100) / 100, bpmFrom: named !== null ? ("name" as const) : ("heard" as const) }),
+    ...(key ? { key: key.key, keyFrom: key.from === "name" ? ("name" as const) : ("heard" as const) } : {}),
+    ...(shape ? { shape } : {}),
+  };
+}
+
+/** Whether listening to it would say something its name does not. */
+export function worthListening(s: Sample): boolean {
+  return (s.seconds ?? 0) <= LISTEN_MAX_SECONDS && ((s.loop && s.bpm === undefined) || !keyInName(s.name));
+}
+
+/** The song where the sample would go. */
+export interface SongPlace {
+  bpm: number;
+  key: KeySignature;
+  /** Quarter notes in a bar. */
+  barBeats: number;
+}
+
+export type Times = 0.5 | 1 | 2;
+/** Counting its beats at half or double, so that it is stretched as little as it can be: 145 in a song at 72 is 72.5. */
+export function nearestTimes(bpm: number, song: number): Times {
+  const far = (t: Times) => Math.abs(Math.log2((bpm * t) / song));
+  const ok = (t: Times) => bpm * t >= CLIP_BPM_MIN && bpm * t <= CLIP_BPM_MAX;
+  return ([0.5, 2] as const).reduce<Times>((best, t) => (ok(t) && far(t) < far(best) - 0.01 ? t : best), 1);
+}
+
+/** How much has to be done to it to go with the song: 0, nothing. */
+export function fitCost(s: Sample, song: SongPlace): number {
+  const tempo = !s.loop ? 0.3 : s.bpm === undefined ? 1.5 : Math.abs(Math.log2((s.bpm * nearestTimes(s.bpm, song.bpm)) / song.bpm)) * 6;
+  const key = s.key ? Math.abs(keyShift(s.key, song.key)) / 6 : 0.4;
+  return tempo + key + (s.bpmFrom === "heard" || s.keyFrom === "heard" ? 0.05 : 0);
+}
+
+export interface SampleFilter {
+  query: string;
+  kind: "all" | "loops" | "hits" | "stars";
+  /** "song": the same seven notes as the song; a number: this tonic (0 is C). */
+  key: "song" | number | null;
+  /** "song": within 8 % of the song's (counting half and double). */
+  tempo: "song" | readonly [number, number] | null;
+  folder: string | null;
+  sort: "fit" | "name" | "tempo";
+}
+export const NO_FILTER: SampleFilter = { query: "", kind: "all", key: null, tempo: null, folder: null, sort: "fit" };
+export const TEMPO_RANGES: ReadonlyArray<readonly [number, number]> = [[0, 90], [90, 110], [110, 130], [130, 150], [150, 999]];
+
+const plain = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+export const tonicOfKey = (k: KeySignature): number => ((((k.fifths * 7) % 12) + 12) % 12 + (k.mode === "minor" ? 9 : 0)) % 12;
+
+export function filterSamples(all: readonly Sample[], f: SampleFilter, stars: ReadonlySet<string>, song: SongPlace): Sample[] {
+  const words = plain(f.query).split(/\s+/).filter(Boolean);
+  const out = all.filter((s) => {
+    if (f.kind === "loops" ? !s.loop : f.kind === "hits" ? s.loop : f.kind === "stars" && !stars.has(s.id)) return false;
+    if (f.folder !== null && s.folder !== f.folder) return false;
+    if (f.key !== null && (!s.key || (f.key === "song" ? keyShift(s.key, song.key) !== 0 : tonicOfKey(s.key) !== f.key))) return false;
+    if (f.tempo !== null) {
+      if (s.bpm === undefined) return false;
+      if (f.tempo === "song" ? Math.abs(Math.log2((s.bpm * nearestTimes(s.bpm, song.bpm)) / song.bpm)) > 0.111 : s.bpm < f.tempo[0] || s.bpm >= f.tempo[1]) return false;
+    }
+    if (!words.length) return true;
+    const text = plain(`${s.dir} ${s.name}`);
+    return words.every((w) => text.includes(w));
+  });
+  const byName = (a: Sample, b: Sample) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+  if (f.sort === "name") return out.sort(byName);
+  if (f.sort === "tempo") return out.sort((a, b) => (a.bpm ?? 1e9) - (b.bpm ?? 1e9) || byName(a, b));
+  const cost = new Map(out.map((s) => [s, fitCost(s, song)]));
+  return out.sort((a, b) => cost.get(a)! - cost.get(b)! || byName(a, b));
+}
+
+/** How the user listens to samples: kept from one to the next. */
+export interface Listening {
+  loop: boolean;
+  withSong: boolean;
+  toTempo: boolean;
+  toKey: boolean;
+  /** Decibels. */
+  gain: number;
+}
+export const LISTENING: Listening = { loop: true, withSong: true, toTempo: true, toKey: true, gain: -6 };
+/** What is chosen for one sample only. */
+export interface Tuning {
+  times: Times | null;
+  semitones: number;
+}
+export const NO_TUNING: Tuning = { times: null, semitones: 0 };
+
+/** What the engine is asked for (docs/audio-engine.md, 22). */
+export interface PreviewRequest {
+  id: string;
+  path: string;
+  bpm: number;
+  beats: number;
+  semitones: number;
+  loop: boolean;
+  withSong: boolean;
+  songBpm: number;
+  /** Linear. */
+  gain: number;
+}
+
+/** A loop's length in beats: whole bars, or whole beats if the file is that; with a tail, the bars it fills. */
+export function loopBeats(seconds: number, bpm: number, barBeats: number): number {
+  const beats = (seconds * bpm) / 60;
+  const whole = Math.round(beats);
+  if (whole >= 1 && Math.abs(beats - whole) < 0.12) return whole;
+  return barsFor(beats, barBeats);
+}
+const barsFor = (beats: number, barBeats: number) => Math.max(1, Math.ceil(beats / barBeats - 0.02)) * barBeats;
+
+export interface Fitting {
+  /** The tempo it is taken at (halved or doubled); null: at its own speed. */
+  bpm: number | null;
+  times: Times;
+  /** Semitones to the song's key, without the ones by hand. */
+  shift: number;
+  semitones: number;
+}
+export function fitting(s: Sample, how: Pick<Listening, "toTempo" | "toKey">, tuning: Tuning, song: SongPlace): Fitting {
+  const times = s.bpm === undefined ? 1 : (tuning.times ?? nearestTimes(s.bpm, song.bpm));
+  const bpm = how.toTempo && s.loop && s.bpm !== undefined ? s.bpm * times : null;
+  const shift = how.toKey && s.key ? keyShift(s.key, song.key) : 0;
+  return { bpm, times, shift, semitones: shift + tuning.semitones };
+}
+
+export function previewOf(s: Sample, how: Listening, tuning: Tuning, song: SongPlace): PreviewRequest {
+  const f = fitting(s, how, tuning, song);
+  const seconds = s.seconds ?? 0;
+  // At its own speed a loop keeps no bar; a hit repeats at the bar.
+  const beats = !how.loop || !seconds ? 0 : f.bpm !== null ? loopBeats(seconds, f.bpm, song.barBeats) : s.loop ? 0 : barsFor((seconds * song.bpm) / 60, song.barBeats);
+  return { id: s.id, path: s.id, bpm: f.bpm ?? 0, beats, semitones: f.semitones, loop: how.loop, withSong: how.withSong, songBpm: song.bpm, gain: Math.pow(10, how.gain / 20) };
+}
+
+/** What its clip is written with, so that it sounds in the song as it was heard. */
+export function arrivesAs(s: Sample, how: Pick<Listening, "toTempo" | "toKey">, tuning: Tuning, song: SongPlace): Pick<ClipFile, "bpm" | "bpmFrom" | "follow" | "key" | "keyFrom" | "toKey" | "semitones"> {
+  const f = fitting(s, how, tuning, song);
+  const bpm = s.bpm === undefined ? undefined : s.bpm * f.times;
+  return {
+    ...(bpm === undefined || (!s.loop && s.bpmFrom === "heard") ? {} : { bpm, bpmFrom: f.times === 1 ? s.bpmFrom! : ("user" as const), ...(f.bpm === null ? {} : { follow: true }) }),
+    ...(s.key ? { key: s.key, keyFrom: s.keyFrom!, ...(how.toKey ? { toKey: true } : {}) } : {}),
+    ...(tuning.semitones ? { semitones: tuning.semitones } : {}),
+  };
+}

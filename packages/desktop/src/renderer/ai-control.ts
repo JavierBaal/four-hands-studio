@@ -80,6 +80,7 @@ async function changeView(p: WindowParts, a: ViewAsk): Promise<{ problem?: strin
   const { audio, actions, view, bridge } = p;
   const next: Partial<ViewState> = {};
   if (a.resetLayout) Object.assign(next, { ...LAYOUT_DEFAULTS, arrZoom: null, panelPeek: false });
+  if (a.open?.what === "samples") a = { ...a, side: "sounds" };
   if (a.main) next.bottom = a.main === "console" ? "mix" : "editor";
   if (a.console === "wide" || a.console === "narrow") next.mixNarrow = a.console === "narrow";
   else if (a.console) next.mixMax = a.console === "full";
@@ -115,6 +116,9 @@ async function changeView(p: WindowParts, a: ViewAsk): Promise<{ problem?: strin
     }
     case "settings":
       actions.openSettings(open.section as SettingsSection);
+      return {};
+    case "samples":
+      actions.setSoundsMode("samples");
       return {};
     case "export":
       actions.openExport(true);
@@ -297,6 +301,25 @@ const HANDLERS: Handlers = {
   playback,
   view: changeView,
   settings,
+  sample: async ({ actions, view }, ask) => {
+    const { samples } = actions;
+    if ("stop" in ask) {
+      if (samples.heard) samples.stop();
+      return { how: samples.how };
+    }
+    const { id, tuning, ...how } = ask;
+    // On their screen, with its row and its waveform: they can go on from there.
+    actions.setSoundsMode("samples");
+    view.set({ panelOpen: true, compactPanel: true, panelPeek: false, panelTab: "sounds" });
+    samples.open();
+    samples.edit(false);
+    samples.setHow(how);
+    await samples.play(id, tuning);
+    // Until it sounds, or says why not.
+    for (let i = 0; i < 100 && samples.heard?.id === id && samples.heard.loading; i++) await new Promise((r) => setTimeout(r, 100));
+    const sounds = samples.heard?.id === id && !samples.heard.loading;
+    return { how: samples.how, ...(sounds ? {} : { problem: samples.problem ?? "It does not sound yet" }) };
+  },
   change,
   refresh: async ({ audio, actions }) => {
     await audio.refreshBanks();

@@ -122,7 +122,7 @@ export const ACTIONS: Record<Action | MenuAction, Cover> = {
 };
 
 /** The window's doors to the main process that change something of the user's or open something. */
-type Doors = Extract<keyof Bridge, `${"set" | "add" | "remove" | "open" | "import" | "pick" | "download" | "export" | "reveal" | "save" | "connect" | "close" | "cancel" | "freeze" | "reference"}${string}`>;
+type Doors = Extract<keyof Bridge, `${"set" | "add" | "remove" | "open" | "import" | "pick" | "download" | "export" | "reveal" | "save" | "connect" | "close" | "cancel" | "freeze" | "reference" | "rescan"}${string}` | "samples" | "preview">;
 const PLUMBING = { no: "part of another door: how the window does it, not something the user does" };
 export const DOORS: Record<Doors, Cover> = {
   openSoundsFolder: "set_view",
@@ -164,6 +164,13 @@ export const DOORS: Record<Doors, Cover> = {
   freeze: "freeze_tracks",
   freezeCancel: "freeze_tracks",
   setUserName: "change_settings",
+  addSampleFolder: "change_settings",
+  removeSampleFolder: "change_settings",
+  rescanSamples: "change_settings",
+  setSampleStars: "change_settings",
+  revealSample: { no: "find_samples says the whole path" },
+  samples: "find_samples",
+  preview: "preview_sample",
 };
 
 /** What the main process's own menus do (main.ts, buildMenu), by the text's key. */

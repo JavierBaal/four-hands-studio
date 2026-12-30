@@ -6,6 +6,7 @@
 import type { FreezeSpec } from "@fourhands/core";
 import type { OutputMode, OutputsInfo, PluginFolders, ProtectionLevel } from "./engine.js";
 import type { AddedAudio, AiApply, AiTone, FileState, Folders, SkillCardInfo, SkillImportResult } from "./protocol.js";
+import type { Listening, Sample, SamplesChange, Tuning } from "./samples.js";
 import type { ReferencesWindowState } from "./references.js";
 
 /** The settings' changes; only what is there changes. */
@@ -90,7 +91,10 @@ export type OpenAsk =
   | { what: "settings"; section: string }
   | { what: "folder"; folder: string }
   | { what: "tool"; tool: string }
-  | { what: "export" | "freeze" | "nothing" };
+  | { what: "export" | "freeze" | "samples" | "nothing" };
+
+/** Hearing a sample in the browser, on their screen; what is absent stays as the user has it. */
+export type SampleAsk = { stop: true } | ({ id: string; tuning: Tuning } & Partial<Listening>);
 
 /** What the main process asks the window, and the type of each answer. */
 export interface WindowAsks {
@@ -101,6 +105,7 @@ export interface WindowAsks {
   settings: { ask: Record<string, never>; answer: SettingsNow };
   /** What each change did, a line each. */
   change: { ask: SettingsChange; answer: { done: string[]; problems: string[] } };
+  sample: { ask: SampleAsk; answer: { how: Listening; problem?: string } };
   /** The app's folders or lists changed from outside the window: it reads them again. */
   refresh: { ask: Record<string, never>; answer: Record<string, never> };
 }
@@ -123,6 +128,15 @@ export interface AppControl {
   addBanks(paths: string[]): Promise<string[]>;
   addSkills(paths: string[]): SkillImportResult;
   addPluginFolder(dir: string): void;
+  samples: {
+    /** Every sample, with the folders read (the first time it waits for it). */
+    all(): Promise<SamplesChange>;
+    know(id: string): Promise<Sample | null>;
+    addFolder(dir: string): void;
+    removeFolder(dir: string): void;
+    rescan(): void;
+    setStars(ids: string[]): void;
+  };
   references(): ReferencesWindowState;
   /** `by`: who the song's history says did it. */
   reference(ask: ReferenceAsk, client: string): Promise<{ ok: boolean; error?: string; id?: string }>;

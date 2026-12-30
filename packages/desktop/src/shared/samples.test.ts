@@ -1,0 +1,75 @@
+import { describe, expect, it } from "vitest";
+import { LISTENING, NO_FILTER, NO_TUNING, type Sample, type SongPlace, arrivesAs, describeSample, filterSamples, fitCost, loopBeats, nearestTimes, previewOf, worthListening } from "./samples.js";
+
+const SONG: SongPlace = { bpm: 72, key: { fifths: 0, mode: "minor" }, barBeats: 4 };
+const made = (name: string, dir = "", facts = {}) => describeSample(`/s/${dir}/${name}.wav`, "/s", dir, name, facts);
+
+describe("what a sample is", () => {
+  it("reads its tempo, key and kind from the name and the folders", () => {
+    expect(made("PV_145_drum_loop_dark_Fmin", "", { seconds: 6.62 })).toMatchObject({ loop: true, bpm: 145, bpmFrom: "name", keyFrom: "name", key: { mode: "minor" } });
+    expect(made("Kick 07", "Drums/One Shots", { seconds: 0.4 })).toMatchObject({ loop: false });
+    expect(made("Texture 3", "Loops", { seconds: 8, tempo: { bpm: 120.004, loop: true } })).toMatchObject({ loop: true, bpm: 120, bpmFrom: "heard" });
+    expect(made("Hit", "One Shots", { seconds: 2, tempo: { bpm: 90, loop: true } }).bpm).toBeUndefined();
+  });
+
+  it("listens only to what the name does not say, and never to a whole recording", () => {
+    expect(worthListening(made("Loop_120_Am", "", { seconds: 8 }))).toBe(false);
+    expect(worthListening(made("Loop_120", "", { seconds: 8 }))).toBe(true);
+    expect(worthListening(made("Concert", "", { seconds: 3600 }))).toBe(false);
+  });
+});
+
+describe("how well it goes with the song", () => {
+  it("counts its tempo at half or double when that stretches less", () => {
+    expect(nearestTimes(145, 72)).toBe(0.5);
+    expect(nearestTimes(60, 72)).toBe(1);
+    expect(nearestTimes(36, 72)).toBe(2);
+  });
+
+  it("puts first what is stretched and transposed least", () => {
+    const near = made("a_loop_145_Cmin", "", { seconds: 6.6 });
+    const far = made("b_loop_100_Cmin", "", { seconds: 9.6 });
+    const moved = made("c_loop_144_F#min", "", { seconds: 6.6 });
+    expect(fitCost(near, { ...SONG, key: near.key! })).toBeLessThan(fitCost(far, { ...SONG, key: near.key! }));
+    expect(filterSamples([far, moved, near], NO_FILTER, new Set(), { ...SONG, key: near.key! })[0]).toBe(near);
+  });
+
+  it("filters by words, kind, key, tempo and star", () => {
+    const list = [made("Dark Pad 72 Am loop", "Ambient", { seconds: 40 / 3 }), made("Bright Kick", "One Shots"), made("Guitarra 110 Em loop", "", { seconds: 960 / 110 })];
+    const of = (f: object) => filterSamples(list, { ...NO_FILTER, sort: "name", ...f }, new Set([list[1]!.id]), SONG).map((s) => s.name);
+    expect(of({ query: "ambient DARK" })).toEqual(["Dark Pad 72 Am loop"]);
+    expect(of({ kind: "hits" })).toEqual(["Bright Kick"]);
+    expect(of({ kind: "stars" })).toEqual(["Bright Kick"]);
+    expect(of({ key: "song" })).toEqual(["Dark Pad 72 Am loop"]);
+    expect(of({ key: 4 })).toEqual(["Guitarra 110 Em loop"]);
+    expect(of({ tempo: "song" })).toEqual(["Dark Pad 72 Am loop"]);
+    expect(of({ tempo: [110, 130] })).toEqual(["Guitarra 110 Em loop"]);
+  });
+});
+
+describe("heard as it will be in the song", () => {
+  const loop: Sample = { ...made("Loop_144_Em_loop", "", { seconds: (16 * 60) / 144 }) };
+
+  it("gives the clip the same tempo and semitones the user heard", () => {
+    const heard = previewOf(loop, LISTENING, { times: null, semitones: 2 }, SONG);
+    expect(heard).toMatchObject({ bpm: 72, beats: 8, songBpm: 72 });
+    const clip = arrivesAs(loop, LISTENING, { times: null, semitones: 2 }, SONG);
+    expect(clip).toMatchObject({ bpm: 72, follow: true, toKey: true, semitones: 2 });
+    expect(heard.semitones).toBe(5 + 2);
+  });
+
+  it("leaves it alone when the user says so", () => {
+    const how = { ...LISTENING, toTempo: false, toKey: false };
+    expect(previewOf(loop, how, NO_TUNING, SONG)).toMatchObject({ bpm: 0, beats: 0, semitones: 0 });
+    const clip = arrivesAs(loop, how, NO_TUNING, SONG);
+    expect(clip.follow).toBeUndefined();
+    expect(clip.toKey).toBeUndefined();
+    expect(clip.bpm).toBe(72);
+  });
+
+  it("repeats a hit at the bar, and a loop with a tail in whole bars", () => {
+    expect(previewOf(made("Kick", "One Shots", { seconds: 0.5 }), LISTENING, NO_TUNING, SONG)).toMatchObject({ bpm: 0, beats: 4 });
+    expect(loopBeats(8.4, 120, 4)).toBe(20);
+    expect(loopBeats(8, 120, 4)).toBe(16);
+  });
+});

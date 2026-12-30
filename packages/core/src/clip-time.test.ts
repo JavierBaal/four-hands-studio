@@ -150,6 +150,17 @@ describe("clips moved to the song's key (ESTUDIO_PISTAS_AUDIO.md, 7, decision 9,
     for (let a = -7; a <= 7; a++) for (let b = -7; b <= 7; b++) expect(Math.abs(keyShift(major(a), minor(b)))).toBeLessThanOrEqual(6);
   });
 
+  it("a sample can come in already fitted to the song's key and moved by hand, in the same step", () => {
+    const { doc, track } = setup();
+    edit(doc, (tx) => setSongProperties(tx, { key: minor(0) }));
+    const [id] = edit<string[]>(doc, (tx) => addClips(tx, track, 0, [{ ...LOOP, follow: true, key: minor(2), keyFrom: "name", toKey: true, semitones: 1 }]));
+    const clip = doc.song.parts![id!]!;
+    expect(clip.audio).toMatchObject({ follow: true, toKey: true, semitones: 1 });
+    expect(clipShift(doc.song, clip)).toBe(keyShift(minor(2), minor(0)) + 1);
+    expect(() => edit(doc, (tx) => addClips(tx, track, 8 * BAR, [{ ...LOOP, toKey: true }]))).toThrow(/own key/);
+    expect(() => edit(doc, (tx) => addClips(tx, track, 8 * BAR, [{ ...LOOP, semitones: 40 }]))).toThrow(/semitones/);
+  });
+
   it("goes to the key where the clip starts, plus the semitones by hand, and says who set its key", () => {
     const { doc, track } = setup();
     edit(doc, (tx) => setSongProperties(tx, { key: minor(0) }));

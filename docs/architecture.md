@@ -176,6 +176,17 @@ Audio tracks hold audio files to compose over: a voice, a loop, the stems of a g
   - **One change on purpose:** dettato loses the notes that were already sounding when the recording starts; here they start with it, because a clip is often cut in the middle of a chord.
   - **Tests:** `instrument.test.ts` without networks; `instrument-e2e.test.ts` stage by stage and from the WAV against dettato's own program, with recordings that are not in the repository (its header says how).
 
+### 4.7 The sample browser
+
+The user's sample folders, whatever their brand, in Sounds › Samples (`ESTUDIO_NAVEGADOR_SAMPLES.md`; sketch approved by Fran on 30/12/2026). Nothing of this is in the song until a sample goes in, and then it is an ordinary audio clip (4.5).
+
+- **The folders are read, never written** (`main/samples.ts`, `SampleIndex`): every audio file in them and in the folders inside. First the names, then the lengths from the WAV headers, and what the name does not say (tempo, key) is listened to in the background, one file at a time, on a thread of its own (`main/samples-worker.ts`) that rests while the song plays or is exported. The files on the screen go first; their waveform is drawn then. Recordings over a minute are not listened to by themselves. What was found is kept in `samples.json` of the app's data, by path, size and date: it is done once. A disk that is not there keeps what was known of it.
+- **What a sample is** (`shared/samples.ts`, pure): loop or one-shot by its name, its folder or how it sounds; tempo and key by the rules of 4.5, the name first. What was heard is marked «~».
+- **"Best fit" first** (`fitCost`): the least stretching, counting its tempo at half or double (`nearestTimes`), and the least transposition (`keyShift`). While the background listening goes on, rows do not change places under the mouse.
+- **It is heard as it will go in.** `previewOf` (the engine's request; [audio-engine.md](audio-engine.md), 22) and `arrivesAs` (the clip) come from the same `fitting`, so tempo and semitones are the same in both. The preview stretches in real time with Rubber Band's quality for playing; the clip uses the copy made at leisure (4.5).
+- **Going in** is the way of any audio file (`dropAudio`): copied by content to the audio folder, one undo step, on the audio track it was let go of or on a new one.
+- **The AI** has `find_samples`, `preview_sample` and `use_sample`, and the folders and stars in `change_settings` ([mcp.md](mcp.md), 7.1).
+
 ## 5. The command layer
 
 ### 5.1 Commands and transactions
