@@ -326,6 +326,7 @@ void Engine::prepare (double rate, int block)
             referencePlay = resampleReference (*referenceSource, rate);
         referencePos = 0;
     }
+    samplePreview.prepare (rate);
     ensureAnalysisTaps();
     // Plugins are prepared out of the lock: Kontakt takes its time, and the audio is stopped anyway.
     for (auto* p : plugins)
@@ -923,9 +924,27 @@ void Engine::process (float* const* outputs, int numOutputs, int numSamples)
     // A/B with the reference: what is heard changes, never what is measured or exported.
     if (referenceOn.load() && ! exportActive.load())
         playReference (outputs, numOutputs, numSamples);
+    if (! exportActive.load())
+        playPreview (outputs, numOutputs, numSamples);
     if (! lanes.empty())
         pruneLanes (end - lineReach());
     position.store (end);
+}
+
+void Engine::playPreview (float* const* outputs, int numOutputs, int numSamples)
+{
+    // What leaves the master now left the instruments a while ago: the plugins' whole latency.
+    const auto& info = transport.info;
+    Preview::Song song;
+    song.playing = info.getIsPlaying();
+    song.bpm = juce::jmax (1.0, info.getBpm().orFallback (120.0));
+    song.beat = info.getPpqPosition().orFallback (0.0) - (double) pluginLatency() / sampleRate * song.bpm / 60.0;
+    if (const auto meter = info.getTimeSignature())
+        song.barLength = meter->numerator * 4.0 / juce::jmax (1, meter->denominator);
+    song.bar = info.getPpqPositionOfLastBarStart().orFallback (0.0);
+    while (song.beat < song.bar)
+        song.bar -= song.barLength;
+    samplePreview.render (outputs, numOutputs, numSamples, song);
 }
 
 void Engine::setReference (std::unique_ptr<ReferenceAudio> reference)

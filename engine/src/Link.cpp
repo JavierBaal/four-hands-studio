@@ -143,6 +143,10 @@ Link::Link (Engine& e, juce::String token, juce::File cache) : engine (e), expec
         notify (obj ({ { "type", "playhead" }, { "id", id }, { "t", t }, { "ended", ended }, { "quiet", engine.quietSeconds() }, { "wall", juce::Time::getMillisecondCounterHiRes() },
                        { "epoch", (double) juce::Time::currentTimeMillis() } }));
     };
+    engine.preview().onReady = [this] (const Preview::Said& said) {
+        notify (obj ({ { "type", "event" }, { "event", "previewReady" }, { "id", said.id }, { "ok", said.error.isEmpty() }, { "error", said.error }, { "seconds", said.seconds },
+                       { "ms", std::round (said.ms) } }));
+    };
     sequencer.start();
     engine.stripInfo.act = [this] (const juce::String& action, const juce::String& who, int index, const juce::String& name) {
         notify (obj ({ { "type", "event" }, { "event", "strip" }, { "action", action }, { "who", who }, { "index", index }, { "name", name } }));
@@ -155,6 +159,7 @@ Link::Link (Engine& e, juce::String token, juce::File cache) : engine (e), expec
 Link::~Link()
 {
     sequencer.shutdown();
+    engine.preview().close();
     engine.stripInfo.act = nullptr;
     engine.cancelExport();
     exporter.removeAllJobs (true, 30000);
@@ -280,7 +285,7 @@ juce::var Link::handle (const juce::var& m, Connection& from)
                       // P1 (12/12/2026): it plays the song by itself ("play", "planUpdate", "playStop").
                       { "sequencer", true }, { "audioThreads", engine.audioWorkerCount() + 1 },
                       { "cores", juce::SystemStats::getNumPhysicalCpus() }, { "protection", true },
-                      { "pluginLatency", engine.pluginLatencySeconds() }, { "outputs", true }, { "stretch", true },
+                      { "pluginLatency", engine.pluginLatencySeconds() }, { "outputs", true }, { "stretch", true }, { "preview", true },
                       // FX2: it has the transitions instrument ("load" with "fourhands:transitions").
                       { "transitions", true },
                       // 30/12/2026: a strip over the plugin windows that automates the last control moved ("strips").
@@ -731,6 +736,42 @@ juce::var Link::handle (const juce::var& m, Connection& from)
         sequencer.clipsChanged (slot);
         return obj ({ { "type", "clipsSet" }, { "slot", slot }, { "missing", missing } });
     }
+
+    // A sample heard before it goes into the song (docs/audio-engine.md, 22). "preview" { id, path,
+    // bpm, beats, semitones, loop, withSong, atBar, songBpm }; event "previewReady" { id, ok, error,
+    // seconds, ms } as soon as it can be heard. "previewStop"; "previewGain" { gain } (linear); "previewAt" answers where
+    // it is (0 to 1; -1: nothing sounds).
+    if (type == "preview")
+    {
+        Preview::Request r;
+        r.id = m["id"].toString();
+        if (! juce::File::isAbsolutePath (m["path"].toString()))
+            return error (type, "A full path is needed");
+        r.file = juce::File (m["path"].toString());
+        r.bpm = juce::jlimit (0.0, 1000.0, (double) m["bpm"]);
+        r.beats = juce::jlimit (0.0, 4096.0, (double) m["beats"]);
+        r.semitones = juce::jlimit (-24.0, 24.0, (double) m["semitones"]);
+        r.loop = m["loop"];
+        r.withSong = m.getProperty ("withSong", true);
+        r.atBar = m["atBar"];
+        r.songBpm = juce::jlimit (10.0, 1000.0, (double) m.getProperty ("songBpm", 120.0));
+        if (m.hasProperty ("gain"))
+            engine.preview().setGain ((float) (double) m["gain"]);
+        engine.preview().play (r);
+        return obj ({ { "type", "previewLoading" }, { "id", r.id } });
+    }
+    if (type == "previewStop")
+    {
+        engine.preview().stop();
+        return obj ({ { "type", "previewStopped" } });
+    }
+    if (type == "previewGain")
+    {
+        engine.preview().setGain ((float) (double) m.getProperty ("gain", 1.0));
+        return {};
+    }
+    if (type == "previewAt")
+        return obj ({ { "type", "previewAt" }, { "at", engine.preview().position() } });
 
     if (type == "referenceListen")
     {

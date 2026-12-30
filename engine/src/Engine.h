@@ -11,6 +11,7 @@
 #include <map>
 
 #include "Analyzer.h"
+#include "Preview.h"
 #include "Reference.h"
 #include "Effects.h"
 #include "GsEffects.h"
@@ -354,6 +355,9 @@ public:
     void listenToReference (bool on, float gain);
     bool hasReference() const;
 
+    /** A sample of the user's folders, over the mix: never measured, frozen nor exported. */
+    Preview& preview() { return samplePreview; }
+
     /**
      * One stem (docs/audio-engine.md, 10.1): a track after its fader, a bus after its fader, or what the
      * built-in sounds add to the master on their own (their SoundFont reverb and chorus). Every stem is
@@ -639,6 +643,9 @@ private:
     std::vector<Meter> busMeters = std::vector<Meter> ((size_t) kBuses);
     juce::AudioBuffer<float> busBuffers, masterIn, edgeBuffer;
 
+    // A sample heard before it goes into the song (docs/audio-engine.md, 22).
+    Preview samplePreview;
+    void playPreview (float* const* outputs, int numOutputs, int numSamples);
     // The reference track (F2.4, second part; docs/audio-engine.md, 10.3): played instead of the
     // mix while the user listens to it, at its own position, which moves only while the song plays.
     juce::SpinLock referenceLock;
