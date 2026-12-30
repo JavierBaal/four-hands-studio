@@ -26,6 +26,6 @@ export function harnessSamples(count = 420): Sample[] {
     const name = hit ? `${HITS[(i >> 2) % HITS.length]} ${String(i).padStart(3, "0")}` : `${LOOPS[i % LOOPS.length]} ${said ? `${bpm}bpm ${KEYS[i % KEYS.length]}` : String(i).padStart(3, "0")}`;
     const dir = hit ? "One Shots" : "Loops";
     const seconds = hit ? 1.4 : (60 / bpm) * 16;
-    return describeSample(`${FOLDER}\\${dir}\\${name} ${i}.wav`, FOLDER, dir, name, { seconds, shape: shape(i + 1, hit), ...(said || hit ? {} : { tempo: { bpm, loop: true } }) });
+    return describeSample(`${FOLDER}\\${dir}\\${name} ${i}.wav`, FOLDER, dir, name, { seconds, shape: shape(i + 1, hit), ...(said || hit ? {} : { tempo: { bpm, loop: true } }) }, said && !hit ? { loop: true, bpm, tags: ["cinematic", ...(i % 3 ? ["strings"] : ["pads"]), ...(i % 2 ? ["dark"] : [])] } : undefined);
   });
 }

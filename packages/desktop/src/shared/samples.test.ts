@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { LISTENING, NO_FILTER, NO_TUNING, type Sample, type SongPlace, arrivesAs, describeSample, filterSamples, fitCost, loopBeats, nearestTimes, previewOf, worthListening } from "./samples.js";
+import { LISTENING, NO_FILTER, NO_TUNING, type Sample, type SongPlace, arrivesAs, describeSample, filterSamples, fitCost, loopBeats, nearestTimes, previewOf, tagChoices, worthListening } from "./samples.js";
 
 const SONG: SongPlace = { bpm: 72, key: { fifths: 0, mode: "minor" }, barBeats: 4 };
 const made = (name: string, dir = "", facts = {}) => describeSample(`/s/${dir}/${name}.wav`, "/s", dir, name, facts);
@@ -69,6 +69,18 @@ describe("how well it goes with the song", () => {
     expect(of({ key: 4 })).toEqual(["Guitarra 110 Em loop"]);
     expect(of({ tempo: "song" })).toEqual(["Dark Pad 72 Am loop"]);
     expect(of({ tempo: [110, 130] })).toEqual(["Guitarra 110 Em loop"]);
+  });
+});
+
+describe("tags", () => {
+  const with_ = (name: string, ...tags: string[]) => describeSample(name, "/s", "", name, { seconds: 8 }, { loop: true, tags });
+  const list = [with_("a", "cinematic", "strings", "cello"), with_("b", "cinematic", "strings"), with_("c", "cinematic", "fx"), with_("d", "house")];
+
+  it("keeps the samples that carry them all, and says what is left to choose", () => {
+    const f = { ...NO_FILTER, sort: "name" as const, tags: ["cinematic", "strings"] };
+    expect(filterSamples(list, f, new Set(), SONG).map((s) => s.name)).toEqual(["a", "b"]);
+    expect(tagChoices(list, f, new Set(), SONG)).toEqual([{ tag: "cinematic", count: 3, on: true }, { tag: "strings", count: 2, on: true }, { tag: "cello", count: 1, on: false }]);
+    expect(tagChoices(list, NO_FILTER, new Set(), SONG)[0]).toEqual({ tag: "cinematic", count: 3, on: false });
   });
 });
 

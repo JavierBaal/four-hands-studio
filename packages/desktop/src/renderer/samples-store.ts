@@ -3,7 +3,7 @@
  * sample being heard. The song's own part (dropping one into it) is in song-actions.ts.
  */
 import { type Song, barTicks, bpmAt, keyAt, PPQ } from "@fourhands/core";
-import { LISTENING, type Listening, NO_FILTER, NO_TUNING, type PreviewRequest, type Sample, type SampleFilter, type SamplesChange, type SamplesState, type SongPlace, type Tuning, filterSamples, previewOf } from "../shared/samples.js";
+import { LISTENING, type Listening, NO_FILTER, NO_TUNING, type PreviewRequest, type Sample, type SampleFilter, type SamplesChange, type SamplesState, type SongPlace, type Tuning, filterSamples, previewOf, tagChoices } from "../shared/samples.js";
 import type { Bridge } from "./bridge.js";
 
 const LISTENING_KEY = "fh.samples";
@@ -91,6 +91,25 @@ export class SamplesStore {
     const key = JSON.stringify([this.samplesVersion, this.filter, this.filter.kind === "stars" ? this.state.stars : 0, place]);
     if (this.filtered?.key !== key) this.filtered = { key, list: filterSamples([...this.samples.values()], this.filter, new Set(this.state.stars), place) };
     return this.filtered.list;
+  }
+
+  /** Whether any sample carries tags: without them there is no filter to show. */
+  get tagged(): boolean {
+    if (this.taggedAt !== this.samplesVersion) {
+      this.taggedAt = this.samplesVersion;
+      this.anyTags = [...this.samples.values()].some((s) => s.tags?.length);
+    }
+    return this.anyTags;
+  }
+  private taggedAt = -1;
+  private anyTags = false;
+
+  tagChoices(): ReturnType<typeof tagChoices> {
+    return tagChoices([...this.samples.values()], this.filter, new Set(this.state.stars), placeInSong(this.song()));
+  }
+  setTag(tag: string, on: boolean): void {
+    const { tags } = this.filter;
+    this.setFilter({ tags: on ? [...tags.filter((t) => t !== tag), tag] : tags.filter((t) => t !== tag) });
   }
 
   setHow(change: Partial<Listening>): void {

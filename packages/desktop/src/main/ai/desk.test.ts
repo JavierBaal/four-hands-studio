@@ -1953,6 +1953,9 @@ describe("the rest of the app (app-tools.ts)", () => {
       expect(await go("find_samples", { search: "kick" })).toMatch(/Deep Kick One Shot · one-shot · key unknown/);
       expect(await go("find_samples", { key: "F# minor" })).toMatch(/^1 of 3.*\nFar_loop/);
       expect(await go("find_samples", { key: "F# major" })).toMatch(/^0 of 3/);
+      list[0] = { ...list[0]!, tags: ["cinematic", "dark"] };
+      expect(await go("find_samples", { tags: ["Cinematic", "dark"] })).toMatch(/^1 of 3.*\nDark_loop.*cinematic, dark/);
+      expect(await no("find_samples", { tags: ["polka"] })).toMatch(/No sample has the tag polka\. The most used: cinematic, dark/);
       expect(await no("find_samples", { tempo: "rápido" })).toMatch(/tempo is 'song'/);
       state.folders = [];
       expect(await no("find_samples")).toMatch(/not chosen any sample folder/);

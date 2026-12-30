@@ -42,7 +42,7 @@ import {
   songEnd,
   unfreezeTracks,
 } from "@fourhands/core";
-import { type Sample, type SampleFilter, type SongPlace, type Times, type Tuning, NO_FILTER, arrivesAs, filterSamples, fitting, tonicOfKey } from "../../shared/samples.js";
+import { type Sample, type SampleFilter, type SongPlace, type Times, type Tuning, NO_FILTER, arrivesAs, filterSamples, fitting, tagChoices, tonicOfKey } from "../../shared/samples.js";
 import type { AppControl, OpenAsk, SettingsChange, SettingsNow, ViewAsk, WindowAskKind, WindowAsks } from "../../shared/ai-control.js";
 import { clipArrivesWith } from "../../shared/clip-fit.js";
 import { PROTECTION_LEVELS, type ProtectionLevel } from "../../shared/engine.js";
@@ -580,6 +580,13 @@ export function appTools(kit: DeskKit): Record<string, Tool> {
       const found = state.folders.filter((x) => fold(x.path) === fold(folder) || fold(fileName(x.path)) === fold(folder));
       if (found.length !== 1) throw new MusicError(`The user's sample folders: ${state.folders.map((x) => x.path).join(", ")}`);
       f.folder = found[0]!.path;
+    }
+    const tags = list(args, "tags");
+    if (tags?.length) {
+      const known = new Map(all.samples.flatMap((s) => (s.tags ?? []).map((x) => [fold(x), x] as const)));
+      const unknown = tags.filter((x) => !known.has(fold(x)));
+      if (unknown.length) throw new MusicError(`No sample has the tag ${unknown.join(", ")}. ${known.size ? `The most used: ${tagChoices(all.samples, NO_FILTER, new Set(), place).slice(0, 40).map((x) => x.tag).join(", ")}` : "None of the user's samples has tags"}`);
+      f.tags = tags.map((x) => known.get(fold(x))!);
     }
     f.sort = oneOf(args, "sort", ["fit", "name", "tempo"] as const) ?? "fit";
     const limit = Math.min(50, Math.max(1, Number(args.limit ?? 15) || 15));

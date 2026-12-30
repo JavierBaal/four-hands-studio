@@ -870,6 +870,20 @@ button.cfxcount { background: transparent; cursor: pointer; font-family: 'IBM Pl
 .smpstep button:disabled { cursor: default; opacity: .45; }
 .smpstep .on { background: var(--bg-control-on); color: var(--text); }
 .smpstep span.on { padding: 2px 7px; min-width: 18px; text-align: center; }
+.smp .sndby { position: relative; }
+.smptags { position: absolute; left: 0; right: 0; top: 0; z-index: 5; background: var(--bg-card); border: 1px solid var(--line-control); border-radius: 10px; box-shadow: 0 14px 36px rgba(0, 0, 0, .45); padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+.smp .smptags .hint { white-space: normal; }
+.smptaglist { max-height: 264px; overflow-y: auto; display: flex; flex-direction: column; }
+.smptag { all: unset; box-sizing: border-box; width: 100%; flex: none; display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 5px 6px; border-radius: 6px; cursor: pointer; }
+.smptag:hover { background: var(--bg-control); }
+.smptag.on { background: var(--bg-control-on); }
+.smptag:focus-visible, .smpeartags button:focus-visible { outline: 2px solid var(--proposal-line); outline-offset: -2px; }
+.smptag i { width: 14px; height: 14px; border: 1px solid var(--line-on); border-radius: 4px; display: grid; place-items: center; font-style: normal; font-size: 11px; line-height: 1; }
+.smptag .n { font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: var(--text-2); }
+.smptagsoff { font-size: 12px; align-self: center; }
+.smpeartags { display: flex; flex-wrap: wrap; gap: 0 10px; font-size: 11.5px; line-height: 1.5; max-height: 3em; overflow-y: auto; }
+.smpeartags button { all: unset; cursor: pointer; color: var(--text-2); text-decoration: underline; text-decoration-color: var(--line-on); text-underline-offset: 2px; }
+.smpeartags button:hover, .smpeartags button[aria-pressed="true"] { color: var(--text); }
 .smp.folders { overflow-y: auto; }
 .smp.folders p { margin: 0; }
 .smpfold { border: 1px solid var(--line-control); border-radius: 8px; padding: 10px 12px; display: flex; flex-direction: column; gap: 5px; }

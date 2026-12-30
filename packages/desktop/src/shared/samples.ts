@@ -160,9 +160,11 @@ export interface SampleFilter {
   /** "song": within 8 % of the song's (counting half and double). */
   tempo: "song" | readonly [number, number] | null;
   folder: string | null;
+  /** The tags they all have to carry, in the order they were chosen. */
+  tags: readonly string[];
   sort: "fit" | "name" | "tempo";
 }
-export const NO_FILTER: SampleFilter = { query: "", kind: "all", key: null, tempo: null, folder: null, sort: "fit" };
+export const NO_FILTER: SampleFilter = { query: "", kind: "all", key: null, tempo: null, folder: null, tags: [], sort: "fit" };
 export const TEMPO_RANGES: ReadonlyArray<readonly [number, number]> = [[0, 90], [90, 110], [110, 130], [130, 150], [150, 999]];
 
 const plain = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
@@ -178,6 +180,7 @@ export function filterSamples(all: readonly Sample[], f: SampleFilter, stars: Re
       if (s.bpm === undefined) return false;
       if (f.tempo === "song" ? Math.abs(Math.log2((s.bpm * nearestTimes(s.bpm, song.bpm)) / song.bpm)) > 0.111 : s.bpm < f.tempo[0] || s.bpm >= f.tempo[1]) return false;
     }
+    if (!f.tags.every((t) => s.tags?.includes(t))) return false;
     if (!words.length) return true;
     const text = plain(`${s.dir} ${s.name} ${s.tags?.join(" ") ?? ""}`);
     return words.every((w) => text.includes(w));
@@ -187,6 +190,18 @@ export function filterSamples(all: readonly Sample[], f: SampleFilter, stars: Re
   if (f.sort === "tempo") return out.sort((a, b) => (a.bpm ?? 1e9) - (b.bpm ?? 1e9) || byName(a, b));
   const cost = new Map(out.map((s) => [s, fitCost(s, song)]));
   return out.sort((a, b) => cost.get(a)! - cost.get(b)! || byName(a, b));
+}
+
+/** The tags to choose from: the chosen ones first, with what each one left; then those of the samples in sight, most used first. */
+export function tagChoices(all: readonly Sample[], f: SampleFilter, stars: ReadonlySet<string>, song: SongPlace): Array<{ tag: string; count: number; on: boolean }> {
+  let left = filterSamples(all, { ...f, tags: [], sort: "name" }, stars, song);
+  const chosen = f.tags.map((tag) => {
+    left = left.filter((s) => s.tags?.includes(tag));
+    return { tag, count: left.length, on: true };
+  });
+  const counts = new Map<string, number>();
+  for (const s of left) for (const t of s.tags ?? []) if (!f.tags.includes(t)) counts.set(t, (counts.get(t) ?? 0) + 1);
+  return [...chosen, ...[...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([tag, count]) => ({ tag, count, on: false }))];
 }
 
 /** How the user listens to samples: kept from one to the next. */

@@ -1184,6 +1184,7 @@ export const TOOLS: readonly ToolDefinition[] = [
       kind: z.enum(["loops", "one_shots", "favourites"]).optional(),
       key: z.string().optional().describe("'song' (the same notes as the song's key), or a key: 'F# minor'"),
       tempo: z.string().optional().describe("'song' (near the song's, or its half or double), or BPM: '120', '118-124'"),
+      tags: z.array(z.string().max(60)).max(10).optional().describe("Tags its library gave them, all of them, in English: 'cinematic', 'strings', 'dry'. Not every sample has them; an unknown one answers with the most used"),
       folder: z.string().max(1000).optional().describe("One of the user's folders, by path or name"),
       sort: z.enum(["fit", "name", "tempo"]).optional().describe("Default fit"),
       limit: z.number().int().min(1).max(50).optional().describe("Default 15"),

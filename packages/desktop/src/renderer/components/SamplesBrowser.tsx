@@ -101,6 +101,7 @@ function List({ lang, t, engine }: { lang: "es" | "en"; t: T; engine: string }) 
   const first = Math.max(0, Math.floor(scroll / ROW) - 3);
   const shown = list.slice(first, first + Math.ceil(height / ROW) + 6);
   // What is on the screen is listened to and drawn first.
+  const [tagging, setTagging] = useState(false);
   const missing = shown.filter((s) => !s.shape).map((s) => s.id).join("\n");
   useEffect(() => {
     if (!missing) return;
@@ -170,7 +171,26 @@ function List({ lang, t, engine }: { lang: "es" | "en"; t: T; engine: string }) 
             {f.folder === null ? t("smpFolder") : folderName(f.folder)} ▾
           </button>
         )}
+        {(store.tagged || f.tags.length > 0) && (
+          <button className={f.tags.length ? "sndchip on smptagbtn" : "sndchip smptagbtn"} aria-haspopup="dialog" aria-expanded={tagging} onClick={() => setTagging(!tagging)}>
+            {t("smpTags")}
+            {f.tags.length > 0 && ` · ${f.tags.length}`} ▾
+          </button>
+        )}
       </div>
+      {/* Not while choosing: the list would move under the mouse. */}
+      {f.tags.length > 0 && !tagging && (
+        <div className="sndfilters">
+          {f.tags.map((tag) => (
+            <button key={tag} className="sndchip on" title={t("smpTagOff", { tag })} aria-label={t("smpTagOff", { tag })} onClick={() => store.setTag(tag, false)}>
+              {tag} <span aria-hidden="true">×</span>
+            </button>
+          ))}
+          <button className="linkbtn smptagsoff" onClick={() => store.setFilter({ tags: [] })}>
+            {t("smpTagsOff")}
+          </button>
+        </div>
+      )}
       <div className="sndby">
         <span className="hint">
           {t("smpCount", { n: list.length.toLocaleString(lang === "es" ? "es-ES" : "en-GB") })} ·{" "}
@@ -181,6 +201,7 @@ function List({ lang, t, engine }: { lang: "es" | "en"; t: T; engine: string }) 
         <button className="smpsort" aria-haspopup="menu" onClick={(e) => menu(e, (["fit", "name", "tempo"] as const).map((s) => pick(sorts[s], { sort: s }, f.sort === s)))}>
           {sorts[f.sort]} ▾
         </button>
+        {tagging && <Tags close={() => setTagging(false)} />}
       </div>
       <div
         className="smplist"
@@ -261,6 +282,47 @@ function List({ lang, t, engine }: { lang: "es" | "en"; t: T; engine: string }) 
   );
 }
 
+/** The tags to filter by, over the list: they come from the library's own app. */
+function Tags({ close }: { close: () => void }) {
+  const { t, lang } = useApp();
+  const store = useActions().samples;
+  const [query, setQuery] = useState("");
+  const box = useRef<HTMLDivElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    input.current?.focus();
+    const outside = (e: PointerEvent) => {
+      const at = e.target as Element;
+      // Its own button closes it by itself.
+      if (!box.current?.contains(at) && !at.closest(".smptagbtn")) close();
+    };
+    window.addEventListener("pointerdown", outside, true);
+    return () => window.removeEventListener("pointerdown", outside, true);
+  }, []);
+  const all = store.tagChoices();
+  const q = query.trim().toLowerCase();
+  const some = q ? all.filter((x) => x.tag.toLowerCase().includes(q)) : all;
+  return (
+    <div className="smptags" ref={box} role="dialog" aria-label={t("smpTags")} onKeyDown={(e) => e.key === "Escape" && (e.stopPropagation(), close())}>
+      <label className="sndsearch">
+        <SearchIcon />
+        <input ref={input} type="search" value={query} placeholder={t("smpTagSearch", { n: all.length })} aria-label={t("smpTagSearch", { n: all.length })} onChange={(e) => setQuery(e.target.value)} />
+      </label>
+      <div className="smptaglist">
+        {some.map((x) => (
+          <button key={x.tag} role="checkbox" aria-checked={x.on} className={x.on ? "smptag on" : "smptag"} onClick={() => store.setTag(x.tag, !x.on)}>
+            <i aria-hidden="true">{x.on ? "✓" : ""}</i>
+            <span>{x.tag}</span>
+            <span className="n">{x.count.toLocaleString(lang === "es" ? "es-ES" : "en-GB")}</span>
+          </button>
+        ))}
+        {!some.length && <p className="hint">{t("sndNothing")}</p>}
+      </div>
+      <span className="hint">{t("smpTagsAll")}</span>
+    </div>
+  );
+}
+
 /** What Four Hands heard and the name does not say goes with a "~": it can be wrong. */
 function Said({ text, heard, t }: { text: string; heard: boolean; t: T }) {
   return heard ? (
@@ -295,6 +357,15 @@ function Ear({ sample: s, song }: { sample: Sample; song: Parameters<typeof plac
         <span className="hint">{length}</span>
       </div>
       <Shape shape={s.shape} bars={96} height={44} at={heard ? store.heard!.at : 0} />
+      {!!s.tags?.length && (
+        <div className="smpeartags">
+          {s.tags.map((tag) => (
+            <button key={tag} aria-pressed={store.filter.tags.includes(tag)} title={t("smpTagOnly", { tag })} onClick={() => store.setTag(tag, !store.filter.tags.includes(tag))}>
+              {tag}
+            </button>
+          ))}
+        </div>
+      )}
       <div className="smpgo">
         <button className={heard ? "ibtn on" : "ibtn"} aria-label={heard ? t("stop") : t("smpListen")} title={heard ? t("stop") : t("smpListen")} onClick={() => (heard ? store.stop() : void store.play(s.id, tuning))}>
           {heard ? <StopIcon /> : <PlayIcon />}
