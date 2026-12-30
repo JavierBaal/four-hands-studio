@@ -16,6 +16,7 @@ import { TopBar } from "./components/TopBar.js";
 import { ActionsCtx, activeTrack, notesByTrack, useApp, useSize, useSong, useView } from "./context.js";
 import { Mixer } from "./components/Mixer.js";
 import { Console } from "./components/Console.js";
+import { AutomatePicker } from "./components/AutomatePicker.js";
 import { EffectWindow } from "./components/EffectWindow.js";
 import { KeyGuide } from "./components/KeyGuide.js";
 import { Notice } from "./components/SoundsHelp.js";
@@ -545,6 +546,7 @@ export function App({ audio, onEditor }: AppProps) {
       <RepeatDialog />
       <Mixer />
       <EffectWindow audio={audio} />
+      <AutomatePicker audio={audio} />
       <Settings audio={audio} />
       <ExportDialog audio={audio} />
       <NotesModelDialog />

@@ -229,6 +229,18 @@ function engineHost(): EngineHost {
         engine?.deviceChanged(String(event.device ?? ""), Number(event.latency ?? 0), event.deviceError ? String(event.deviceError) : undefined);
         return;
       }
+      if (event.event === "strip") {
+        // The strip over a plugin's window (docs/audio-engine.md, 3.1). To see a lane or the list, Four Hands comes forward.
+        const action = String(event.action);
+        if (action !== "touched") appendLog({ type: "engine_strip", action, who: event.who, index: event.index, name: event.name });
+        if ((action === "lane" || action === "all") && win) {
+          if (win.isMinimized()) win.restore();
+          win.show();
+          win.focus();
+        }
+        win?.webContents.send(CH.engineStrip, { action, who: String(event.who ?? ""), index: Number(event.index ?? -1), name: String(event.name ?? "") });
+        return;
+      }
       if (event.event !== "soundsLoaded") return;
       const key = `${String(event.id)}@${Number(event.offset)}`;
       const waiting = soundsWaiting.get(key);
@@ -1375,6 +1387,22 @@ function registerIpc(): void {
   // F2.4: the mix automation goes like the transport, and waits too while exporting or measuring.
   ipcMain.on(CH.engineAutomation, (_e, lanes: unknown) => {
     if (!exportJob && !measuring && Array.isArray(lanes) && lanes.length) engine?.send({ type: "automation", lanes });
+  });
+  // Automating by hand (30/12/2026): what a plugin publishes, and what the strips over the windows say.
+  ipcMain.handle(CH.engineParams, async (_e, where: unknown) => {
+    const w = where as { id?: unknown; slot?: unknown } | null;
+    if (!engine || engine.current.state !== "ready" || !w) return null;
+    try {
+      const reply = await engine.request({ type: "params", ...(w.id !== undefined ? { id: String(w.id) } : { slot: Number(w.slot) }) });
+      return Array.isArray(reply.params) ? reply.params : null;
+    } catch {
+      return null;
+    }
+  });
+  ipcMain.on(CH.engineStrips, (_e, info: unknown) => {
+    const i = info as { texts?: unknown; automated?: unknown } | null;
+    // An engine from before the strips says it does not know the message: its windows have none.
+    if (engine?.current.state === "ready" && i) void engine.request({ type: "strips", texts: i.texts, automated: i.automated }).catch(() => {});
   });
   ipcMain.on(CH.engineMidi, (_e, events: EngineMidiEvent[]) => {
     if (!exportJob && !measuring && Array.isArray(events) && events.length) engine?.send({ type: "midi", events });

@@ -10,9 +10,10 @@
  * - Limiter: its three parameters and how much it is reducing now.
  * - Curves: its three curves, drawn (CurvesView.tsx).
  */
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { DYNAMIC_BANDS, pitchName, type Insert, type ParamDef, SIDECHAIN_KINDS, busList, findInsert, insertName, kindName, paramDefs, paramText, paramToUnit, parseParamValue, unitToParam, lanesOf, laneValueAt} from "@fourhands/core";
 import { compressorOut, eqResponse, logFreqs } from "../../shared/effect-curves.js";
+import { paramLabel } from "../../shared/param-labels.js";
 import type { AudioLayer } from "../audio-layer.js";
 import { useActions, useApp, useSong } from "../context.js";
 import { T, trackColor } from "../theme.js";
@@ -102,6 +103,17 @@ function Window({ audio, insert, target }: { audio: AudioLayer; insert: Insert; 
           {insert.name && <span className="fxkind"> · {kindName(insert, lang)}</span>}
           <span className="fxwhere"> · {where}</span>
         </span>
+        {insert.kind !== "plugin" && (
+          <button
+            className="tgl"
+            onClick={(e) => {
+              const r = e.currentTarget.getBoundingClientRect();
+              actions.automateMenu(target, r.left, r.bottom + 4, insert.id);
+            }}
+          >
+            {t("autoDo")}
+          </button>
+        )}
         <button className={insert.bypass ? "tgl" : "tgl on"} aria-pressed={!insert.bypass} onClick={() => actions.setEffectBypass(insert.id, !insert.bypass)}>
           {insert.bypass ? t("fxOff") : t("fxOn")}
         </button>
@@ -110,6 +122,7 @@ function Window({ audio, insert, target }: { audio: AudioLayer; insert: Insert; 
         </button>
       </div>
       <AutoStrip audio={audio} insert={insert} owner={target} />
+      <AutomateCtx.Provider value={{ owner: target, insert: insert.id }}>
       <div className="fxbody">
         {SIDECHAIN_KINDS.includes(insert.kind) && (insert.kind !== "eq" || DYNAMIC_BANDS.some(([b]) => (params[`${b}Dyn`] ?? 0) >= 0.5) || insert.sidechain) && <DetectorBar insert={insert} />}
         {insert.kind === "eq" && <EqView audio={audio} id={insert.id} params={params} onPreview={preview} onCommit={commit} />}
@@ -122,6 +135,7 @@ function Window({ audio, insert, target }: { audio: AudioLayer; insert: Insert; 
         {insert.kind === "curves" && <CurvesView audio={audio} insert={insert} params={params} color={target === "master" ? T.text : color} onPreview={preview} onCommit={commit} />}
         {insert.kind === "saturation" && <SaturationView params={params} onPreview={preview} onCommit={commit} />}
       </div>
+      </AutomateCtx.Provider>
     </div>
   );
 }
@@ -169,6 +183,39 @@ function AutoStrip({ audio, insert, owner }: { audio: AudioLayer; insert: Insert
   );
 }
 
+/** Which effect the controls below belong to, so each can be automated from where it is (30/12/2026). */
+const AutomateCtx = createContext<{ owner: string; insert: string } | null>(null);
+
+/** Right click on a control: automate it, or see or remove its lane. */
+function useParamMenu(def: ParamDef): ((e: React.MouseEvent) => void) | undefined {
+  const at = useContext(AutomateCtx);
+  const actions = useActions();
+  const { lang } = useApp();
+  if (!at) return undefined;
+  return (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    actions.paramMenu(at.owner, `fx:${at.insert}:${def.id}`, paramLabel(def, lang), e.clientX, e.clientY);
+  };
+}
+
+/** The "A" beside a control: it appears with the mouse over its row, and stays if it has a lane. */
+function AutomateParam({ def }: { def: ParamDef }) {
+  const at = useContext(AutomateCtx);
+  const actions = useActions();
+  const song = useSong();
+  const { t, lang } = useApp();
+  if (!at) return null;
+  const key = `fx:${at.insert}:${def.id}`;
+  const has = !!lanesOf(song, at.owner)[key];
+  const label = has ? t("autoSeeLane") : t("autoDoParam", { param: paramLabel(def, lang) });
+  return (
+    <button className={has ? "fxab on" : "fxab"} title={label} aria-label={label} onClick={() => void actions.startLane(at.owner, key)}>
+      A
+    </button>
+  );
+}
+
 interface ViewProps {
   params: Params;
   onPreview(p: Params): void;
@@ -180,6 +227,7 @@ const defOf = (kind: Exclude<Insert["kind"], "plugin">, id: string): ParamDef =>
 /** A value shown as text that becomes a field with one click; out of range or unreadable, it stays open. */
 function TypedValue({ def, value, onCommit }: { def: ParamDef; value: number; onCommit(v: number): void }) {
   const { t, lang } = useApp();
+  const menu = useParamMenu(def);
   const [open, setOpen] = useState(false);
   const [bad, setBad] = useState(false);
   if (open)
@@ -205,7 +253,7 @@ function TypedValue({ def, value, onCommit }: { def: ParamDef; value: number; on
       />
     );
   return (
-    <button className="fxval" title={t("fxTypeHint")} onClick={() => setOpen(true)}>
+    <button className="fxval" title={t("fxTypeHint")} onClick={() => setOpen(true)} onContextMenu={menu}>
       {paramText(def, value, lang)}
     </button>
   );
@@ -214,8 +262,9 @@ function TypedValue({ def, value, onCommit }: { def: ParamDef; value: number; on
 /** A labelled fader for one parameter (log where it should be), with its value typed with a click. */
 export function ParamRow({ def, value, label, onPreview, onCommit }: { def: ParamDef; value: number; label?: string; onPreview(v: number): void; onCommit(v: number): void }) {
   const { lang } = useApp();
+  const menu = useParamMenu(def);
   return (
-    <div className="fxrow">
+    <div className="fxrow auto" onContextMenu={menu}>
       <span className="fxlabel">{label ?? paramLabel(def, lang)}</span>
       <Fader
         className="fxfader"
@@ -229,86 +278,9 @@ export function ParamRow({ def, value, label, onPreview, onCommit }: { def: Para
         onCommit={(u) => onCommit(unitToParam(def, u))}
       />
       <TypedValue def={def} value={value} onCommit={onCommit} />
+      <AutomateParam def={def} />
     </div>
   );
-}
-
-/** Spanish names for the parameters (the AI and the file keep the English ids). */
-const ES_LABELS: Record<string, string> = {
-  threshold: "Umbral",
-  ratio: "Ratio",
-  attack: "Ataque",
-  release: "Relajación",
-  knee: "Rodilla",
-  makeup: "Ganancia",
-  gain: "Entrada",
-  ceiling: "Techo",
-  // Reverb (F2.2 part D) and delay.
-  mix: "Mezcla",
-  sync: "Al tempo",
-  note: "Figura",
-  feedback: "Repeticiones",
-  lowCut: "Corte graves",
-  highCut: "Corte agudos",
-  pingPong: "Ping-pong",
-  time: "Tiempo",
-  tone: "Brillo",
-  preDelay: "Predelay",
-  // Mastering effects (ESTUDIO_EFECTOS_MASTER.md).
-  output: "Salida",
-  drive: "Impulso",
-  character: "Carácter",
-  autoGain: "Volumen igualado",
-  monoBelow: "Mono por debajo",
-  monoFreq: "Hasta",
-  range: "Rango",
-  hold: "Retención",
-  detector: "Medida",
-  band4: "4 bandas",
-  // Curves (the window has its own shorter names; these say which curve).
-  timeEvery: "Largo de la curva de tiempo",
-  timeAmount: "Cantidad de tiempo",
-  timeBands: "Bandas del tiempo",
-  bitsEvery: "Largo de la curva de bits",
-  bitsAmount: "Cantidad de bits",
-  bitsBands: "Bandas de los bits",
-  bitsRate: "Muestreo de los bits",
-  bitsDepth: "Bits que quedan",
-  distortionEvery: "Largo de la curva de distorsión",
-  distortionAmount: "Cantidad de distorsión",
-  distortionBands: "Bandas de la distorsión",
-  distortionType: "Carácter de la distorsión",
-  distortionDrive: "Impulso de la distorsión",
-  distortionTone: "Tono de la distorsión",
-  filterEvery: "Largo de la curva de filtro",
-  filterAmount: "Cantidad de filtro",
-  filterBands: "Bandas del filtro",
-  filterType: "Lo que deja pasar el filtro",
-  filterFrom: "Filtro, abajo",
-  filterTo: "Filtro, arriba",
-  filterResonance: "Resonancia del filtro",
-  filterDrive: "Impulso del filtro",
-  noiseEvery: "Largo de la curva de ruido",
-  noiseAmount: "Cantidad de ruido",
-  noiseBands: "Bandas que escucha el ruido",
-  noiseFrom: "Ruido, abajo",
-  noiseTo: "Ruido, arriba",
-  noiseFollows: "Lo que sigue el ruido",
-  volumeEvery: "Largo de la curva de volumen",
-  volumeAmount: "Cantidad de volumen",
-  volumeBands: "Bandas del volumen",
-  widthEvery: "Largo de la curva de anchura",
-  widthAmount: "Cantidad de anchura",
-  widthBands: "Bandas de la anchura",
-  panEvery: "Largo de la curva de paneo",
-  panAmount: "Cantidad de paneo",
-  panBands: "Bandas del paneo",
-  cross1: "Corte entre graves y medios",
-  cross2: "Corte entre medios y agudos",
-  repeat: "Se repite",
-};
-function paramLabel(def: ParamDef, lang: "es" | "en"): string {
-  return lang === "es" ? (ES_LABELS[def.id] ?? def.name) : def.name;
 }
 
 /** How much it reduces now, polled from the engine while the window is open. */

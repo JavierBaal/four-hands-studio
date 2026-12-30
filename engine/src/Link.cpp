@@ -144,6 +144,9 @@ Link::Link (Engine& e, juce::String token, juce::File cache) : engine (e), expec
                        { "epoch", (double) juce::Time::currentTimeMillis() } }));
     };
     sequencer.start();
+    engine.stripInfo.act = [this] (const juce::String& action, const juce::String& who, int index, const juce::String& name) {
+        notify (obj ({ { "type", "event" }, { "event", "strip" }, { "action", action }, { "who", who }, { "index", index }, { "name", name } }));
+    };
     if (cacheFile.existsAsFile())
         if (auto xml = juce::parseXML (cacheFile))
             engine.known().recreateFromXml (*xml);
@@ -152,6 +155,7 @@ Link::Link (Engine& e, juce::String token, juce::File cache) : engine (e), expec
 Link::~Link()
 {
     sequencer.shutdown();
+    engine.stripInfo.act = nullptr;
     engine.cancelExport();
     exporter.removeAllJobs (true, 30000);
     loader.removeAllJobs (true, 30000);
@@ -278,7 +282,9 @@ juce::var Link::handle (const juce::var& m, Connection& from)
                       { "cores", juce::SystemStats::getNumPhysicalCpus() }, { "protection", true },
                       { "pluginLatency", engine.pluginLatencySeconds() }, { "outputs", true }, { "stretch", true },
                       // FX2: it has the transitions instrument ("load" with "fourhands:transitions").
-                      { "transitions", true } });
+                      { "transitions", true },
+                      // 30/12/2026: a strip over the plugin windows that automates the last control moved ("strips").
+                      { "paramStrip", true } });
 
     if (type == "plugins")
         return pluginList();
@@ -472,6 +478,27 @@ juce::var Link::handle (const juce::var& m, Connection& from)
     {
         const int slot = m["slot"];
         return obj ({ { "type", "state" }, { "slot", slot }, { "data", engine.state (slot).toBase64Encoding() } });
+    }
+
+    if (type == "strips")
+    {
+        // { texts: { hint, moved, automate, lane, all }, automated: [{ who, indexes }] }: what the strip over each
+        // plugin window says, and which parameters have a lane already. `who`: "x7" (an effect) or "#3" (a strip's instrument).
+        auto& info = engine.stripInfo;
+        const auto texts = m["texts"];
+        info.hint = texts["hint"].toString();
+        info.moved = texts["moved"].toString();
+        info.automate = texts["automate"].toString();
+        info.lane = texts["lane"].toString();
+        info.all = texts["all"].toString();
+        info.on = info.automate.isNotEmpty();
+        info.automated.clear();
+        if (auto* list = m["automated"].getArray())
+            for (const auto& a : *list)
+                if (auto* indexes = a["indexes"].getArray())
+                    for (const auto& i : *indexes)
+                        info.automated[a["who"].toString()].insert ((int) i);
+        return obj ({ { "type", "stripsSet" }, { "ok", true } });
     }
 
     if (type == "windows")

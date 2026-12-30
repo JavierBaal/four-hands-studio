@@ -1743,7 +1743,7 @@ check("a frequency can be typed in its band", (await song()).tracks[winTrack].in
 await page.evaluate(async (id) => window.fhTest.replica.run("x", [{ type: "updateInsert", id, changes: { params: { highGain: 4 } } }]), eqId);
 await settle();
 check("what changes in the song shows in the window at once", /\+4,0 dB/.test(await page.locator(".fxband").nth(4).innerText()));
-await page.locator(".fxhead .tgl").click();
+await page.locator(".fxhead .tgl[aria-pressed]").click();
 await settle();
 check("«Activo» in the header bypasses the effect", (await song()).tracks[winTrack].inserts[0].bypass === true && (await page.locator(".fxwin.byp").count()) === 1);
 await page.keyboard.press("Escape");
@@ -2006,7 +2006,7 @@ check("«Usar otra ficha…» lists the catalog's cards and links the chosen one
   });
   await settle();
   check("a lane does not open by itself", (await page.locator(".alh").count()) === 0);
-  await page.locator(".thdr .autob").first().click();
+  await page.locator(".thdr .autob:not(.none)").first().click();
   await settle();
   check("the A badge opens the track's lanes", (await page.locator(".alh").count()) === 1 && /Volumen/.test(await page.locator(".alh").first().innerText()));
   const lanes = await page.locator(".lanes canvas:not(.playhead-layer)").boundingBox();
@@ -2077,6 +2077,86 @@ check("«Usar otra ficha…» lists the catalog's cards and links the chosen one
   await settle();
   check("…and removing the lane from it", !(await song()).tracks.t1.automation);
   void before;
+}
+
+// --- Automating by hand (30/12/2026, docs/design.md, "Automating by hand")
+{
+  await page.keyboard.press("Escape");
+  const owner = "t1";
+  const start = await page.evaluate(async () => {
+    const { view, replica, ai } = window.fhTest;
+    view.set({ tool: "arrow", bottom: "editor", autoOpen: [], laneHeights: {}, arrHeight: null });
+    await replica.run("x", [
+      { type: "addInsert", target: "t1", spec: { kind: "compressor" } },
+      { type: "addInsert", target: "t1", spec: { kind: "plugin", plugin: { id: "VST3-sala", name: "Sala Grande" } } },
+    ]);
+    const chain = replica.song.tracks.t1.inserts;
+    const [comp, plug] = chain.slice(-2).map((x) => x.id);
+    ai.engine.published[plug] = ["Mix", "Decay", "MIDI CC 0|1", "High Cut"].map((name, index) => ({ index, name, text: "51", label: "%", value: 0.51 }));
+    return { comp, plug };
+  });
+  await settle();
+  const auto = async () => (await song()).tracks[owner].automation ?? {};
+  const picker = page.locator(".autopick");
+  check("a track without automation has its «A» to start one", (await page.locator(".thdr .autob.none").count()) >= 1);
+  await page.locator(".thdr .autob.none").first().click();
+  await settle();
+  check("…which opens the list of that track", /Automatizar en/.test(await picker.innerText()) && /Volumen/.test(await picker.innerText()) && /Umbral/.test(await picker.innerText()));
+  check("a plugin comes folded, with how many parameters it has", /Sala Grande\s*3/.test(await picker.innerText()) && !/High Cut/.test(await picker.innerText()), await picker.innerText());
+  const keysBefore = JSON.stringify(await song());
+  await picker.locator("input").fill("cut sala");
+  await settle();
+  check("the search finds a plugin's parameter, and typing touches nothing of the song", (await picker.locator(".aprow").count()) === 1 && /Sala Grande: High Cut/.test(await picker.innerText()) && JSON.stringify(await song()) === keysBefore);
+  await page.keyboard.press("Enter");
+  await settle();
+  const key = `fx:${start.plug}:#3`;
+  check("choosing it starts its lane at the value it had, with its name", (await auto())[key]?.points.length === 1 && (await auto())[key].points[0].value === 0.51 && (await auto())[key].name === "High Cut", JSON.stringify(await auto()));
+  check("…opens it, lights it up and says how to go on", (await picker.count()) === 0 && (await page.locator(".alh.fresh").count()) === 1 && (await page.locator(".autohint").count()) === 1);
+  check("…and tells the strips over the plugins' windows", await page.evaluate((id) => JSON.stringify(window.fhTest.ai.engine.strips?.automated ?? []).includes(`"who":"${id}","indexes":[3]`), start.plug));
+  await page.keyboard.press("Control+z");
+  await settle();
+  check("Ctrl+Z takes it away in one step", !(await auto())[key]);
+  // The strip over a plugin's window: the last control moved.
+  await page.evaluate((id) => window.fhTest.ai.engine.strip({ action: "touched", who: id, index: 1, name: "Decay" }), start.plug);
+  await page.evaluate(() => window.fhTest.actions.automateMenu("t1", 300, 200));
+  await settle();
+  check("the last control moved comes first in the list", /LO ÚLTIMO QUE HAS MOVIDO\s*Sala Grande: Decay/i.test(await picker.innerText()), await picker.innerText());
+  await page.keyboard.press("Escape");
+  await settle();
+  check("Esc closes the list", (await picker.count()) === 0);
+  await page.evaluate((id) => window.fhTest.ai.engine.strip({ action: "automate", who: id, index: 1, name: "Decay" }), start.plug);
+  await settle();
+  check("the strip's button starts that control's lane", (await auto())[`fx:${start.plug}:#1`]?.points[0].value === 0.51);
+  // One of Four Hands' own controls, from its window.
+  await page.evaluate((id) => window.fhTest.actions.openEffectWindow(id), start.comp);
+  await settle();
+  const row = page.locator(".fxwin .fxrow", { hasText: "Umbral" });
+  await row.hover();
+  await row.locator(".fxab").click();
+  await settle();
+  check("the «A» beside a control starts its lane where it stands", (await auto())[`fx:${start.comp}:threshold`]?.points.length === 1);
+  check("…stays lit, and the window says it is automated", (await row.locator(".fxab.on").count()) === 1 && /Umbral: lo mueve la automatización/.test(await page.locator(".fxauto").innerText()));
+  await page.locator(".fxwin .fxrow", { hasText: "Ratio" }).click({ button: "right", position: { x: 20, y: 8 } });
+  await settle();
+  check("right click on a control offers to automate it", /Automatizar «Ratio»/.test(await page.locator(".menu").innerText()));
+  await page.keyboard.press("Escape");
+  await page.evaluate(() => (window.fhTest.actions.closeMenus(), window.fhTest.actions.closeEffectWindow()));
+  // The menus.
+  await page.evaluate(() => window.fhTest.actions.trackMenu("t1", 300, 120));
+  await settle();
+  await page.getByRole("menuitem", { name: "Automatizar…" }).click();
+  await settle();
+  check("«Automatizar…» in the track's menu opens the same list", (await picker.count()) === 1 && (await picker.locator(".aphdr").count()) >= 3);
+  await page.keyboard.press("Escape");
+  await page.evaluate((id) => window.fhTest.actions.effectMenu(id, 300, 300), start.plug);
+  await settle();
+  await page.getByRole("menuitem", { name: "Automatizar…" }).click();
+  await settle();
+  check("…and in an effect's, only that effect, unfolded", (await picker.locator(".aphdr").count()) === 1 && /High Cut/.test(await picker.innerText()));
+  await page.keyboard.press("Escape");
+  await page.evaluate(({ comp, plug }) => window.fhTest.replica.run("x", [{ type: "removeInsert", id: comp }, { type: "removeInsert", id: plug }]), start);
+  await page.evaluate(() => window.fhTest.view.set({ autoOpen: [] }));
+  await settle();
 }
 
 // A1 (ESTUDIO_PISTAS_AUDIO.md): audio files dropped on the tracks. The harness "adds" each as 40 s.

@@ -7,6 +7,7 @@
 
 #include "AudioWorkers.h"
 #include "KeptPlugins.h"
+#include "PluginWindow.h"
 #include <map>
 
 #include "Analyzer.h"
@@ -137,6 +138,8 @@ public:
     bool showEditor (int slot);
     /** The slots whose window is on screen now: only their plugins can change from the user's hand. */
     juce::Array<int> openWindows() const;
+    /** What the strip over every plugin window says and does (PluginWindow.h). Message thread. */
+    StripInfo stripInfo;
     /** The plugin's state (preset, loaded library…), to keep with the song. */
     juce::MemoryBlock state (int slot);
     bool setState (int slot, const juce::MemoryBlock& data);

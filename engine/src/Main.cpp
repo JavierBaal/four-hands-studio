@@ -23,6 +23,7 @@
 #include "Curves.h"
 #include "TransitionTest.h"
 #include "KeptPlugins.h"
+#include "PluginWindow.h"
 #include "OutputFollow.h"
 #include "SongPlaceTest.h"
 #include "ParamText.h"
@@ -1475,6 +1476,8 @@ int selfTest (const juce::String& folder)
         return text;
     if (const auto kept = fh::keptPluginsSelfTest(); kept != 0)
         return kept;
+    if (const auto window = fh::pluginWindowSelfTest(); window != 0)
+        return window;
     if (const auto curves = fh::curvesSelfTest(); curves != 0)
         return curves;
     if (const auto transitions = fh::transitionsSelfTest(); transitions != 0)

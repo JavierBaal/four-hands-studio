@@ -19,6 +19,7 @@ import type { AutoPoint } from "@fourhands/core";
 import { formatBpm, formatGain, formatSeconds, signed } from "../../shared/clip-fit.js";
 import { busList, findInsert, insertName, laneValueAt, laneValueText, lanesOf, paramDefs, parseLaneKey } from "@fourhands/core";
 import { staticValue } from "../../shared/automation.js";
+import { paramLabel } from "../../shared/param-labels.js";
 import { SIZE, T, trackColor } from "../theme.js";
 import type { MenuItem } from "../editor.js";
 import { gridTicks, snapNearest } from "../roll/geometry.js";
@@ -163,6 +164,13 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
   }, [selPoint, replica.version]);
+  // A lane just started may be below what is in sight.
+  const fresh = actions.freshLane && `${actions.freshLane.owner}|${actions.freshLane.key}`;
+  useEffect(() => {
+    if (!fresh) return;
+    const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    document.querySelector(".alh.fresh")?.scrollIntoView({ block: "center", behavior: calm ? "auto" : "smooth" });
+  }, [fresh]);
   const [boxRef, size] = useSize<HTMLDivElement>();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const colors = useMemo(() => trackColors(song), [replica.version]);
@@ -839,7 +847,7 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
                   ) : (
                     <span className={tr.id === active?.id ? "tname on" : "tname"}>{tr.name}</span>
                   )}
-                  <AutoBadge owner={tr.id} count={Object.keys(lanesOf(song, tr.id)).length} open={opened.has(tr.id)} onToggle={toggleOpen} />
+                  {!compact && <AutoBadge owner={tr.id} count={Object.keys(lanesOf(song, tr.id)).length} open={opened.has(tr.id)} onToggle={toggleOpen} />}
                   <span className="ms">
                     {tr.output === "plugin" && tr.plugin && !isTransitions(tr) && audio && (
                       <PluginButton audio={audio} track={tr} />
@@ -972,6 +980,14 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
           data-total={total}
         />
         <canvas ref={headRef} className="playhead-layer arrhead" style={{ top: scrollTop }} aria-hidden="true" />
+        {!compact &&
+          rows.map((r) =>
+            r.kind === "lane" && (lanesOf(song, r.owner)[r.key]?.points.length ?? 0) < 2 && !preview ? (
+              <span key={`${r.owner}|${r.key}`} className="autohint" style={{ top: hintTop(song, r) }}>
+                {t("autoLaneHint")}
+              </span>
+            ) : null,
+          )}
         {valueTip && (
           <div className="autotip mono" style={{ left: valueTip.x + 10, top: valueTip.y + scrollTop - 26 }}>
             {valueTip.text}
@@ -1123,10 +1139,30 @@ function PluginButton({ audio, track }: { audio: AudioLayer; track: Track }) {
   );
 }
 
-/** "A 3" on a header with automation (F2.4): opens or closes its lanes. The AI never opens them. */
+/**
+ * "A 3" on a header with automation (F2.4): opens or closes its lanes. The AI never opens them.
+ * Without any, a dashed "A" (30/12/2026): the way in to automate something for the first time.
+ */
 function AutoBadge({ owner, count, open, onToggle }: { owner: string; count: number; open: boolean; onToggle(owner: string): void }) {
   const { t } = useApp();
-  if (count === 0) return null;
+  const actions = useActions();
+  if (count === 0)
+    return (
+      <button
+        className="autob none"
+        title={t("autoDo")}
+        aria-label={t("autoDo")}
+        onPointerDown={(e) => e.stopPropagation()}
+        onDoubleClick={(e) => e.stopPropagation()}
+        onClick={(e) => {
+          e.stopPropagation();
+          const r = e.currentTarget.getBoundingClientRect();
+          actions.automateMenu(owner, r.left, r.bottom + 4);
+        }}
+      >
+        A
+      </button>
+    );
   return (
     <button
       className={open ? "autob on" : "autob"}
@@ -1143,6 +1179,12 @@ function AutoBadge({ owner, count, open, onToggle }: { owner: string; count: num
       A<span className="mono">{count}</span>
     </button>
   );
+}
+
+/** The hint of a lane with one point goes where its line is not: under a high one, over a low one. */
+function hintTop(song: Song, r: { owner: string; key: string; y: number; h: number }): number {
+  const value = lanesOf(song, r.owner)[r.key]?.points[0]?.value ?? 0;
+  return toFraction(song, r.key)(value) >= 0.5 ? r.y + r.h - 18 : r.y + 3;
 }
 
 /** What a lane moves, in the interface's language. */
@@ -1164,7 +1206,7 @@ export function laneName(song: Song, owner: string, key: string, t: ReturnType<t
       const fx = found ? insertName(found.insert, lang) : k.insert;
       if (k.kind === "plugin") return `${fx}: ${lanesOf(song, owner)[key]?.name ?? `#${k.index}`}`;
       const def = found && found.insert.kind !== "plugin" ? paramDefs(found.insert.kind).find((d) => d.id === k.param) : undefined;
-      return `${fx}: ${def?.name ?? k.param}`;
+      return `${fx}: ${def ? paramLabel(def, lang) : k.param}`;
     }
   }
 }
@@ -1202,7 +1244,7 @@ function LaneHeaders({ song, owner }: { song: Song; owner: string }) {
       {Object.entries(lanesOf(song, owner)).map(([key, lane]) => {
         const now = laneValueText(song, key, laneValueAt(lane.points, cursor, staticValue(song, owner, key)), lang, owner);
         return (
-          <div key={key} className="alh" style={{ height: laneHeight(vs.laneHeights, owner, key, SIZE.autoLane) }}>
+          <div key={key} className={actions.freshLane?.owner === owner && actions.freshLane.key === key ? "alh fresh" : "alh"} style={{ height: laneHeight(vs.laneHeights, owner, key, SIZE.autoLane) }}>
             <span className="alname">{laneName(song, owner, key, t, lang)}</span>
             <span className="alval mono" title={t("autoNow", { value: now })}>
               {now}

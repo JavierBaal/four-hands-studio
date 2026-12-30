@@ -50,6 +50,16 @@ The goal is to finish a piece without leaving Four Hands: your own instruments (
 - **The built-in sounds also play in the engine** (SoundFont banks read by TinySoundFont, with voices modelled on SpessaSynth and the GS reverb and chorus), so everything leaves through the same output. Without the engine, the window's own synthesizer plays them ([architecture.md](architecture.md), 7.1).
 - **Measuring:** the engine measures every track, bus and the master on a separate thread (LUFS following BS.1770, true peak, range, seven bands and stereo width, second by second with their position in the song). The app reads that with the score for the AI (`analyze_mix`, [mcp.md](mcp.md), 4).
 
+### 3.1 The strip over a plugin's window
+
+Approved by Fran on 30/12/2026. The app cannot draw in a plugin's window, so the engine does (`engine/src/PluginWindow.h`): a 38 px strip over the plugin's own interface that says which control the user has just moved and its value, with a button that automates it and another that lists every parameter.
+
+- **Which control:** the one whose gesture the plugin announces to its host (VST3 `beginEdit`). For the plugins that announce none, a single parameter that changes by itself while the mouse button is down; several at once are a preset, not a hand. Automation and the AI set values without telling the host (`setValue`), so they are never taken for the user. Plugins may call from the audio thread: nothing there waits or allocates.
+- **`strips { texts: { hint, moved, automate, lane, all }, automated: [{ who, indexes }] }`** (reply `stripsSet`): what the strips say, in the app's language, and which parameters have a lane already (the button then shows it). `who` is an effect's id (`x7`) or `#3`, the instrument of strip 3. Until it comes, windows have no strip, so an older app sees them as before.
+- **Event `strip { action, who, index, name }`:** `touched`, `automate`, `lane` or `all`. Before `lane` and `all` the engine lets the app come to the front, which on Windows only the program in use can allow. The lane is the app's: the engine only says what was pressed.
+- **Size:** whatever the plugin ends up with, plus the strip. Some plugins refuse a size and take another, so the window always follows the plugin.
+- **Self-test:** code 119. On Linux, also by hand with the test synth's real VST3 window. **Not tried yet on Windows** (30/12/2026).
+
 ## 4. Why JUCE
 
 | Option | For | Against |

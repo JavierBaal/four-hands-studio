@@ -4,7 +4,7 @@
  * as one command at the end, so the whole take undoes in one step, and it is never quantized.
  */
 import { currentProposal, songWithProposal } from "./proposals.js";
-import { type Note, OWN_EFFECTS, type PedalSpan, type Song, type Track, PPQ, allInserts, audible, isTransitions, barAt, barStart, busList, orderedSections, reverbLevel, secondsBetween, isAudioTrack, trackParts, type Part } from "@fourhands/core";
+import { type Note, OWN_EFFECTS, type PedalSpan, type Song, type Track, PPQ, allInserts, audible, findInsert, isTransitions, barAt, barStart, busList, orderedSections, reverbLevel, secondsBetween, isAudioTrack, trackParts, type Part } from "@fourhands/core";
 import { PREVIEW_MS, previewControllers } from "../shared/transitions.js";
 import { clipFiles } from "../shared/clip-events.js";
 import { type FileFacts, type FitState, type FitWanted, clipPlays, fitsWanted, isFittedFile, isSteady } from "../shared/clip-fit.js";
@@ -28,6 +28,7 @@ import { barRange } from "./music.js";
 import type { Replica } from "./replica.js";
 import { checkSum, stemPlan, type StemKey } from "../shared/stems.js";
 import { type AutomationResolvers, automationSignature } from "../shared/automation.js";
+import { type PluginParam, type PluginRef, automatedPlugins } from "../shared/automatable.js";
 
 export type SoundStatus = "loading" | "ready" | "none" | "error";
 
@@ -139,6 +140,8 @@ export class AudioLayer {
   private buses = new BusMap();
   private routingSent = "";
   private automationSig = "";
+  /** What the strips over the plugins' windows were last told (and by which run of the engine). */
+  private stripsSent = "";
   private stripReset: number[] = [];
   /**
    * The song that is on its way out: main has opened another and the replica still has this one.
@@ -260,6 +263,7 @@ export class AudioLayer {
         this.automationSig = autoSig;
         this.player.syncAutomation();
       }
+      this.syncStripsInfo();
       if (sig !== this.trackSignature) {
         this.trackSignature = sig;
         this.sendMix();
@@ -417,6 +421,7 @@ export class AudioLayer {
       this.ensurePlugins();
       this.ensureEngineSounds();
       this.player.syncAutomation();
+      this.syncStripsInfo();
     }
     // It stopped by itself (a plugin crashed it): start it again with the plugins of the song.
     if (status.state === "failed" && was === "ready") {
@@ -584,6 +589,37 @@ export class AudioLayer {
       },
       busIndex: (id) => this.busIndexOf(id),
     };
+  }
+
+  /** The strips over the plugins' windows: their texts, and which parameters have a lane (docs/audio-engine.md, 3.1). */
+  private syncStripsInfo(): void {
+    if (this.engineStatus.state !== "ready" || this.leaving) return;
+    const song = this.replica.song;
+    const automated = automatedPlugins(song, (id) => this.stripOf(song.tracks[id]!));
+    const sig = `${this.engineStatus.generation}:${JSON.stringify(automated)}`;
+    if (sig === this.stripsSent) return;
+    this.stripsSent = sig;
+    this.bridge.engineStrips({ texts: { hint: this.t("stripHint"), moved: this.t("stripMoved"), automate: this.t("stripAutomate"), lane: this.t("stripLane"), all: this.t("stripAll") }, automated });
+  }
+
+  /** What a plugin of the song publishes to automate; null if the engine has not loaded it. */
+  async pluginParams(ref: PluginRef): Promise<PluginParam[] | null> {
+    if (this.engineStatus.state !== "ready") return null;
+    if ("insert" in ref) return this.bridge.engineParams({ id: ref.insert });
+    const track = this.replica.song.tracks[ref.track];
+    // A slot still loading may hold the last instrument: its parameters would be another plugin's.
+    return track?.plugin && this.pluginReady(track.id, track.plugin.id) ? this.bridge.engineParams({ slot: this.stripOf(track) }) : null;
+  }
+
+  /** The channel and lane key of a plugin parameter, as the engine's strips name it. */
+  stripTarget(who: string, index: number): { owner: string; key: string } | null {
+    const song = this.replica.song;
+    if (!who.startsWith("#")) {
+      const found = findInsert(song, who);
+      return found ? { owner: found.target, key: `fx:${who}:#${index}` } : null;
+    }
+    const track = song.trackOrder.map((id) => song.tracks[id]!).find((t) => t?.output === "plugin" && this.stripOf(t) === Number(who.slice(1)));
+    return track ? { owner: track.id, key: `inst:#${index}` } : null;
   }
 
   /** A bus's place in the engine (-1: none). */

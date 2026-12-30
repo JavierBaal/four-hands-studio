@@ -2,6 +2,7 @@
 #include "ClipPlayer.h"
 #include "OutputFollow.h"
 #include "ParamText.h"
+#include "PluginWindow.h"
 #include "ProAudioThread.h"
 #include "SoundFontSynth.h"
 
@@ -11,26 +12,6 @@
 
 namespace fh
 {
-namespace
-{
-/** The plugin's own window. Closing it hides it; the plugin keeps sounding. */
-class PluginWindow final : public juce::DocumentWindow
-{
-public:
-    PluginWindow (const juce::String& title, juce::AudioProcessorEditor* editor)
-        : DocumentWindow (title, juce::Colour (0xff1b1916), DocumentWindow::closeButton | DocumentWindow::minimiseButton)
-    {
-        setUsingNativeTitleBar (true);
-        setContentOwned (editor, true);
-        setResizable (editor->isResizable(), false);
-        centreWithSize (getWidth(), getHeight());
-        setAlwaysOnTop (false);
-    }
-
-    void closeButtonPressed() override { setVisible (false); }
-};
-} // namespace
-
 // P2 (docs/audio-engine.md, 13): the thread that works ahead of the device.
 class Engine::Ahead : public juce::Thread
 {
@@ -458,7 +439,7 @@ bool Engine::showEditor (int slot)
         auto* editor = plugin->createEditorIfNeeded();
         if (editor == nullptr)
             return false;
-        window = std::make_unique<PluginWindow> (plugin->getName(), editor);
+        window = makePluginWindow (*plugin, editor, "#" + juce::String (slot), stripInfo);
     }
     window->setVisible (true);
     window->toFront (true);
@@ -2794,7 +2775,7 @@ bool Engine::showInsert (const juce::String& id)
         auto* editor = x->plugin->createEditorIfNeeded();
         if (editor == nullptr)
             return false;
-        x->window = std::make_unique<PluginWindow> (x->plugin->getName(), editor);
+        x->window = makePluginWindow (*x->plugin, editor, x->id, stripInfo);
     }
     x->window->setVisible (true);
     x->window->toFront (true);

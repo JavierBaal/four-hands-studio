@@ -4,6 +4,7 @@
  */
 import type { CurveSlices } from "./roll/curve-scope.js";
 import type { EngineBusMix, EngineInsert, EngineLevels, EngineLoad, EngineRouting, EngineStrip } from "../shared/mix.js";
+import type { PluginParam, StripsInfo } from "../shared/automatable.js";
 import { ENGINE_OFF, type EngineLoadResult, type EngineMidiEvent, type EnginePlugin, type EngineTransportPoint, type EngineAutomationLane, type EnginePlan, type EnginePlay, type EnginePlayhead, type EnginePluginList, type EngineScanProgress, type EngineSoundsResult, type EngineStatus, type PluginFolders, DEFAULT_PROTECTION, type ProtectionLevel, DEFAULT_OUTPUT, type OutputSetting, type OutputsInfo } from "../shared/engine.js";
 import { NO_SOUND_PREFS, type SoundPrefs } from "../shared/sound-catalog.js";
 import { type LibraryCard, type LibraryCatalog, cleanCard } from "../shared/library-cards.js";
@@ -120,6 +121,11 @@ export interface Bridge {
   engineTransport(points: EngineTransportPoint[]): void;
   /** F2.4: the mix automation's points (docs/audio-engine.md, 10.4). */
   engineAutomation(lanes: EngineAutomationLane[]): void;
+  /** What a plugin publishes: an effect's (`id`) or the instrument's in a slot; null if it is not loaded. */
+  engineParams(where: { id: string } | { slot: number }): Promise<PluginParam[] | null>;
+  /** What the strips over the plugins' windows say, and what already has a lane (docs/audio-engine.md, 3.1). */
+  engineStrips(info: StripsInfo): void;
+  onEngineStrip(listener: (e: StripEvent) => void): () => void;
   /** P1 (docs/audio-engine.md, 11): the engine plays the song on its own clock. */
   enginePlay(message: EnginePlay): void;
   /** The song changed while the engine plays it. */
@@ -213,6 +219,15 @@ export function windowBridge(): Bridge | null {
   return (window as unknown as { fh?: Bridge }).fh ?? null;
 }
 
+/** What the user did in the strip over a plugin's window. */
+export interface StripEvent {
+  action: string;
+  /** "x7" (an effect) or "#3" (the instrument in the engine's strip 3). */
+  who: string;
+  index: number;
+  name: string;
+}
+
 /** Runs the core inside the page, the way the main process would. */
 export function memoryBridge(
   song: Song,
@@ -229,7 +244,7 @@ export function memoryBridge(
     /** The user's library cards at start. */
     libraries?: LibraryCard[];
   } = {},
-): Bridge & { doc: SongDocument; setAi(state: AiState): void; closed: string[]; exportState: { defaults: ExportDefaults; requests: ExportRequest[]; cancelled: boolean; stepMs: number }; engine: { loaded: Map<number, string>; midi: EngineMidiEvent[]; shown: number[]; mix: EngineStrip[]; buses: EngineBusMix[]; routing?: EngineRouting; master?: number; meters?: EngineLevels; load?: EngineLoad; inserts: Map<number, EngineInsert[]>; shownInserts: string[]; failPlugin?: string; params: Array<[string, number, number]>; reduction?: number; transport: EngineTransportPoint[]; automation: EngineAutomationLane[] } } {
+): Bridge & { doc: SongDocument; setAi(state: AiState): void; closed: string[]; exportState: { defaults: ExportDefaults; requests: ExportRequest[]; cancelled: boolean; stepMs: number }; engine: { loaded: Map<number, string>; midi: EngineMidiEvent[]; shown: number[]; mix: EngineStrip[]; buses: EngineBusMix[]; routing?: EngineRouting; master?: number; meters?: EngineLevels; load?: EngineLoad; inserts: Map<number, EngineInsert[]>; shownInserts: string[]; failPlugin?: string; params: Array<[string, number, number]>; reduction?: number; transport: EngineTransportPoint[]; automation: EngineAutomationLane[]; published: Record<string, PluginParam[]>; strips?: StripsInfo; strip?: (e: StripEvent) => void } } {
   const now = options.now ?? Date.now;
   const doc = new SongDocument(song, { now });
   const patchListeners = new Set<(m: PatchMessage) => void>();
@@ -255,7 +270,7 @@ export function memoryBridge(
   let output: OutputSetting = DEFAULT_OUTPUT;
   const fakePlugins = options.enginePlugins;
   const engineState: EngineStatus = fakePlugins ? { state: "ready", device: "Prueba · 48000 Hz", latency: 0.02, generation: 1 } : { ...ENGINE_OFF, state: "missing" };
-  const engine: { loaded: Map<number, string>; midi: EngineMidiEvent[]; shown: number[]; mix: EngineStrip[]; buses: EngineBusMix[]; routing?: EngineRouting; master?: number; meters?: EngineLevels; load?: EngineLoad; inserts: Map<number, EngineInsert[]>; shownInserts: string[]; failPlugin?: string; params: Array<[string, number, number]>; reduction?: number; transport: EngineTransportPoint[]; automation: EngineAutomationLane[] } = { loaded: new Map<number, string>(), midi: [], shown: [], mix: [], buses: [], inserts: new Map(), shownInserts: [], params: [], transport: [], automation: [] };
+  const engine: { loaded: Map<number, string>; midi: EngineMidiEvent[]; shown: number[]; mix: EngineStrip[]; buses: EngineBusMix[]; routing?: EngineRouting; master?: number; meters?: EngineLevels; load?: EngineLoad; inserts: Map<number, EngineInsert[]>; shownInserts: string[]; failPlugin?: string; params: Array<[string, number, number]>; reduction?: number; transport: EngineTransportPoint[]; automation: EngineAutomationLane[]; published: Record<string, PluginParam[]>; strips?: StripsInfo; strip?: (e: StripEvent) => void } = { loaded: new Map<number, string>(), midi: [], shown: [], mix: [], buses: [], inserts: new Map(), shownInserts: [], params: [], transport: [], automation: [], published: {} };
   let pluginDirs: string[] = [];
   let soundPrefs: SoundPrefs = structuredClone(NO_SOUND_PREFS);
   let catalog: LibraryCatalog = { cards: structuredClone(options.libraries ?? []) };
@@ -443,6 +458,10 @@ const libraryListeners = new Set<(c: LibraryCatalog) => void>();
     engineSetParam: (id, index, value) => void engine.params.push([id, index, value]),
     engineTransport: (points) => void engine.transport.push(...structuredClone(points)),
     engineAutomation: (lanes) => void engine.automation.push(...structuredClone(lanes)),
+    // What the test page says the pretend plugins publish, by effect id or "#slot".
+    engineParams: async (where) => structuredClone(engine.published["id" in where ? where.id : `#${where.slot}`] ?? null),
+    engineStrips: (info) => void (engine.strips = structuredClone(info)),
+    onEngineStrip: (l) => ((engine.strip = l), () => {}),
     // The pretend engine has no sequencer (its status never says so): these are never called.
     enginePlay: () => {},
     enginePlanUpdate: () => {},
