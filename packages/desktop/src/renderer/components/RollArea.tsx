@@ -150,6 +150,7 @@ export function RollArea({ v, editor, audio, playhead, onResize, onWheel, onKeyP
           ghosts,
           selected,
           authorship: view.authorship,
+          frozen: !!track?.frozen,
           offColor: track ? colors.get(track.id) : undefined,
           scale: null,
           names: view.noteNames,
@@ -184,7 +185,16 @@ export function RollArea({ v, editor, audio, playhead, onResize, onWheel, onKeyP
     return () => cancelAnimationFrame(frame);
   });
 
+  // A frozen track's notes: to look at, zoom and move around in, not to change.
+  const refused = (e: React.PointerEvent | React.MouseEvent): boolean => {
+    if (!track?.frozen) return false;
+    e.preventDefault();
+    actionsForNotes.frozenTry();
+    return true;
+  };
   const notesDown: PointerHandler = (e) => {
+    const at = local(e);
+    if (e.button === 0 && view.tool !== "zoom" && (view.tool !== "arrow" || view.pencilHeld || hitTest(own, v, at.x, at.y)) && refused(e)) return;
     if (e.button === 0) e.currentTarget.setPointerCapture(e.pointerId);
     const p = local(e);
     editor.pointerDown(p.x, p.y, e.button, mods(e));
@@ -314,6 +324,7 @@ export function RollArea({ v, editor, audio, playhead, onResize, onWheel, onKeyP
           }}
           onPointerCancel={() => editor.escape()}
           onDoubleClick={(e) => {
+            if (refused(e)) return;
             const p = local(e);
             editor.doubleClick(p.x, p.y);
           }}
@@ -364,7 +375,7 @@ export function RollArea({ v, editor, audio, playhead, onResize, onWheel, onKeyP
           ref={velRef}
           style={{ cursor: view.lane === "pedal" ? overlay.cursor : view.tool === "eraser" ? CURSORS.eraser : CURSORS.pencil }}
           onPointerDown={(e) => {
-            if (e.button !== 0) return;
+            if (e.button !== 0 || refused(e)) return;
             e.currentTarget.setPointerCapture(e.pointerId);
             const p = local(e);
             if (view.lane === "pedal") editor.pedalDown(p.x, mods(e));

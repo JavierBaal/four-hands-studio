@@ -2,7 +2,7 @@
  * Canvas drawing of the piano roll, the keyboard, the velocity lane and the arrangement lanes
  * (docs/architecture.md, 8), with the colours and sizes of docs/design.md (2.9, 4, 5).
  */
-import { type AutoPoint, type Meter, type Note, type Song, type Track, barAt, barStart, barTicks, beatTicks, keyAt, laneValueAt, lanesOf, parseLaneKey, songEnd, trackParts, isAudioTrack, clipSecondAt, type AudioClip, type Part } from "@fourhands/core";
+import { type AutoPoint, type Meter, type Note, type Song, type Track, barAt, barStart, barTicks, beatTicks, keyAt, laneValueAt, lanesOf, parseLaneKey, songEnd, trackParts, isAudioTrack, secondsAt, clipSecondAt, type AudioClip, type Part } from "@fourhands/core";
 import { scaleMarks, toFraction } from "./automation-edit.js";
 import type { ArrangementRow } from "./arrangement-rows.js";
 import { staticValue } from "../../shared/automation.js";
@@ -122,6 +122,8 @@ export interface NotesLayer {
    * as the other tracks.
    */
   offColor?: string | undefined;
+  /** A frozen track: its notes in grey and faint, whoever wrote them. */
+  frozen?: boolean;
   /** Pitch classes to highlight, or null for the piano's white and black rows. */
   scale: ReadonlySet<number> | null;
   names: NoteNames;
@@ -235,8 +237,8 @@ export function drawNotes(s: Surface, v: RollView, layer: NotesLayer): void {
     const x = tickToX(v, note.start) + (d?.left ?? 0);
     const w = Math.max(3, note.duration * v.pxPerTick + (d ? d.right - d.left : 0));
     const fade = layer.fresh?.get(note.id);
-    ctx.globalAlpha = velocityOpacity(note.velocity) * (fade === undefined ? 1 : fade);
-    ctx.fillStyle = noteFill(note, layer.authorship, layer.offColor);
+    ctx.globalAlpha = velocityOpacity(note.velocity) * (fade === undefined ? 1 : fade) * (layer.frozen ? 0.45 : 1);
+    ctx.fillStyle = layer.frozen ? T.authorOff : noteFill(note, layer.authorship, layer.offColor);
     roundRect(ctx, x, y + 1, w, M.note, 3);
     ctx.fill();
     ctx.globalAlpha = 1;
@@ -544,7 +546,7 @@ export function drawArrangement(s: Surface, song: Song, tracks: readonly Track[]
       const edited = pv?.edit?.id === p.id ? pv.edit : p;
       const moving = pv?.drag?.ids.includes(p.id) && !pv.drag.copy && (pv.drag.ticks !== 0 || pv.drag.tracks !== 0);
       const state = moving ? "source" : pv?.selected.has(p.id) ? "selected" : "normal";
-      drawPartFrame(ctx, X(edited.start) + 1, y0 + 2, Math.max(2, (edited.end - edited.start) * px - 2), h, partLabel(p, layout), color, state);
+      drawPartFrame(ctx, X(edited.start) + 1, y0 + 2, Math.max(2, (edited.end - edited.start) * px - 2), h, partLabel(p, layout), color, state, !!track.frozen);
     }
     // A1: an audio track's parts show their waveform instead of notes.
     if (isAudioTrack(track)) {
@@ -562,6 +564,19 @@ export function drawArrangement(s: Surface, song: Song, tracks: readonly Track[]
         drawFades(ctx, box, shape, pv?.selected.has(p.id) === true);
       }
     }
+    // Frozen: what sounds is its audio, so its wave goes in every part and its notes behind it, faint.
+    if (track.frozen) {
+      const { file, seconds } = track.frozen;
+      const peaks = layout.peaks?.(file);
+      for (const p of trackParts(song, track.id)) {
+        const from = secondsAt(song, p.start);
+        const until = Math.min(seconds, secondsAt(song, p.end));
+        if (until <= from) continue;
+        const box = waveBox(X(p.start), (p.end - p.start) * px, y0, layout.laneHeight);
+        drawClipWave(ctx, box.x, box.y, box.w * ((until - from) / (secondsAt(song, p.end) - from)), box.h, color, peaks, from, until - from, 0.7);
+      }
+      ctx.globalAlpha = 0.3;
+    }
     ctx.fillStyle = color;
     const top = y0 + 2 + PART_BAND + 3;
     const inner = h - PART_BAND - 6;
@@ -570,6 +585,7 @@ export function drawArrangement(s: Surface, song: Song, tracks: readonly Track[]
       const y = top + inner * (1 - (n.pitch - lo) / range);
       ctx.fillRect(X(n.start), Math.round(y), Math.max(1.5, n.duration * px - 0.5), 2);
     }
+    ctx.globalAlpha = 1;
     // Scissors: where the cut would fall.
     if (pv?.cut && song.parts?.[pv.cut.id]?.trackId === track.id) {
       const cx = Math.round(X(pv.cut.at)) + 0.5;
@@ -744,10 +760,10 @@ export function drawPartEdges(s: Surface, v: RollView, parts: readonly { start: 
 }
 
 /** A part: body, name band, frame and name (docs/design.md, 7, «Parts»). */
-function drawPartFrame(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, name: string, color: string, state: "normal" | "selected" | "source" | "ghost"): void {
+function drawPartFrame(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, name: string, color: string, state: "normal" | "selected" | "source" | "ghost", frozen = false): void {
   ctx.save();
   const base = state === "source" ? 0.35 : 1;
-  ctx.globalAlpha = base * (state === "selected" ? 0.3 : state === "ghost" ? 0.26 : 0.16);
+  ctx.globalAlpha = base * (state === "selected" ? 0.3 : state === "ghost" ? 0.26 : frozen ? 0.07 : 0.16);
   ctx.fillStyle = color;
   roundRect(ctx, x, y, w, h, 3);
   ctx.fill();
@@ -760,7 +776,7 @@ function drawPartFrame(ctx: CanvasRenderingContext2D, x: number, y: number, w: n
   ctx.globalAlpha = strong ? 1 : base * 0.6;
   ctx.lineWidth = strong ? 1.5 : 1;
   ctx.strokeStyle = strong ? T.selectNote : color;
-  if (state === "ghost") ctx.setLineDash([4, 3]);
+  if (state === "ghost" || frozen) ctx.setLineDash([4, 3]);
   roundRect(ctx, x + 0.5, y + 0.5, w - 1, h - 1, 3);
   ctx.stroke();
   ctx.setLineDash([]);

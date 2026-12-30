@@ -1,4 +1,4 @@
-// Four Hands Engine: a frozen track sounds as it did (docs/audio-engine.md, 17). Code 120.
+// Four Hands Engine: a frozen track sounds as it did (docs/audio-engine.md, 21). Code 120.
 //
 // An instrument that is late and as loud as twice full scale, muted and with its fader down, is
 // rendered before its fader, with its effect and without it; then the clip player takes its slot

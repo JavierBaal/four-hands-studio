@@ -1,5 +1,5 @@
 /**
- * What cannot change in a frozen track (frozen.ts; docs/architecture.md, 4.7): apart, so the
+ * What cannot change in a frozen track (frozen.ts; docs/architecture.md, 4.6): apart, so the
  * document can look at the close of every transaction without depending on the commands.
  */
 import type { Op, Path } from "./document.js";

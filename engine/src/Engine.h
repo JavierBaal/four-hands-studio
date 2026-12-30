@@ -362,7 +362,7 @@ public:
     struct StemSpec
     {
         /**
-         * `strip` and `source` are what a track is frozen to (docs/audio-engine.md, 17): its sound before
+         * `strip` and `source` are what a track is frozen to (docs/audio-engine.md, 21): its sound before
          * the fader, whether it is muted or not, with its effects or straight out of its instrument.
          * They start with the song: what the plugins' latency adds in front is left out.
          */

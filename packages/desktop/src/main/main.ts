@@ -41,6 +41,8 @@ import { ClipMemory } from "./tempo/clip-memory.js";
 import type { HeardFile } from "./tempo/listen-worker.js";
 import { AudioLibrary, type ImportJob, type ListenJob, isAudioPath } from "./audio-library.js";
 import { type FitWanted, isFittedFile } from "../shared/clip-fit.js";
+import { freezeRender } from "./export/freeze.js";
+import type { FreezeRequest, FreezeResult, FrozenFile } from "../shared/freeze.js";
 import { measureRender } from "./export/measure.js";
 import { defaultExportFolder } from "./export/files.js";
 import type { Mp3Message } from "./export/mp3-worker.js";
@@ -476,7 +478,8 @@ async function collectPluginStates(song: Song, slots?: Set<number>, insertIds?: 
   const generation = engine.current.generation;
   for (const id of song.trackOrder) {
     const track = song.tracks[id];
-    if (track?.output !== "plugin" || !track.plugin) continue;
+    // A frozen track's slot plays its audio: its plugin's state is the one it left with.
+    if (track?.output !== "plugin" || !track.plugin || track.frozen) continue;
     const slot = stripOfTrack(track);
     if ((slots !== undefined || insertIds !== undefined) && !slots?.has(slot)) continue;
     // Only from a plugin this engine has loaded with what the song had: one just restarted answers
@@ -1046,6 +1049,10 @@ async function createWindow(): Promise<void> {
 // (it knows each track's strip); here the engine renders it and the MP3 is made on its own thread.
 
 let exportJob: ExportJob | null = null;
+/** Tracks being frozen (docs/audio-engine.md, 21). */
+let freezing: { cancelled: boolean } | null = null;
+/** The engine renders one thing at a time, and meanwhile it does not play. */
+const rendering = () => !!exportJob || measuring || !!freezing;
 
 function exportDefaults(): ExportDefaults {
   const settings = readSettings();
@@ -1079,7 +1086,7 @@ const mp3Encoding: ExportDeps["mp3"] = (job, progress) => {
 /** One export at a time, by the window or by the AI. */
 async function runExport(request: ExportRequest, by: "window" | "ai"): Promise<ExportResult> {
   const failed = (error: string): ExportResult => ({ ok: false, error, files: [], seconds: 0, lufs: -100, truePeak: -120 });
-  if (exportJob) return failed("An export is already under way");
+  if (rendering()) return failed("An export is already under way");
   const host = engine;
   if (!host || host.current.state !== "ready") return failed("The audio engine is not running");
   if (!host.canExport) return failed("This engine was built before export: build it again");
@@ -1153,7 +1160,7 @@ function planFromWindow(range: ExportRequest["range"], stems?: StemKey[], measur
  */
 let measuring = false;
 async function measureForAi(bars?: { from: number; to: number }): Promise<{ ok: true; seconds: number; ms: number } | { ok: false; error: string }> {
-  if (exportJob || measuring) return { ok: false, error: "An export or another measurement is under way" };
+  if (rendering()) return { ok: false, error: "An export or another measurement is under way" };
   if (!engine || engine.current.state !== "ready") return { ok: false, error: "The audio engine is not running" };
   let made = await planFromWindow("song", undefined, bars ?? {});
   for (let waited = 0; !made.plan && /sounds|still loading/.test(made.error ?? "") && waited < (/clips/.test(made.error ?? "") ? 180 : 30); waited++) {
@@ -1182,9 +1189,45 @@ async function measureForAi(bars?: { from: number; to: number }): Promise<{ ok: 
   }
 }
 
+/** Freezes tracks: one pass for all of them, and each file goes to the audio folder with its waveform. */
+async function runFreeze(request: FreezeRequest): Promise<FreezeResult> {
+  if (rendering()) return { ok: false, error: "An export or another measurement is under way" };
+  const host = engine;
+  if (!host || host.current.state !== "ready") return { ok: false, error: "The audio engine is not running" };
+  if (!host.canFreeze) return { ok: false, error: "This engine was built before freezing: build it again" };
+  const job = { cancelled: false };
+  freezing = job;
+  const dir = path.join(app.getPath("temp"), `fourhands-freeze-${process.pid}-${Date.now()}`);
+  const started = Date.now();
+  let result: FreezeResult;
+  try {
+    const rendered = await freezeRender(host, request, { dir, rate: host.sampleRate, progress: (fraction) => win?.webContents.send(CH.freezeProgress, fraction) });
+    if (!rendered.ok) result = rendered;
+    else {
+      const files: FrozenFile[] = [];
+      for (const t of rendered.tracks) {
+        if (job.cancelled) break;
+        if (t.path === null) files.push({ id: t.id, file: null, seconds: 0 });
+        else {
+          const { file, meta } = await audioLibrary().keep(t.path, path.basename(t.path));
+          files.push({ id: t.id, file, seconds: meta.seconds });
+        }
+      }
+      result = job.cancelled ? { ok: false, cancelled: true, error: "Cancelled" } : { ok: true, files };
+    }
+  } catch (e) {
+    result = { ok: false, error: e instanceof Error ? e.message : String(e) };
+  } finally {
+    freezing = null;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+  appendLog({ type: "freeze", tracks: request.tracks.map((t) => t.id), effects: request.effects, seconds: request.plan.seconds, ms: Date.now() - started, ok: result.ok, ...(result.ok ? { files: result.files } : { error: result.error }) });
+  return result;
+}
+
 async function exportForAi(choices: { range: "song" | "loop"; wav: WavQuality | null; mp3: boolean; title?: string | undefined; stems?: StemRequest | undefined }): Promise<ExportResult> {
   const failed = (error: string): ExportResult => ({ ok: false, error, files: [], seconds: 0, lufs: -100, truePeak: -120 });
-  if (exportJob) return failed("An export is already under way");
+  if (rendering()) return failed("An export is already under way");
   if (!engine || engine.current.state !== "ready") return failed("The audio engine is not running");
   // The engine may still be loading the built-in sounds or a track's plugin: wait for it a while.
   let made = await planFromWindow(choices.range, choices.stems?.keys);
@@ -1211,6 +1254,12 @@ function registerExport(): void {
   });
   ipcMain.handle(CH.exportAudio, (_e, request: ExportRequest) => runExport(request, "window"));
   ipcMain.on(CH.exportCancel, () => exportJob?.cancel());
+  ipcMain.handle(CH.freeze, (_e, request: FreezeRequest) => runFreeze(request));
+  ipcMain.on(CH.freezeCancel, () => {
+    if (!freezing) return;
+    freezing.cancelled = true;
+    engine?.send({ type: "exportCancel" });
+  });
   ipcMain.on(CH.exportShow, (_e, file: unknown) => {
     if (typeof file === "string" && fs.existsSync(file)) shell.showItemInFolder(file);
   });
@@ -1235,7 +1284,11 @@ function registerIpc(): void {
   ipcMain.handle(CH.snapshot, () => songs!.snapshot());
   ipcMain.handle(CH.request, async (_e, request: Request) => {
     // Cloning a track: its plugins say what they hold first, for the clone to start with it.
-    if (request.type === "run") for (const c of request.commands) if (c.type === "cloneTrack") await songs!.readPluginStates(c.id);
+    if (request.type === "run") {
+      for (const c of request.commands) if (c.type === "cloneTrack") await songs!.readPluginStates(c.id);
+      // Freezing takes the plugins out of the engine: what they hold now is what they come back with.
+      for (const c of request.commands) if (c.type === "freezeTracks") for (const track of c.tracks) await songs!.readPluginStates(track.id);
+    }
     return songs!.handle(request);
   });
   ipcMain.handle(CH.soundFont, async () => {
@@ -1382,11 +1435,11 @@ function registerIpc(): void {
   // F2.2 (04/11/2026): where the song is, for the plugins' transport.
   // While exporting, the engine plays the song from the export only (F2.4): the window's notes wait.
   ipcMain.on(CH.engineTransport, (_e, points: unknown) => {
-    if (!exportJob && !measuring && Array.isArray(points) && points.length) engine?.send({ type: "transport", points });
+    if (!rendering() && Array.isArray(points) && points.length) engine?.send({ type: "transport", points });
   });
   // F2.4: the mix automation goes like the transport, and waits too while exporting or measuring.
   ipcMain.on(CH.engineAutomation, (_e, lanes: unknown) => {
-    if (!exportJob && !measuring && Array.isArray(lanes) && lanes.length) engine?.send({ type: "automation", lanes });
+    if (!rendering() && Array.isArray(lanes) && lanes.length) engine?.send({ type: "automation", lanes });
   });
   // Automating by hand (30/12/2026): what a plugin publishes, and what the strips over the windows say.
   ipcMain.handle(CH.engineParams, async (_e, where: unknown) => {
@@ -1405,18 +1458,18 @@ function registerIpc(): void {
     if (engine?.current.state === "ready" && i) void engine.request({ type: "strips", texts: i.texts, automated: i.automated }).catch(() => {});
   });
   ipcMain.on(CH.engineMidi, (_e, events: EngineMidiEvent[]) => {
-    if (!exportJob && !measuring && Array.isArray(events) && events.length) engine?.send({ type: "midi", events });
+    if (!rendering() && Array.isArray(events) && events.length) engine?.send({ type: "midi", events });
   });
-  ipcMain.on(CH.enginePanic, () => !exportJob && !measuring && engine?.send({ type: "panic" }));
+  ipcMain.on(CH.enginePanic, () => !rendering() && engine?.send({ type: "panic" }));
   // P1 (12/12/2026, docs/audio-engine.md, 11): the engine plays the song on its own clock; the
   // window sends it the song (whole) when it plays and again when it changes.
   ipcMain.on(CH.enginePlay, (_e, message: unknown) => {
-    if (exportJob || measuring || !engine || typeof message !== "object" || message === null) return;
+    if (rendering() || !engine || typeof message !== "object" || message === null) return;
     enginePlaying = true;
     engine.send({ ...(message as Record<string, unknown>), type: "play" });
   });
   ipcMain.on(CH.enginePlanUpdate, (_e, plan: unknown) => {
-    if (exportJob || measuring || !engine || !enginePlaying || typeof plan !== "object" || plan === null) return;
+    if (rendering() || !engine || !enginePlaying || typeof plan !== "object" || plan === null) return;
     engine.send({ ...(plan as Record<string, unknown>), type: "planUpdate" });
   });
   ipcMain.on(CH.enginePlayStop, () => stopEnginePlayback());
@@ -1623,6 +1676,8 @@ function registerIpc(): void {
   });
   ipcMain.on(CH.audioClips, (_e, slot: unknown, files: unknown) => {
     if (typeof slot !== "number" || !Array.isArray(files)) return;
+    // The clip player takes the slot: whatever plugin was there has left it.
+    loadedPlugins.slotGone(slot);
     const paths = files.map((f) => (typeof f === "string" ? clipPath(f) : ""));
     // Each one it could not open; a stretched copy still being made ("") is no news.
     engine

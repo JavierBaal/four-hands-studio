@@ -75,6 +75,9 @@ input.inline.mixval { height: 16px; padding: 0 2px; font-size: 10px; text-align:
 .msb.plugb:hover:not(:disabled) { color: var(--text); border-color: var(--line-on); }
 .msb.plugb:disabled { opacity: .4; cursor: default; }
 .msb.plugb svg { width: 14px; height: 14px; }
+.msb.frz { background: var(--bg-control-on); border-color: var(--line-on); color: var(--text); }
+.msb.frz.out { border-color: var(--clip); color: var(--clip); }
+.msb.frz.out:hover:not(:disabled) { border-color: var(--clip); color: var(--clip); }
 .msb { width: 22px; height: 20px; border-radius: 4px; border: 1px solid var(--line-control); background: transparent; color: var(--text-2); font-size: 11px; cursor: pointer; padding: 0; }
 .msb.on { background: var(--bg-control-on); border-color: var(--line-on); color: var(--text); }
 .lanes { flex: 1; min-width: 0; position: relative; }
@@ -1142,3 +1145,36 @@ button.expcheck.on { background: var(--text); border-color: var(--text); }
 @keyframes lanefresh { 0%, 60% { background: var(--bg-control-on); } }
 .autohint { position: absolute; right: 10px; font-size: 11px; color: var(--text-2); pointer-events: none; }
 @media (prefers-reduced-motion: reduce) { .alh.fresh { animation: none; background: var(--bg-control-on); } .aphdr .chev { transition: none; } }
+
+/* Frozen tracks (30/12/2026, approved sketches congelar_1 to congelar_6; docs/design.md, "Frozen tracks") */
+span.tsnd { cursor: default; }
+span.tsnd:hover { color: var(--text-2); }
+.frzline i { flex: 1; height: 3px; border-radius: 2px; background: var(--line); overflow: hidden; min-width: 20px; }
+.frzline i b { display: block; height: 100%; background: var(--text); }
+.tsnd.frzout, .tsnd.frzout:hover { color: var(--clip); text-decoration: underline; text-underline-offset: 2px; }
+.tsnd:disabled { opacity: .5; cursor: default; }
+.frzbar { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 0 12px; flex: none; background: var(--bg-card); border-bottom: 1px solid var(--line); color: var(--text-2); }
+.frzbar svg { width: 14px; height: 14px; flex: none; }
+.frzbar p { margin: 0; flex: 1; min-width: 0; }
+.frzbar .btn { height: 28px; padding: 0 12px; border-radius: 7px; }
+.frzbar[data-tried="true"] { color: var(--text); animation: frztried 1.2s; }
+@keyframes frztried { 0%, 50% { background: var(--bg-control-on); } }
+@media (prefers-reduced-motion: reduce) { .frzbar[data-tried="true"] { animation: none; } }
+.frzdlg { width: min(500px, calc(100vw - 32px)); max-height: calc(100vh - 48px); box-sizing: border-box; display: flex; flex-direction: column; padding: 14px 16px; background: var(--bg-card); border: 1px solid var(--line-control); border-radius: 10px; box-shadow: 0 12px 32px rgba(0, 0, 0, .45); font-size: 13px; }
+.frzdlg h2 { margin: 0 0 2px; font-size: 15px; font-weight: 600; }
+.frzdlg > p { margin: 0 0 10px; color: var(--text-2); }
+.frzdlg input { color-scheme: dark; accent-color: var(--text); width: 15px; height: 15px; margin: 0; flex: none; }
+.frzlist { overflow-y: auto; min-height: 60px; }
+.frzlist label { display: grid; grid-template-columns: 20px 1fr 150px 44px; gap: 10px; align-items: center; height: 30px; border-top: 1px solid var(--line-soft); cursor: pointer; }
+.frzlist label.off { opacity: .55; cursor: default; }
+.frzname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.frzlist i { height: 6px; border-radius: 3px; background: var(--line-soft); overflow: hidden; }
+.frzlist i b { display: block; height: 100%; border-radius: 3px; }
+.frzlist .mono { text-align: right; font-size: 11px; color: var(--text-2); }
+.frzfx { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line-soft); cursor: pointer; }
+.frzfx small { display: block; color: var(--text-2); font-size: 12px; }
+.frzfoot { display: flex; align-items: center; gap: 8px; padding-top: 12px; border-top: 1px solid var(--line); }
+.frzfoot p { flex: 1; margin: 0; color: var(--text-2); }
+.frzfoot p b { color: var(--text); font-weight: 600; }
+.frzfoot .btn { height: 28px; padding: 0 12px; border-radius: 7px; }
+.cfx.frozen .cslot { opacity: .45; }

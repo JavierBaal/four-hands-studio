@@ -1,5 +1,5 @@
 /**
- * Frozen tracks (docs/architecture.md, 4.7): a track that sounds through a plugin plays its own
+ * Frozen tracks (docs/architecture.md, 4.6): a track that sounds through a plugin plays its own
  * sound already rendered to audio, and its plugins leave the engine. The score stays in the song as
  * it was, visible but closed to changes until the track is unfrozen.
  *
@@ -97,6 +97,7 @@ export function frozenToAudio(tx: Transaction, id: string, name: string): string
 // ---------------------------------------------------------------------------
 // How it sounds
 
+/** The last answer for a song. The same object changes in place (the window's copy, the document's), so its revision counts too. */
 const sounding = new WeakMap<Song, Song>();
 
 /**
@@ -112,7 +113,10 @@ export function songAsHeard(song: Song): Song {
   const frozen = song.trackOrder.map((id) => song.tracks[id]).filter((t): t is Track & { frozen: FrozenAudio } => !!t?.frozen);
   if (!frozen.length) return song;
   const known = sounding.get(song);
-  if (known) return known;
+  if (known?.revision === song.revision) {
+    known.context = song.context;
+    return known;
+  }
   const tracks = { ...song.tracks };
   const parts: Record<string, Part> = {};
   const ids = new Set(frozen.map((t) => t.id));

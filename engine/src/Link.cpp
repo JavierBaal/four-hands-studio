@@ -973,7 +973,7 @@ juce::var Link::handle (const juce::var& m, Connection& from)
         // cancelled, error, lufs, truePeak, stems, sumResidual } with the engine back on the device.
         // `path` may be empty when `stems` ([{ path, kind: "track" | "bus" | "builtIn", index }]) are
         // wanted alone (docs/audio-engine.md, 10.1). The kinds "strip" and "source" are the sound a track
-        // is frozen to, with its effects or without them (docs/audio-engine.md, 17).
+        // is frozen to, with its effects or without them (docs/audio-engine.md, 21).
         if (! engine.exporting())
             return error ("export", "exportBegin first");
         const auto path = m["path"].toString();

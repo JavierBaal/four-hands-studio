@@ -2532,6 +2532,132 @@ check("«Usar otra ficha…» lists the catalog's cards and links the chosen one
   check("…and it undoes in one step", (await own()).length === before2.length);
 }
 
+// Frozen tracks (core frozen.ts; docs/design.md, "Frozen tracks"): one, several, out of tempo, and as audio.
+{
+  await page.goto(`http://localhost:${port}/index.html?song=invasion`);
+  await page.waitForFunction(() => window.fhReady && window.fhTest);
+  const undo = async () => {
+    await page.evaluate(() => window.fhTest.replica.undoLast());
+    await settle();
+  };
+  const ids = await page.evaluate(async () => {
+    const { replica } = window.fhTest;
+    const ids = replica.song.trackOrder.slice(0, 4);
+    await replica.run("x", ids.slice(0, 3).flatMap((id) => [{ type: "updateTrack", id, changes: { output: "plugin", plugin: { id: "VST3-Kontakt 8-1", name: "Kontakt 8" } } }, { type: "addInsert", target: id, spec: { kind: "compressor" } }]));
+    await replica.setContext({ activeTrackId: ids[0] });
+    return ids;
+  });
+  await page.waitForTimeout(500);
+  const [a, b, c, builtIn] = ids;
+  const track = async (id) => (await song()).tracks[id];
+  const head = (i) => page.locator(".thdr").nth(i);
+  const menuOf = async (i) => {
+    await head(i).click({ button: "right", position: { x: 40, y: 10 } });
+    await settle();
+    return page.locator(".menu");
+  };
+  const notice = () => page.evaluate(() => window.fhTest.actions.notice);
+  const engine = () => page.evaluate(() => ({ loaded: [...window.fhTest.ai.engine.loaded.keys()], requests: window.fhTest.ai.freezeState.requests.length }));
+  await page.evaluate(() => (window.fhTest.ai.freezeState.stepMs = 150));
+  let menu = await menuOf(3);
+  check("a built-in sound has nothing to freeze", !/Congelar/.test(await menu.innerText()));
+  await page.keyboard.press("Escape");
+  menu = await menuOf(0);
+  check("a track with a plugin does", /Congelar pista[^]*Congelar varias…[^]*Convertir en pista de audio/.test(await menu.innerText()), await menu.innerText());
+  await menu.getByText("Congelar pista", { exact: true }).click();
+  await page.waitForTimeout(320);
+  check("while it freezes, its header shows how far it is", (await head(0).locator('[role="progressbar"]').count()) === 1 && /Congelando/.test(await head(0).innerText()));
+  await page.keyboard.press("Space");
+  await settle();
+  check("…and nothing plays", !(await page.evaluate(() => window.fhTest.audio.player.playing)) && /cuando termine/.test((await notice()) ?? ""), await notice());
+  await page.waitForTimeout(700);
+  const frozen = (await track(a)).frozen;
+  check("frozen with its effects, in one undo step", frozen?.effects === true && /congelaste la pista/.test(await lastLabel()), JSON.stringify(frozen));
+  check("the snowflake takes the place of the plugin's window button", (await head(0).locator(".frz").count()) === 1 && (await head(0).locator(".plugb").count()) === 1 && /Congelada con sus efectos/.test(await head(0).innerText()));
+  const requests = await page.evaluate(() => window.fhTest.ai.freezeState.requests[0]);
+  check("the engine was asked for that track alone", requests.tracks.length === 1 && requests.effects === true && new Set(requests.plan.midi.filter((e) => e.data[0] >> 4 === 9).map((e) => e.slot)).size === 1);
+
+  const bar = page.locator(".frzbar");
+  check("over its notes, why they do not move", /La partitura se ve, pero no se edita/.test(await bar.innerText()));
+  const before = JSON.stringify((await song()).notes);
+  const note = await page.evaluate((id) => {
+    const { replica, view } = window.fhTest;
+    const n = Object.values(replica.song.notes).filter((x) => x.trackId === id).sort((x, y) => x.start - y.start)[0];
+    return { id: n.id, pitch: n.pitch };
+  }, a);
+  await page.keyboard.press("2");
+  const grid = await page.locator(".pgrid canvas").first().boundingBox();
+  await page.mouse.click(grid.x + 200, grid.y + 60);
+  await settle();
+  check("trying to write says it, and writes nothing", /para cambiar una nota hay que descongelarla/.test(await bar.innerText()) && JSON.stringify((await song()).notes) === before);
+  await page.keyboard.press("1");
+  await page.evaluate((id) => window.fhTest.replica.setContext({ selection: [id] }), note.id);
+  await page.evaluate(() => document.activeElement?.blur());
+  await page.keyboard.press("ArrowUp");
+  await settle();
+  check("moving it with the keys too", JSON.stringify((await song()).notes) === before && /está congelada: descongélala/.test((await notice()) ?? ""), await notice());
+  await page.evaluate((id) => window.fhTest.replica.run("vol", [{ type: "updateTrack", id, changes: { volume: 0.4 } }]), a);
+  check("its fader does move", (await track(a)).volume === 0.4);
+  await undo();
+
+  // Another tempo.
+  await page.evaluate(() => window.fhTest.replica.run("tempo", [{ type: "setSongProperties", props: { tempo: 500000 } }]));
+  await settle();
+  check("with another tempo it says so, in its header", (await head(0).locator(".frz.out").count()) === 1 && /Otro tempo: recongelar/.test(await head(0).innerText()));
+  menu = await menuOf(0);
+  check("…in its menu, and it cannot be turned into audio as it is", /Volver a congelar/.test(await menu.innerText()) && (await menu.locator("button, [role=menuitem]").filter({ hasText: "Convertir en pista de audio" }).isDisabled()));
+  await page.keyboard.press("Escape");
+  await head(0).locator(".frzout").click();
+  await page.waitForFunction((id) => window.fhTest.replica.song.tracks[id].frozen?.tempo === "[500000]", a, { timeout: 15000 });
+  check("a click freezes it again at the new tempo", (await head(0).locator(".frz.out").count()) === 0 && (await track(a)).frozen.effects === true);
+
+  // Cancelled: nothing changes.
+  menu = await menuOf(1);
+  await menu.getByText("Congelar pista", { exact: true }).click();
+  await page.waitForTimeout(200);
+  menu = await menuOf(1);
+  await menu.getByText("Cancelar la congelación", { exact: true }).click();
+  await page.waitForTimeout(500);
+  check("cancelled, the track stays as it was", !(await track(b)).frozen && (await page.evaluate(() => window.fhTest.audio.freezing)) === null);
+
+  // Changed meanwhile: not frozen.
+  await page.evaluate((id) => void window.fhTest.actions.freeze([id]), b);
+  await page.waitForTimeout(200);
+  await page.evaluate((id) => window.fhTest.replica.run("nota", [{ type: "addNotes", trackId: id, notes: [{ pitch: 60, start: 0, duration: 100, velocity: 90 }] }]), b);
+  await page.waitForTimeout(700);
+  check("written on while it froze, it is not frozen, and says why", !(await track(b)).frozen && /ha cambiado mientras tanto/.test((await notice()) ?? ""), await notice());
+  await undo();
+
+  // Several.
+  await page.evaluate(({ a, b, c }) => {
+    window.fhTest.audio.workShares = new Map([[b, 0.13], [c, 0.1], [a, 0.01]]);
+    window.fhTest.actions.openFreeze(true);
+  }, { a, b, c });
+  await settle();
+  const dlg = page.locator(".frzdlg");
+  const rows = await dlg.locator(".frzlist label").allInnerTexts();
+  check("several: the ones that weigh most first and ticked, the frozen one apart", rows.length === 3 && /13 %/.test(rows[0]) && /ya congelada/.test(rows[2]) && /2 pistas: 23 % menos de trabajo/.test(await dlg.innerText()), `${rows.join(" | ")} ${await dlg.locator(".frzfoot").innerText()}`);
+  await dlg.getByText("Dejar los efectos fuera").click();
+  await settle();
+  check("with the effects out, it promises less", /hasta 23 % menos de trabajo/.test(await dlg.innerText()));
+  await dlg.getByRole("button", { name: "Congelar" }).click();
+  await page.waitForFunction(({ b, c }) => [b, c].every((id) => window.fhTest.replica.song.tracks[id].frozen), { b, c }, { timeout: 5000 });
+  check("both in one pass and one undo step, their effects playing on", !(await track(b)).frozen.effects && /congelaste 2 pistas/.test(await lastLabel()) && (await page.evaluate(() => window.fhTest.ai.freezeState.requests.at(-1).tracks.length)) === 2);
+
+  // As audio.
+  const count = (await song()).trackOrder.length;
+  await page.evaluate((id) => window.fhTest.actions.frozenToAudio(id), b);
+  await settle();
+  const after = await song();
+  const copy = after.tracks[after.trackOrder[after.trackOrder.indexOf(b) + 1]];
+  check("turned into audio: a track under it, chosen, and the frozen one muted", after.trackOrder.length === count + 1 && copy.kind === "audio" && /\(audio\)$/.test(copy.name) && copy.inserts?.length >= 1 && after.tracks[b].mute && !!after.tracks[b].frozen && after.context.activeTrackId === copy.id, JSON.stringify(copy));
+  await undo();
+  await page.evaluate((id) => window.fhTest.replica.setContext({ activeTrackId: id }), a);
+  await head(0).locator(".frz").click();
+  await page.waitForTimeout(400);
+  check("a click on the snowflake unfreezes it, its plugin comes back and its notes move again", !(await track(a)).frozen && (await head(0).locator(".plugb:not(.frz)").count()) === 1 && (await bar.count()) === 0);
+}
+
 // The summary at the very end, so every block above is counted.
 console.log(`${passed} passed, ${failures.length} failed`);
 for (const f of failures) console.log("FAIL", f);

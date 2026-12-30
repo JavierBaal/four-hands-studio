@@ -13,6 +13,7 @@ import { checkSum, stemChoices, stemFileName, stemsFolderName, type StemKey } fr
 import type { ReferencesWindowState } from "../shared/references.js";
 import { harnessReferenceSeed } from "./harness-references.js";
 import type { ReferenceAction } from "./references-store.js";
+import type { FreezeRequest, FreezeResult } from "../shared/freeze.js";
 import type { ExportDefaults, ExportPlan, ExportProgress, ExportRangeKind, ExportRequest, ExportResult, ExportedStem } from "../shared/export.js";
 import { type AddedAudio, type AudioProgress, type AiApply, type AiState, type AiTone, DEFAULT_AI_APPLY, DEFAULT_AI_TONE, type FileState, type FolderKind, type Folders, type MenuAction, type ToolKind, NO_AI, type PatchMessage, type Reply, type Request, type SkillCardInfo, type SkillImportResult, type Snapshot, type SoundBankInfo, type ViewInfo, type NotesModelState, type NotesWorking, undoStateOf } from "../shared/protocol.js";
 import type { NotesKind, ReadNotesResult } from "../shared/heard.js";
@@ -205,6 +206,10 @@ export interface Bridge {
   exportAudio(request: ExportRequest): Promise<ExportResult>;
   exportCancel(): void;
   onExportProgress(listener: (progress: ExportProgress) => void): () => void;
+  /** Renders tracks to freeze them (shared/freeze.ts); the song changes afterwards, from here. */
+  freeze(request: FreezeRequest): Promise<FreezeResult>;
+  freezeCancel(): void;
+  onFreezeProgress(listener: (fraction: number) => void): () => void;
   /** Shows the file in the system's file manager. */
   exportShow(file: string): void;
   /** The AI's export_audio: the main process asks the window for what the engine plays. */
@@ -217,6 +222,15 @@ export interface Bridge {
 
 export function windowBridge(): Bridge | null {
   return (window as unknown as { fh?: Bridge }).fh ?? null;
+}
+
+/** What the harness's engine does when it freezes, for the tests to look at and to change. */
+export interface FreezeState {
+  cancelled: boolean;
+  stepMs: number;
+  requests: FreezeRequest[];
+  /** Tracks that never sound. */
+  silent: Set<string>;
 }
 
 /** What the user did in the strip over a plugin's window. */
@@ -244,7 +258,7 @@ export function memoryBridge(
     /** The user's library cards at start. */
     libraries?: LibraryCard[];
   } = {},
-): Bridge & { doc: SongDocument; setAi(state: AiState): void; closed: string[]; exportState: { defaults: ExportDefaults; requests: ExportRequest[]; cancelled: boolean; stepMs: number }; engine: { loaded: Map<number, string>; midi: EngineMidiEvent[]; shown: number[]; mix: EngineStrip[]; buses: EngineBusMix[]; routing?: EngineRouting; master?: number; meters?: EngineLevels; load?: EngineLoad; inserts: Map<number, EngineInsert[]>; shownInserts: string[]; failPlugin?: string; params: Array<[string, number, number]>; reduction?: number; transport: EngineTransportPoint[]; automation: EngineAutomationLane[]; published: Record<string, PluginParam[]>; strips?: StripsInfo; strip?: (e: StripEvent) => void } } {
+): Bridge & { doc: SongDocument; setAi(state: AiState): void; closed: string[]; freezeState: FreezeState; exportState: { defaults: ExportDefaults; requests: ExportRequest[]; cancelled: boolean; stepMs: number }; engine: { loaded: Map<number, string>; midi: EngineMidiEvent[]; shown: number[]; mix: EngineStrip[]; buses: EngineBusMix[]; routing?: EngineRouting; master?: number; meters?: EngineLevels; load?: EngineLoad; inserts: Map<number, EngineInsert[]>; shownInserts: string[]; failPlugin?: string; params: Array<[string, number, number]>; reduction?: number; transport: EngineTransportPoint[]; automation: EngineAutomationLane[]; published: Record<string, PluginParam[]>; strips?: StripsInfo; strip?: (e: StripEvent) => void } } {
   const now = options.now ?? Date.now;
   const doc = new SongDocument(song, { now });
   const patchListeners = new Set<(m: PatchMessage) => void>();
@@ -317,6 +331,8 @@ const refState = (): ReferencesWindowState => ({
 
 const libraryListeners = new Set<(c: LibraryCatalog) => void>();
   const exportProgress = new Set<(p: ExportProgress) => void>();
+  const freezeProgress = new Set<(fraction: number) => void>();
+  const freezeState: FreezeState = { cancelled: false, stepMs: 60, requests: [], silent: new Set() };
   const exportFolder = "C:\\Users\\fran\\Documents\\Four Hands\\Exportaciones";
   const exportState = {
     defaults: { folder: exportFolder, defaultFolder: exportFolder, artist: "", wav: { rate: 48000, bits: 24 }, mp3: true } as ExportDefaults,
@@ -590,6 +606,18 @@ const libraryListeners = new Set<(c: LibraryCatalog) => void>();
     },
     exportCancel: () => void (exportState.cancelled = true),
     onExportProgress: (l) => on(exportProgress, l),
+    freeze: async (request) => {
+      freezeState.requests.push(structuredClone(request));
+      freezeState.cancelled = false;
+      for (const fraction of [0.15, 0.4, 0.62, 0.85]) {
+        await new Promise((r) => setTimeout(r, freezeState.stepMs));
+        if (freezeState.cancelled) return { ok: false, cancelled: true, error: "Cancelled" };
+        freezeProgress.forEach((l) => l(fraction));
+      }
+      return { ok: true, files: request.tracks.map((t) => ({ id: t.id, file: freezeState.silent.has(t.id) ? null : `frozen-${t.id}.wav`, seconds: request.plan.seconds + 2 })) };
+    },
+    freezeCancel: () => void (freezeState.cancelled = true),
+    onFreezeProgress: (l) => on(freezeProgress, l),
     exportShow: (file) => console.log("[fh] show", file),
     onExportPlanRequest: () => () => {},
     exportPlanReply: () => {},
@@ -607,6 +635,7 @@ const libraryListeners = new Set<(c: LibraryCatalog) => void>();
     },
     closed,
     exportState,
+    freezeState,
   };
 }
 

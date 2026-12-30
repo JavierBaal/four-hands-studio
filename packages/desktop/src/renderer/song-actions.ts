@@ -47,6 +47,7 @@ import { SIZE, TRACK_PALETTE, trackColor, trackColorIndex } from "./theme.js";
 import { dbToVolume, formatDb, parseDb, parsePan, parseReverb, volumeToDb } from "../shared/mix.js";
 import { type FileTempo, formatBpm, formatGain, formatSeconds, signed, tempoForSong } from "../shared/clip-fit.js";
 import type { FileKey } from "../shared/clip-key.js";
+import { canFreeze, frozenStale } from "@fourhands/core";
 import { SILENCE_DB, type AutoPoint, laneValueAt, lanesOf, parseLaneKey } from "@fourhands/core";
 import { staticValue } from "../shared/automation.js";
 import { paramLabel } from "../shared/param-labels.js";
@@ -152,6 +153,12 @@ export class SongActions {
   ) {
     // Also when the user's AI asked for it (get_clip_notes): the clip shows it the same.
     this.bridge?.onEngineStrip((e) => this.stripAction(e));
+    if (this.audio) this.audio.onSay = (text) => this.say(text);
+    this.replica.onFrozen = (name) => {
+      const text = this.t("frozenLocked", { name });
+      this.say(text);
+      return text;
+    };
     this.bridge?.onNotesWorking((w) => {
       this.notesWorking = w;
       this.changed();
@@ -929,6 +936,94 @@ export class SongActions {
     void this.replica.setContext({ activeTrackId: reply.results[0] as string, selection: [] });
   }
 
+  // -------------------------------------------------------------------------
+  // Frozen tracks (core frozen.ts; docs/design.md, "Frozen tracks")
+
+  /** «Congelar varias pistas» is open. */
+  freezeOpen = false;
+
+  /** How many times in a row someone tried to change the frozen score they are looking at; the bar over it says why not. */
+  frozenTried = 0;
+
+  frozenTry(): void {
+    this.frozenTried++;
+    clearTimeout(this.triedTimer);
+    this.triedTimer = setTimeout(() => {
+      this.frozenTried = 0;
+      this.changed();
+    }, 4000);
+    this.changed();
+  }
+  private triedTimer: ReturnType<typeof setTimeout> | undefined;
+
+  openFreeze(open: boolean): void {
+    this.editor.closeMenus();
+    this.freezeOpen = open;
+    this.changed();
+  }
+
+  /** Tracks that can be frozen now, in the song's order. */
+  freezable(): Track[] {
+    return this.song.trackOrder.map((id) => this.song.tracks[id]).filter((t): t is Track => canFreeze(t));
+  }
+
+  /** Renders the tracks and freezes them, in one undo step. True when they are. */
+  async freeze(ids: readonly string[], effects = true): Promise<boolean> {
+    const audio = this.audio;
+    const list = ids.filter((id) => canFreeze(this.song.tracks[id]));
+    if (!audio || !list.length) return false;
+    const r = await audio.renderFrozen(list, effects);
+    if (!r.ok) {
+      if (r.error !== "cancelled") this.say(r.error === "failed" ? this.t("freezeFailed", { error: r.detail ?? "" }) : this.t(({ engine: "freezeNoEngine", plugins: "freezeNoPlugins", busy: "freezeNoPlay", changed: "freezeChanged" } as const)[r.error]));
+      return false;
+    }
+    const names = (some: readonly string[]) => some.map((id) => this.song.tracks[id]?.name ?? id).join(", ");
+    if (r.silent.length) this.say(this.t("freezeSilent", { name: names(r.silent) }));
+    if (!r.frozen.length) return false;
+    const label = r.frozen.length === 1 ? this.h("hFreeze", { name: names([r.frozen[0]!.id]) }) : this.h("hFreezeMany", { n: r.frozen.length });
+    return (await this.run(label, [{ type: "freezeTracks", tracks: r.frozen }])).ok;
+  }
+
+  async unfreeze(id: string): Promise<void> {
+    const track = this.song.tracks[id];
+    if (track?.frozen) await this.run(this.h("hUnfreeze", { name: track.name }), [{ type: "unfreezeTracks", ids: [id] }]);
+  }
+
+  /** The tempo changed: back to its plugin, and to audio again at the tempo of now. */
+  async refreeze(id: string): Promise<void> {
+    const effects = !!this.song.tracks[id]?.frozen?.effects;
+    if (this.audio?.freezing) return this.say(this.t("freezeNoPlay"));
+    await this.unfreeze(id);
+    await this.freeze([id], effects);
+  }
+
+  /** The track's sound as an audio track under it; it stays frozen and muted (frozen first, if it was not). */
+  async frozenToAudio(id: string): Promise<void> {
+    const track = this.song.tracks[id];
+    if (!track || (!track.frozen && !(await this.freeze([id])))) return;
+    const name = this.t("frozenAudioName", { name: track.name });
+    const reply = await this.run(this.h("hFrozenToAudio", { name: track.name }), [{ type: "frozenToAudio", id, name }]);
+    if (!reply.ok) return this.say(reply.error);
+    void this.replica.setContext({ activeTrackId: reply.results[0] as string, selection: [] });
+  }
+
+  /** The track menu's items: only where there is a plugin to take out of the engine. */
+  private freezeItems(track: Track): MenuItem[] {
+    if (!canFreeze(track)) return [];
+    const { t, audio } = this;
+    const close = (fn: () => void) => () => (this.editor.closeMenus(), fn());
+    if (audio?.freezing) return [{ separator: true }, { label: t("freezeCancel"), run: close(() => audio.cancelFreeze()) }];
+    const stale = frozenStale(this.song, track) || !!audio?.frozenLost(track);
+    return [
+      { separator: true },
+      ...(track.frozen
+        ? [{ label: t("unfreeze"), run: close(() => void this.unfreeze(track.id)) }, ...(stale ? [{ label: t("refreeze"), run: close(() => void this.refreeze(track.id)) }] : [])]
+        : [{ label: t("freeze"), run: close(() => void this.freeze([track.id])) }]),
+      { label: t("freezeMany"), run: () => this.openFreeze(true) },
+      { label: t("frozenToAudio"), disabled: stale, run: close(() => void this.frozenToAudio(track.id)) },
+    ];
+  }
+
   renameTrack(id: string, name: string): void {
     const track = this.song.tracks[id];
     const clean = name.trim();
@@ -1501,6 +1596,8 @@ export class SongActions {
     const found = findInsert(this.song, id);
     if (!found) return;
     if (found.insert.kind === "plugin") {
+      const track = this.song.tracks[found.target];
+      if (track?.frozen?.effects) return this.say(this.t("frozenLocked", { name: track.name }));
       void this.audio?.showInsert(id);
       return;
     }
@@ -1692,6 +1789,7 @@ export class SongActions {
       { label: t("autoDo"), run: close(() => this.automateMenu(id, x, y)) },
       { label: t("trackMenuColor"), swatch: trackColor(track.color), shortcut: "›", run: () => this.colorMenu(id, x, y) },
       { label: t("trackMenuRename"), run: close(() => this.type({ kind: "trackName", id })) },
+      ...this.freezeItems(track),
       { separator: true },
       { label: t("trackMenuClone"), run: close(() => void this.cloneTrack(id, false)) },
       { label: t(isAudioTrack(track) ? "trackMenuCloneAudio" : "trackMenuCloneFull"), run: close(() => void this.cloneTrack(id, true)) },
@@ -1705,7 +1803,7 @@ export class SongActions {
 
   /** For a track that sounds through a plugin: its window, or why it is not sounding. */
   private pluginItems(track: Track): MenuItem[] {
-    if (track.output !== "plugin" || !track.plugin) return [];
+    if (track.output !== "plugin" || !track.plugin || track.frozen) return [];
     const plugin = track.plugin;
     const problem = this.audio?.pluginProblem;
     if (problem && problem.name === plugin.name && !this.audio?.pluginReady(track.id, plugin.id)) {

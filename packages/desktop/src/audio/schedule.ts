@@ -3,7 +3,7 @@
  * the next ~200 ms to the synth worklet. Reading the replica at every window means notes the AI
  * writes ahead of the playhead simply play when it gets there.
  */
-import { type Song, CURVE_CC, CURVE_DEFAULT, CURVE_KINDS, PPQ, beatTicks, barTicks, bpmAt, curveValueAt, isTransitions, reverbLevel, type Note, type Track } from "@fourhands/core";
+import { type Song, allInserts, CURVE_CC, CURVE_DEFAULT, CURVE_KINDS, PPQ, beatTicks, barTicks, bpmAt, curveValueAt, isTransitions, reverbLevel, type Note, type Track } from "@fourhands/core";
 import type { SynthEvent } from "../shared/messages.js";
 import { tonicControllers, transitionControllers } from "../shared/transitions.js";
 
@@ -29,6 +29,19 @@ export function audibleTracks(song: Song): Set<string> {
 export type StripResolver = (track: Track) => number;
 const byChannel: StripResolver = (t) => t.channel;
 
+/**
+ * Frozen tracks (core `songAsHeard`): their notes are in their audio already. Null: this track's
+ * notes do not go out. "key": they do, for the effects of other tracks that listen to them.
+ */
+function notesOut(song: Song): (track: Track) => "play" | "key" | null {
+  let listened: Set<string> | null = null;
+  return (track) => {
+    if (track.kind !== "audio") return "play";
+    listened ??= new Set(allInserts(song).flatMap((x) => (x.sidechain ? [x.sidechain.from] : [])));
+    return track.frozen && listened.has(track.id) ? "key" : null;
+  };
+}
+
 export interface TickEvent {
   tick: number;
   ev: SynthEvent;
@@ -42,9 +55,13 @@ export function noteEvents(song: Song, from: number, to: number, cutAt = Infinit
   const audible = audibleTracks(song);
   const out: TickEvent[] = [];
   const repeats = repeatedStarts(song, audible);
+  const goes = notesOut(song);
   for (const n of Object.values(song.notes)) {
     if (n.start < from || n.start >= to || !audible.has(n.trackId)) continue;
     const track = song.tracks[n.trackId]!;
+    const how = goes(track);
+    if (how === null) continue;
+    const key = how === "key" ? { key: true as const } : {};
     const strip = stripOf(track);
     let end = Math.min(n.start + n.duration, cutAt);
     // 05/11/2026: on a plugin, the same note again with no gap can cut the new one (the
@@ -57,13 +74,16 @@ export function noteEvents(song: Song, from: number, to: number, cutAt = Infinit
     }
     // FX2: a transition knows how long it is before it starts.
     if (isTransitions(track)) out.push(...transitionEvents(song, n, n.start, track, strip));
-    out.push({ tick: n.start, ev: { kind: "on", ch: track.channel, note: n.pitch, vel: n.velocity, strip } });
-    out.push({ tick: Math.max(n.start + 1, end), ev: { kind: "off", ch: track.channel, note: n.pitch, strip } });
+    out.push({ tick: n.start, ev: { kind: "on", ch: track.channel, note: n.pitch, vel: n.velocity, strip, ...key } });
+    out.push({ tick: Math.max(n.start + 1, end), ev: { kind: "off", ch: track.channel, note: n.pitch, strip, ...key } });
   }
   for (const id of audible) {
     const track = song.tracks[id]!;
+    const how = goes(track);
+    if (how === null) continue;
+    const key = how === "key" ? { key: true as const } : {};
     const strip = stripOf(track);
-    for (const p of track.pedal) {
+    for (const p of how === "key" ? [] : track.pedal) {
       if (p.start >= from && p.start < to) out.push({ tick: p.start, ev: { kind: "cc", ch: track.channel, cc: 64, value: 127, strip } });
       if (p.end >= from && p.end < to) out.push({ tick: Math.min(p.end, cutAt), ev: { kind: "cc", ch: track.channel, cc: 64, value: 0, strip } });
     }
@@ -71,7 +91,7 @@ export function noteEvents(song: Song, from: number, to: number, cutAt = Infinit
     for (const kind of CURVE_KINDS)
       for (const p of track.curves?.[kind] ?? []) {
         if (p.tick >= to) break;
-        if (p.tick >= from) out.push({ tick: p.tick, ev: { kind: "cc", ch: track.channel, cc: CURVE_CC[kind], value: p.value, strip } });
+        if (p.tick >= from) out.push({ tick: p.tick, ev: { kind: "cc", ch: track.channel, cc: CURVE_CC[kind], value: p.value, strip, ...key } });
       }
   }
   return out.sort((a, b) => a.tick - b.tick || (a.ev.kind === "off" ? -1 : 0) - (b.ev.kind === "off" ? -1 : 0));
@@ -129,10 +149,12 @@ function repeatedStarts(song: Song, audible: ReadonlySet<string>): Map<string, M
  */
 export function curveStateEvents(song: Song, tick: number, stripOf: StripResolver = byChannel): SynthEvent[] {
   const out: SynthEvent[] = [];
+  const goes = notesOut(song);
   for (const id of song.trackOrder) {
     const t = song.tracks[id];
-    if (!t?.curves) continue;
-    for (const kind of CURVE_KINDS) if (t.curves[kind]?.length) out.push({ kind: "cc", ch: t.channel, cc: CURVE_CC[kind], value: curveValueAt(t.curves[kind], kind, tick), strip: stripOf(t) });
+    if (!t?.curves || goes(t) === null) continue;
+    const key = goes(t) === "key" ? { key: true as const } : {};
+    for (const kind of CURVE_KINDS) if (t.curves[kind]?.length) out.push({ kind: "cc", ch: t.channel, cc: CURVE_CC[kind], value: curveValueAt(t.curves[kind], kind, tick), strip: stripOf(t), ...key });
   }
   return out;
 }
@@ -140,10 +162,12 @@ export function curveStateEvents(song: Song, tick: number, stripOf: StripResolve
 /** Back to the defaults after playing, so what the user auditions is not stuck at a quiet value. */
 export function curveResetEvents(song: Song, stripOf: StripResolver = byChannel): SynthEvent[] {
   const out: SynthEvent[] = [];
+  const goes = notesOut(song);
   for (const id of song.trackOrder) {
     const t = song.tracks[id];
-    if (!t?.curves) continue;
-    for (const kind of CURVE_KINDS) if (t.curves[kind]?.length) out.push({ kind: "cc", ch: t.channel, cc: CURVE_CC[kind], value: CURVE_DEFAULT[kind], strip: stripOf(t) });
+    if (!t?.curves || goes(t) === null) continue;
+    const key = goes(t) === "key" ? { key: true as const } : {};
+    for (const kind of CURVE_KINDS) if (t.curves[kind]?.length) out.push({ kind: "cc", ch: t.channel, cc: CURVE_CC[kind], value: CURVE_DEFAULT[kind], strip: stripOf(t), ...key });
   }
   return out;
 }

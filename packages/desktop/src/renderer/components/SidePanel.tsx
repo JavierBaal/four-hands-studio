@@ -160,6 +160,7 @@ function TrackCard({ audio }: { audio: AudioLayer }) {
 }
 
 function soundSub(track: Track, origin: string, t: ReturnType<typeof useApp>["t"], pluginReady: boolean, audio: AudioLayer): string {
+  if (track.frozen) return t(track.frozen.effects ? "frozenWithFx" : "frozenFxOut");
   if (origin === "daw") return t("cardSubDaw", { ch: track.channel + 1 });
   if (isTransitions(track) && pluginReady) return t("cardSubTransitions");
   if (origin === "plugin" || isTransitions(track)) {

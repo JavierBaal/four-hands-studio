@@ -93,6 +93,11 @@ describe("frozen tracks (frozen.ts)", () => {
     const { doc, a, b } = song();
     const heard = songAsHeard(doc.song);
     expect(songAsHeard(doc.song)).toBe(heard);
+    // The document changes its song in place: the next answer is another one.
+    const live = song();
+    songAsHeard(live.doc.song);
+    run(live.doc, (tx) => updateTrack(tx, live.a, { volume: 0.1 }));
+    expect(songAsHeard(live.doc.song).tracks[live.a]!.volume).toBe(0.1);
     expect(heard.tracks[a]).toMatchObject({ kind: "audio", frozen: { file: "abc.wav" } });
     expect(heard.tracks[a]!.output).toBeUndefined();
     expect(heard.tracks[a]!.inserts).toBeUndefined();

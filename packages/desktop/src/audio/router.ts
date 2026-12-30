@@ -125,7 +125,8 @@ const STRIP_CCS = new Set([7, 10, 91]);
 export function engineBytes(ev: SynthEvent): number[] | null {
   if (ev.kind === "cc" && STRIP_CCS.has(ev.cc)) return null;
   const bytes = midiBytes(ev);
-  if (bytes) bytes[0] = bytes[0]! & 0xf0;
+  // A frozen track's notes go on channel 16, which its clip player leaves alone (ClipPlayer::forClips).
+  if (bytes) bytes[0] = (bytes[0]! & 0xf0) | ("key" in ev && ev.key ? 15 : 0);
   return bytes;
 }
 
@@ -165,6 +166,8 @@ export interface RouterOptions {
   delayMs?: () => number;
   /** Strips of the tracks that sound through a plugin of the engine. */
   plugin?: () => ReadonlySet<number>;
+  /** Those whose slot plays audio clips and not an instrument (audio and frozen tracks). */
+  clips?: () => ReadonlySet<number>;
   engine?: () => EnginePort | null;
   /**
    * F2.1: the engine, when it plays the built-in sounds (its bank is loaded); null while it is not
@@ -228,6 +231,8 @@ export class SoundRouter implements SoundOut {
   }
 
   now(ev: SynthEvent, inputTime?: number, source?: "keyboard" | "midi"): void {
+    // What is played by hand has nothing to play it in an audio or frozen track: there, a note-on starts a clip.
+    if (ev.kind !== "panic" && this.options.clips?.().has(stripOf(ev))) return;
     const side = this.side(ev);
     if (side === "inner") {
       this.options.inner.now(ev, inputTime, source);

@@ -105,7 +105,7 @@ export function stripGain(volume: number): number {
   return db === -Infinity ? 0 : Math.pow(10, db / 20);
 }
 
-type StripTrack = { id?: string; channel: number; strip?: number; output?: string | undefined; volume: number; pan: number; mute?: boolean; solo?: boolean };
+type StripTrack = { id?: string; kind?: string | undefined; channel: number; strip?: number; output?: string | undefined; volume: number; pan: number; mute?: boolean; solo?: boolean };
 
 /**
  * Every track's strip (neutral for the outside tracks), and `reset` strips back to neutral (they
@@ -118,7 +118,7 @@ export function engineStrips(tracks: ReadonlyArray<StripTrack>, reset: Iterable<
   const anySolo = tracks.some((t) => t.solo);
   for (const t of tracks) {
     const ch = t.strip ?? t.channel;
-    const strip: EngineStrip = t.output === "external" ? { ch, gain: 1, pan: 0 } : { ch, gain: stripGain(t.volume), pan: t.output === "plugin" ? t.pan : 0 };
+    const strip: EngineStrip = t.output === "external" ? { ch, gain: 1, pan: 0 } : { ch, gain: stripGain(t.volume), pan: t.output === "plugin" || t.kind === "audio" ? t.pan : 0 };
     const on = audible && t.id !== undefined ? audible.has(t.id) : anySolo ? !!t.solo : !t.mute;
     if (!on) strip.on = false;
     if (t.id !== undefined) strip.track = t.id;
@@ -363,6 +363,17 @@ export function costReport(cost: EngineCost, tracks: ReadonlyArray<{ name: strin
     ...(cost.sequencer ? { sequencer: { batches: cost.sequencer.batches, aheadMinMs: Math.round(cost.sequencer.aheadMinMs * 10) / 10, placedLate: cost.sequencer.placedLate } } : {}),
     ...(cost.protection ? { protection: { absorbed: cost.protection.absorbed, minAheadMs: Math.round(cost.protection.minAheadMs * 10) / 10 } } : {}),
   };
+}
+
+/** Each track's share (0 to 1) of all the engine's work in a playback: what freezing it would take off, at most. */
+export function shareOfWork(cost: EngineCost, trackOf: (strip: number) => string | undefined): Map<string, number> {
+  const total = Object.values(cost.strips).reduce((s, v) => s + v.sum, 0) + STAGES.reduce((s, k) => s + cost.stages[k].sum, 0);
+  const out = new Map<string, number>();
+  for (const [strip, v] of Object.entries(cost.strips)) {
+    const id = trackOf(Number(strip));
+    if (id !== undefined && total > 0) out.set(id, v.sum / total);
+  }
+  return out;
 }
 
 /** F2.2 part C: one link of a chain as the engine gets it. */

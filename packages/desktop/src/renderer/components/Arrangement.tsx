@@ -8,7 +8,7 @@
  * - "Añadir pista" under the headers opens the instrument palette.
  */
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { type Part, type Song, barStart, barTicks, bpmAt, clipShape, clipTickAt, clipWarp, fitsBefore, isAudioTrack, isTransitions, orderedSections, orderedTracks, partAt, partNotes, repeatShifts, trackParts, warpStretches } from "@fourhands/core";
+import { type Part, type Song, frozenStale, barStart, barTicks, bpmAt, clipShape, clipTickAt, clipWarp, fitsBefore, isAudioTrack, isTransitions, orderedSections, orderedTracks, partAt, partNotes, repeatShifts, trackParts, warpStretches } from "@fourhands/core";
 import type { PartsView } from "../roll/draw.js";
 import { activeTrack, notesByTrack, trackColors, useActions, useApp, useSize, useSong, useView } from "../context.js";
 import { arrangementTotal, drawArrangement, drawArrangementViewport, drawAutomationRows, prepare, waveBox } from "../roll/draw.js";
@@ -28,7 +28,7 @@ import { InlineEdit } from "./InlineEdit.js";
 import { Fader } from "./Fader.js";
 import { Splitter } from "./Splitter.js";
 import { SoundOriginIcon } from "./SidePanel.js";
-import { PluginWindowIcon, WaveIcon } from "./Icons.js";
+import { FrozenIcon, PluginWindowIcon, WaveIcon } from "./Icons.js";
 import { SOUND_DRAG } from "./SoundsBrowser.js";
 import { LAYOUT_DEFAULTS } from "../view.js";
 import { formatDb, formatPan } from "../../shared/mix.js";
@@ -132,6 +132,7 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
   // A1: audio files being prepared (song-actions.ts, dropAudio) and the waveforms coming in.
   useSyncExternalStore(actions.subscribe, actions.getVersion);
   useSyncExternalStore(audio?.subscribe ?? noSubscribe, audio?.getVersion ?? noVersion);
+  const freezing = audio?.freezing;
   const pending = actions.audioPending;
   // New tracks on their way take room under the tracks, a row each.
   const pendingRows = pending && !pending.trackId ? pending.names.length : 0;
@@ -849,7 +850,8 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
                   )}
                   {!compact && <AutoBadge owner={tr.id} count={Object.keys(lanesOf(song, tr.id)).length} open={opened.has(tr.id)} onToggle={toggleOpen} />}
                   <span className="ms">
-                    {tr.output === "plugin" && tr.plugin && !isTransitions(tr) && audio && (
+                    {tr.frozen && audio && <FrozenButton audio={audio} track={tr} />}
+                    {tr.output === "plugin" && tr.plugin && !tr.frozen && !isTransitions(tr) && audio && (
                       <PluginButton audio={audio} track={tr} />
                     )}
                     <button
@@ -878,7 +880,8 @@ export function Arrangement({ compact, visible, onSelectTrack, onPan, onToggle, 
                     </button>
                   </span>
                 </div>
-                {!compact && (
+                {!compact && audio && (tr.frozen || freezing?.ids.has(tr.id)) && <FrozenLine audio={audio} track={tr} />}
+                {!compact && !(audio && (tr.frozen || freezing?.ids.has(tr.id))) && (
                   <button
                     className="tsnd"
                     title={t("changeSound")}
@@ -1136,6 +1139,70 @@ function PluginButton({ audio, track }: { audio: AudioLayer; track: Track }) {
     >
       <PluginWindowIcon />
     </button>
+  );
+}
+
+/**
+ * A frozen track's snowflake, where its plugin's window button was: its plugin is not in the engine.
+ * A click unfreezes it. Amber when its audio no longer fits the song.
+ */
+function FrozenButton({ audio, track }: { audio: AudioLayer; track: Track }) {
+  const { t } = useApp();
+  const actions = useActions();
+  const song = useSong();
+  const out = frozenStale(song, track) || audio.frozenLost(track);
+  return (
+    <button
+      className={out ? "msb plugb frz out" : "msb plugb frz"}
+      aria-label={`${t("unfreeze")}: ${track.name}`}
+      title={t("frozenBadge")}
+      disabled={!!audio.freezing}
+      onPointerDown={(e) => e.stopPropagation()}
+      onClick={(e) => {
+        e.stopPropagation();
+        void actions.unfreeze(track.id);
+      }}
+      onDoubleClick={(e) => e.stopPropagation()}
+    >
+      <FrozenIcon />
+    </button>
+  );
+}
+
+/** What a frozen track says in the place of its sound: what is in its audio, that it no longer fits, or how far it is. */
+function FrozenLine({ audio, track }: { audio: AudioLayer; track: Track }) {
+  const { t } = useApp();
+  const actions = useActions();
+  const song = useSong();
+  if (audio.freezing?.ids.has(track.id))
+    return (
+      <span className="tsnd frzline" role="progressbar" aria-label={t("freezeNow")} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(audio.freezing.fraction * 100)}>
+        <span>{t("freezeNow")}</span>
+        <i>
+          <b style={{ width: `${audio.freezing.fraction * 100}%` }} />
+        </i>
+      </span>
+    );
+  const lost = audio.frozenLost(track);
+  if (lost || frozenStale(song, track))
+    return (
+      <button
+        className="tsnd frzout"
+        title={t(lost ? "frozenLost" : "frozenStale")}
+        disabled={!!audio.freezing}
+        onPointerDown={(e) => e.stopPropagation()}
+        onClick={(e) => {
+          e.stopPropagation();
+          void actions.refreeze(track.id);
+        }}
+      >
+        <span>{t(lost ? "frozenLostShort" : "frozenStaleShort")}</span>
+      </button>
+    );
+  return (
+    <span className="tsnd frzline">
+      <span>{t(track.frozen?.effects ? "frozenWithFx" : "frozenFxOut")}</span>
+    </span>
   );
 }
 

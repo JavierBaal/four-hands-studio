@@ -21,6 +21,7 @@ import { EffectWindow } from "./components/EffectWindow.js";
 import { KeyGuide } from "./components/KeyGuide.js";
 import { Notice } from "./components/SoundsHelp.js";
 import { Settings } from "./components/Settings.js";
+import { FreezeDialog, FrozenBar } from "./components/Frozen.js";
 import { ExportDialog } from "./components/ExportDialog.js";
 import { NotesModelDialog } from "./components/NotesModelDialog.js";
 import { SongActions } from "./song-actions.js";
@@ -517,6 +518,7 @@ export function App({ audio, onEditor }: AppProps) {
                 editor.gridMenu(r.left, r.bottom + 4);
               }}
             />
+            <FrozenBar audio={audio} />
             <RollArea v={rollView} editor={editor} audio={audio} playhead={playhead} onResize={setRollSize} onWheel={onWheel} onKeyPress={(p) => audio.audition(p, 90)} />
             <KeyGuide audio={audio} />
           </section>
@@ -549,6 +551,7 @@ export function App({ audio, onEditor }: AppProps) {
       <AutomatePicker audio={audio} />
       <Settings audio={audio} />
       <ExportDialog audio={audio} />
+      <FreezeDialog audio={audio} />
       <NotesModelDialog />
       <Notice />
     </div>
