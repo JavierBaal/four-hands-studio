@@ -2,6 +2,7 @@
 #include "ClipPlayer.h"
 #include "OutputFollow.h"
 #include "ParamText.h"
+#include "PluginWindow.h"
 #include "ProAudioThread.h"
 #include "SoundFontSynth.h"
 
@@ -11,26 +12,6 @@
 
 namespace fh
 {
-namespace
-{
-/** The plugin's own window. Closing it hides it; the plugin keeps sounding. */
-class PluginWindow final : public juce::DocumentWindow
-{
-public:
-    PluginWindow (const juce::String& title, juce::AudioProcessorEditor* editor)
-        : DocumentWindow (title, juce::Colour (0xff1b1916), DocumentWindow::closeButton | DocumentWindow::minimiseButton)
-    {
-        setUsingNativeTitleBar (true);
-        setContentOwned (editor, true);
-        setResizable (editor->isResizable(), false);
-        centreWithSize (getWidth(), getHeight());
-        setAlwaysOnTop (false);
-    }
-
-    void closeButtonPressed() override { setVisible (false); }
-};
-} // namespace
-
 // P2 (docs/audio-engine.md, 13): the thread that works ahead of the device.
 class Engine::Ahead : public juce::Thread
 {
@@ -458,7 +439,7 @@ bool Engine::showEditor (int slot)
         auto* editor = plugin->createEditorIfNeeded();
         if (editor == nullptr)
             return false;
-        window = std::make_unique<PluginWindow> (plugin->getName(), editor);
+        window = makePluginWindow (*plugin, editor, "#" + juce::String (slot), stripInfo);
     }
     window->setVisible (true);
     window->toFront (true);
@@ -898,6 +879,8 @@ void Engine::process (float* const* outputs, int numOutputs, int numSamples)
     {
         auto* chain = chains[(size_t) ch].get();
         const int own = stripLatency[(size_t) ch].load();
+        if (stemsOn && stemOfSource[(size_t) ch] >= 0)
+            tapStem (stemOfSource[(size_t) ch], strips.getReadPointer (2 * ch), strips.getReadPointer (2 * ch + 1), numSamples);
         if ((chain != nullptr && ! chain->inserts.empty()) || comp > own)
             jobStrips[(size_t) jobCount++] = ch;
     }
@@ -1124,8 +1107,10 @@ void Engine::mixRouted (Routing& r, int inUse, int numSamples)
     // Stems: what is in the master's input already is the built-in sounds' chorus (processSplit).
     const int builtInPair = 2 * stemCount + 2;
     if (stemsOn)
-        for (int c = 0; c < 2 * stemCount; ++c)
-            stemBuffers.clear (c, 0, numSamples);
+        for (int i = 0; i < stemCount; ++i)
+            if (! stemIsSource (i)) // tapped already, before its effects
+                for (int c = 0; c < 2; ++c)
+                    stemBuffers.clear (2 * i + c, 0, numSamples);
     if (stemsOn && stemBuiltIn >= 0)
         for (int c = 0; c < 2; ++c)
             stemBuffers.copyFrom (builtInPair + c, 0, masterIn, c, 0, numSamples);
@@ -1151,6 +1136,8 @@ void Engine::mixRouted (Routing& r, int inUse, int numSamples)
         const auto& route = r.strips[(size_t) ch];
         float* L = strips.getWritePointer (2 * ch);
         float* R = strips.getWritePointer (2 * ch + 1);
+        if (stemsOn && stemBeforeFader[(size_t) ch] >= 0)
+            tapStem (stemBeforeFader[(size_t) ch], L, R, numSamples);
         if (! p.on)
         {
             juce::FloatVectorOperations::clear (L, numSamples);
@@ -1353,7 +1340,7 @@ void Engine::finishStems (Routing& r, int numSamples)
         // stemBus: the bus a stem comes from, or -1 for a track or the built-in sounds (both reach the
         // master's input through its own delay line).
         const int bus = stemBus[(size_t) i];
-        const int delay = bus >= 0 ? r.busToMaster[(size_t) bus] : r.masterInDelay;
+        const int delay = stemDelay[(size_t) i] >= 0 ? stemDelay[(size_t) i] : bus >= 0 ? r.busToMaster[(size_t) bus] : r.masterInDelay;
         if (delay > 0)
         {
             float* lines[2] = { stemBuffers.getWritePointer (2 * i), stemBuffers.getWritePointer (2 * i + 1) };
@@ -1954,7 +1941,7 @@ Engine::ExportResult Engine::renderExport (const ExportSpec& spec, const std::fu
         result.error = "Stems need Four Hands' routing";
         return result;
     }
-    const int bits = spec.bits == 16 ? 16 : 24;
+    const int bits = spec.bits == 16 || spec.bits == 32 ? spec.bits : 24;
 
     // Every file is written beside its name as ".part" and renamed at the end: a cancelled or failed
     // export leaves nothing.
@@ -1963,9 +1950,13 @@ Engine::ExportResult Engine::renderExport (const ExportSpec& spec, const std::fu
         juce::File file, part;
         std::unique_ptr<juce::AudioFormatWriter> writer;
         int pair = 0; // its two channels: the block's (mix) or the stem buffers'
+        int skip = 0; // samples still to leave out of its start (a frozen track's: the plugins' latency)
         double peak = 0;
     };
     std::vector<Output> outputs;
+    auto freezes = [] (const StemSpec& s) { return s.kind == StemSpec::strip || s.kind == StemSpec::source; };
+    // Tracks to freeze and no mix: the render ends when they are silent, whatever their faders do.
+    const bool freezing = ! wantMix && ! spec.measureOnly && std::all_of (spec.stems.begin(), spec.stems.end(), freezes);
     auto open = [&] (const juce::File& file, juce::String& error) -> std::unique_ptr<juce::AudioFormatWriter> {
         const auto part = file.getSiblingFile (file.getFileName() + ".part");
         file.getParentDirectory().createDirectory();
@@ -2010,6 +2001,7 @@ Engine::ExportResult Engine::renderExport (const ExportSpec& spec, const std::fu
         o.file = spec.stems[i].file;
         o.part = o.file.getSiblingFile (o.file.getFileName() + ".part");
         o.pair = (int) i;
+        o.skip = freezes (spec.stems[i]) ? maxLatency.load() : 0;
         o.writer = open (o.file, result.error);
         if (o.writer == nullptr)
         {
@@ -2023,6 +2015,10 @@ Engine::ExportResult Engine::renderExport (const ExportSpec& spec, const std::fu
     stemCount = spec.measureOnly ? 0 : (int) spec.stems.size();
     stemOfStrip.fill (-1);
     stemOfBus.fill (-1);
+    stemBeforeFader.fill (-1);
+    stemOfSource.fill (-1);
+    stemDelay.assign ((size_t) stemCount, -1);
+    stemSource.assign ((size_t) stemCount, false);
     stemBuiltIn = -1;
     stemBus.assign ((size_t) stemCount, -1);
     stemLines.assign ((size_t) stemCount, DelayLine {});
@@ -2040,6 +2036,18 @@ Engine::ExportResult Engine::renderExport (const ExportSpec& spec, const std::fu
         }
         else if (st.kind == StemSpec::builtIn)
             stemBuiltIn = i;
+        else if (freezes (st) && juce::isPositiveAndBelow (st.index, kStrips))
+        {
+            // After its effects a strip has already waited for the slowest; straight out of its
+            // instrument, it is only as late as the instrument says.
+            const auto s = (size_t) st.index;
+            const bool source = st.kind == StemSpec::source;
+            (source ? stemOfSource : stemBeforeFader)[s] = i;
+            stemSource[(size_t) i] = source;
+            const auto* chain = chains[s].get();
+            delay = source ? juce::jmax (0, maxLatency.load() - (stripLatency[s].load() - (chain != nullptr ? chain->latency : 0))) : 0;
+            stemDelay[(size_t) i] = delay;
+        }
         if (delay > 0)
             stemLines[(size_t) i].setSize (delay);
     }
@@ -2048,7 +2056,7 @@ Engine::ExportResult Engine::renderExport (const ExportSpec& spec, const std::fu
     stemsOn = stemCount > 0;
     double residual = 0;
 
-    const auto body = (juce::int64) std::llround (juce::jmax (0.0, spec.seconds) * sampleRate);
+    const auto body = (juce::int64) std::llround (juce::jmax (0.0, spec.seconds) * sampleRate) + (freezing ? maxLatency.load() : 0);
     const auto tailMax = (juce::int64) std::llround (juce::jlimit (0.0, 60.0, spec.maxTail) * sampleRate);
     const auto quietNeeded = (juce::int64) (sampleRate / 2);
     constexpr float silence = 3.1623e-5f; // -90 dBFS
@@ -2113,7 +2121,12 @@ Engine::ExportResult Engine::renderExport (const ExportSpec& spec, const std::fu
         std::array<float*, 2> ptrs { block.getWritePointer (0), block.getWritePointer (1) };
         process (ptrs.data(), 2, n);
         if (done >= body)
-            quiet = block.getMagnitude (0, n) < silence ? quiet + n : 0;
+        {
+            float loudest = freezing ? 0.0f : block.getMagnitude (0, n);
+            for (int c = 0; freezing && c < 2 * stemCount; ++c)
+                loudest = juce::jmax (loudest, stemBuffers.getMagnitude (c, 0, n));
+            quiet = loudest < silence ? quiet + n : 0;
+        }
         if (stemsOn)
         {
             // The sum check: the master's input against the sum of the stems.
@@ -2145,7 +2158,10 @@ Engine::ExportResult Engine::renderExport (const ExportSpec& spec, const std::fu
                         x[i] += (dither.nextFloat() - dither.nextFloat()) * lsb;
                 }
             }
-            if (! o.writer->writeFromFloatArrays (out.getArrayOfReadPointers(), 2, n))
+            const int from = juce::jmin (n, o.skip);
+            o.skip -= from;
+            const float* rest[2] = { out.getReadPointer (0, from < n ? from : 0), out.getReadPointer (1, from < n ? from : 0) };
+            if (from < n && ! o.writer->writeFromFloatArrays (rest, 2, n - from))
             {
                 result.error = "Cannot write the WAV file (is the disk full?)";
                 written = false;
@@ -2794,7 +2810,7 @@ bool Engine::showInsert (const juce::String& id)
         auto* editor = x->plugin->createEditorIfNeeded();
         if (editor == nullptr)
             return false;
-        x->window = std::make_unique<PluginWindow> (x->plugin->getName(), editor);
+        x->window = makePluginWindow (*x->plugin, editor, x->id, stripInfo);
     }
     x->window->setVisible (true);
     x->window->toFront (true);

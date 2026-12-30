@@ -41,7 +41,7 @@ export type ImportJob = (source: string, wav: string, peaks: string, progress: (
 /** The beat and the notes heard in a WAV of the folder (tempo/listen-worker.ts). */
 export type ListenJob = (wav: string) => Promise<HeardFile>;
 
-interface Meta {
+export interface Meta {
   name: string;
   seconds: number;
   rate: number;
@@ -181,30 +181,36 @@ export class AudioLibrary {
   async add(source: string, progress: (done: number) => void = () => {}): Promise<AddedAudio> {
     const name = path.basename(source);
     try {
-      const id = await contentId(source);
-      const file = `${id}.wav`;
-      const wav = this.wavPath(file);
-      const peaks = this.peaksPath(file);
-      const known = await this.readMeta(id);
-      if (known && fs.existsSync(wav) && fs.existsSync(peaks)) {
-        progress(1);
-        return await this.added(file, name, known);
-      }
-      await fs.promises.mkdir(this.dir, { recursive: true });
-      const isWav = path.extname(source).toLowerCase() === ".wav";
-      if (isWav) await fs.promises.copyFile(source, wav);
-      const done = await this.job(isWav ? wav : source, isWav ? "" : wav, peaks, progress);
-      if (!done.ok) {
-        if (isWav) await fs.promises.rm(wav, { force: true });
-        return { ok: false, name, error: done.error || "The engine could not read the file" };
-      }
-      const meta: Meta = { name, seconds: done.seconds, rate: done.rate, channels: done.channels };
-      await fs.promises.writeFile(this.metaPath(id), JSON.stringify(meta, null, 2));
-      progress(1);
+      const { file, meta } = await this.keep(source, name, progress);
       return await this.added(file, name, meta);
     } catch (e) {
       return { ok: false, name, error: e instanceof Error ? e.message : String(e) };
     }
+  }
+
+  /** The file in the folder with its waveform, not listened to: all a frozen track needs (docs/audio-engine.md, 21). */
+  async keep(source: string, name: string, progress: (done: number) => void = () => {}): Promise<{ file: string; meta: Meta }> {
+    const id = await contentId(source);
+    const file = `${id}.wav`;
+    const wav = this.wavPath(file);
+    const peaks = this.peaksPath(file);
+    const known = await this.readMeta(id);
+    if (known && fs.existsSync(wav) && fs.existsSync(peaks)) {
+      progress(1);
+      return { file, meta: known };
+    }
+    await fs.promises.mkdir(this.dir, { recursive: true });
+    const isWav = path.extname(source).toLowerCase() === ".wav";
+    if (isWav) await fs.promises.copyFile(source, wav);
+    const done = await this.job(isWav ? wav : source, isWav ? "" : wav, peaks, progress);
+    if (!done.ok) {
+      if (isWav) await fs.promises.rm(wav, { force: true });
+      throw new Error(done.error || "The engine could not read the file");
+    }
+    const meta: Meta = { name, seconds: done.seconds, rate: done.rate, channels: done.channels };
+    await fs.promises.writeFile(this.metaPath(id), JSON.stringify(meta, null, 2));
+    progress(1);
+    return { file, meta };
   }
 
   private async readMeta(id: string): Promise<Meta | null> {

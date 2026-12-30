@@ -43,6 +43,8 @@ export function cloneTrack(tx: Transaction, id: string, options: CloneOptions = 
   copy.mute = false;
   copy.solo = false;
   delete copy.guide;
+  // A clone is there to be changed: it starts with its plugin, not frozen.
+  delete copy.frozen;
   const ids = new Map<string, string>();
   if (copy.inserts) {
     copy.inserts = copy.inserts.map((x): Insert => {

@@ -98,7 +98,16 @@ The project has been developed and tested **on Windows only**, and without a har
 ### 4.1 Data
 
 | Element | Main fields |
-|---|---|
+|---|### 4.6 Frozen tracks
+
+- **A track that sounds through a plugin can be frozen** (`core/src/frozen.ts`, 30/12/2026): `Track.frozen` holds the file with its rendered sound (from the start of the song to the end of its tail), the tempo it was rendered at, and whether its effects are inside. Its plugins leave the engine. Its notes, parts and plugin stay in the song as they were, so unfreezing is only taking that field away. Freezing any number of tracks is one undo step.
+- **What is inside cannot change** while it is frozen: notes, parts (their names can), pedal, curves, instrument and its automation, and the effects with theirs when they are in the audio. Volume, pan, mute, solo, output, sends and their automation can. The lock is not in each command: the document looks at what every transaction wrote (`frozen-lock.ts`) and rolls it back, whoever made it, the user or an AI. Undo and redo are not checked, because they go back to a state that was right. A proposal refused for this does not go stale.
+- **How it sounds** is `songAsHeard(song)`: the same song with each frozen track as an audio track with one clip. Playback, export, stems, measuring and the engine's chains read that one, so none of them knows about freezing. The song still ends where its notes end.
+- **With another tempo** the audio no longer fits (`frozenStale`): it is not frozen again by itself, the window says so. The same when its file is missing (a song from another computer).
+- **Turned into an audio track** (`frozenToAudio`), a normal audio track appears under it with its mix; the original stays frozen and muted.
+- Known limit: when an effect inside the audio listened to another track's notes and those change later, nothing says so.
+
+---|
 | **Song** | title, concept, tempo and tempo changes, meter, key and key changes, current revision, view preferences |
 | **Track** | id (`t3`), name, instrument (General MIDI program), sound (built-in bank, user bank or plugin), volume, pan, mute, solo, colour, output bus, sends, insert effects |
 | **Note** | id (`n482`), track, pitch (MIDI number), start and duration in ticks, velocity, **author** (`user` or `ai`, and which AI client) |

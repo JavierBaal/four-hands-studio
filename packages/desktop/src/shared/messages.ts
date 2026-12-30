@@ -6,13 +6,15 @@
 /**
  * `ch` is the MIDI channel (what goes out to a DAW and what the window's synth plays on). `strip`
  * (A2, 03/11/2026) is the track's strip in the engine (shared/strips.ts); without it, the channel.
+ * `key`: a frozen track's note, which its audio already has: it only goes to the engine for the
+ * effects of other tracks that listen to it (docs/audio-engine.md, 21).
  */
 export type SynthEvent =
-  | { kind: "on"; ch: number; note: number; vel: number; strip?: number }
-  | { kind: "off"; ch: number; note: number; strip?: number }
+  | { kind: "on"; ch: number; note: number; vel: number; strip?: number; key?: true }
+  | { kind: "off"; ch: number; note: number; strip?: number; key?: true }
   /** Program change; `bank` (MSB) first if given: 0 is the default bank, others are added banks. */
   | { kind: "prog"; ch: number; prog: number; bank?: number; strip?: number }
-  | { kind: "cc"; ch: number; cc: number; value: number; strip?: number }
+  | { kind: "cc"; ch: number; cc: number; value: number; strip?: number; key?: true }
   | { kind: "panic" };
 
 export type ToWorklet =

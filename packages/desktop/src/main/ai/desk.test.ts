@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { PPQ, USER, barStart, formatNotes, notesOf, orderedTracks } from "@fourhands/core";
+import { type CommandData, PPQ, USER, barStart, formatNotes, notesOf, orderedTracks } from "@fourhands/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { AiState, PatchMessage, SoundBankInfo } from "../../shared/protocol.js";
 import type { ExportResult } from "../../shared/export.js";
@@ -995,6 +995,21 @@ describe("the master fader for the AI (F2.2 part B)", () => {
     session.handle({ type: "undo" });
     expect(session.song.masterVolume).toBeUndefined();
     expect(session.song.tracks.t1!.volume).toBe(0.8);
+  });
+});
+
+describe("a frozen track (docs/architecture.md, 4.6)", () => {
+  it("the AI sees that it is, is told why its notes do not change, and can still mix it", () => {
+    const id = session.document.song.trackOrder[0]!;
+    const run = (commands: CommandData[]) => session.handle({ type: "run", label: "x", commands });
+    run([{ type: "updateTrack", id, changes: { output: "plugin", plugin: { id: "k", name: "Kontakt 8" } } }]);
+    expect(run([{ type: "freezeTracks", tracks: [{ id, file: "abc.wav", seconds: 10, effects: true }] }]).ok).toBe(true);
+    expect(ok("get_song_overview")).toMatch(/frozen \(it plays rendered audio with its effects inside/);
+    const iv = /i\d+/.exec(ok("begin_intervention", { description: "notas", base_revision: `r${session.song.revision}` }))![0];
+    const notes = JSON.stringify(session.document.song.notes);
+    expect(fail("add_notes", { intervention_id: iv, track: id, notes: "C4 1.1 1/4 v80" })).toMatch(/is frozen.*Only the user can unfreeze it/);
+    expect(JSON.stringify(session.document.song.notes)).toBe(notes);
+    ok("set_mix", { intervention_id: iv, mix: `${id} vol 40` });
   });
 });
 

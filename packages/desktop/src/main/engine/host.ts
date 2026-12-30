@@ -68,6 +68,10 @@ export class EngineHost {
   private listeners = new Set<(event: Reply) => void>();
   /** F2.4: the running engine can export (its hello says so; an older one cannot). */
   canExport = false;
+  /** It renders a track before its fader, to freeze it (docs/audio-engine.md, 21). */
+  canFreeze = false;
+  /** The rate of the device it opened with. */
+  sampleRate = 48000;
 
   constructor(private readonly options: EngineHostOptions) {}
 
@@ -157,6 +161,8 @@ export class EngineHost {
             }
             settled = true;
             this.canExport = hello.export === true;
+            this.canFreeze = hello.freeze === true;
+            this.sampleRate = Number(hello.sampleRate) > 0 ? Number(hello.sampleRate) : 48000;
             this.abortStart = null;
             clearTimeout(timer);
             const device = String(hello.device ?? "");

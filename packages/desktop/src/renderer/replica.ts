@@ -64,12 +64,18 @@ export class Replica {
     for (const l of this.listeners) l();
   }
 
+  /** A change to a frozen track was refused: tells the user, and gives the words for it (set by the actions). */
+  onFrozen: (track: string) => string = (track) => track;
+
   /** One gesture: one transaction, one undo step. */
   run(label: string, commands: CommandData[]): Promise<Reply> {
     if (commands.length === 0) return Promise.resolve({ ok: true, results: [] });
     return this.bridge.request({ type: "run", label, commands }).then((reply) => {
-      if (!reply.ok) this.bridge.log({ type: "command_failed", label, error: reply.error });
-      return reply;
+      if (reply.ok) return reply;
+      this.bridge.log({ type: "command_failed", label, error: reply.error });
+      // A frozen track says it is frozen, whoever asked for the change and whatever they do with the answer.
+      const frozen = /^«(.+)» is frozen:/s.exec(reply.error)?.[1];
+      return frozen === undefined ? reply : { ...reply, error: this.onFrozen(frozen) };
     });
   }
 

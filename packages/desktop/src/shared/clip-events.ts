@@ -87,13 +87,14 @@ function startAt(song: Song, c: ClipInfo, tick: number): number[][] {
 /**
  * The clips' starts and ends between `from` and `to` (ticks), as notes are: a clip that starts
  * there plays from its start; one that reaches `cutAt` ends there (a loop's end, an export's end).
+ * `frozenCutAt`: the same for frozen tracks, whose audio has the ring of their last notes in it.
  */
-export function clipEvents(song: Song, stripOf: (trackId: string) => number | null, from: number, to: number, cutAt = Infinity): ClipEvent[] {
+export function clipEvents(song: Song, stripOf: (trackId: string) => number | null, from: number, to: number, cutAt = Infinity, frozenCutAt = cutAt): ClipEvent[] {
   const out: ClipEvent[] = [];
   for (const c of clipsOf(song, stripOf)) {
     if (c.part.start < from || c.part.start >= to) continue;
     for (const data of startAt(song, c, c.part.start)) out.push({ tick: c.part.start, strip: c.strip, data });
-    out.push({ tick: Math.min(c.part.end, cutAt), strip: c.strip, data: clipStopBytes(c.voice) });
+    out.push({ tick: Math.min(c.part.end, song.tracks[c.part.trackId]?.frozen ? frozenCutAt : cutAt), strip: c.strip, data: clipStopBytes(c.voice) });
   }
   return out;
 }
@@ -103,13 +104,13 @@ export function clipEvents(song: Song, stripOf: (trackId: string) => number | nu
  * each starts there, at the right point of its file. Their ends come with `clipEvents`... except
  * for these, whose start was before: their end is given here, cut at `cutAt`.
  */
-export function clipsSoundingAt(song: Song, stripOf: (trackId: string) => number | null, tick: number, cutAt = Infinity): { starts: ClipEvent[]; ends: ClipEvent[] } {
+export function clipsSoundingAt(song: Song, stripOf: (trackId: string) => number | null, tick: number, cutAt = Infinity, frozenCutAt = cutAt): { starts: ClipEvent[]; ends: ClipEvent[] } {
   const starts: ClipEvent[] = [];
   const ends: ClipEvent[] = [];
   for (const c of clipsOf(song, stripOf)) {
     if (!(c.part.start < tick && tick < c.part.end)) continue;
     for (const data of startAt(song, c, tick)) starts.push({ tick, strip: c.strip, data });
-    ends.push({ tick: Math.min(c.part.end, cutAt), strip: c.strip, data: clipStopBytes(c.voice) });
+    ends.push({ tick: Math.min(c.part.end, song.tracks[c.part.trackId]?.frozen ? frozenCutAt : cutAt), strip: c.strip, data: clipStopBytes(c.voice) });
   }
   return { starts, ends };
 }

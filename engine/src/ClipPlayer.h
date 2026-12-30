@@ -43,6 +43,12 @@ public:
     juce::StringArray setClips (const juce::StringArray& paths);
     int numClips() const;
 
+    /**
+     * Its messages come on channel 1. A frozen track's own notes come to its slot too, on another
+     * channel, for the effects of other tracks that listen to them (Engine::fillKeys): not for it.
+     */
+    static bool forClips (const juce::MidiMessage& m) { return m.getChannel() <= 1; }
+
     /** The sequencer placed `message` for this player (its thread, under the engine's lock): announce starts. */
     void scheduled (const juce::MidiMessage& message);
 

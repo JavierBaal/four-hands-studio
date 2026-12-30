@@ -77,14 +77,14 @@ export function exportMessages(song: Song, range: ExportRange, routing: ExportRo
   // FX2: the transitions already sounding where it starts, from their middle.
   const lifted = transitionsSoundingAt(song, range.from, cutAt, routing.stripOf);
   for (const e of [...lifted.starts, ...lifted.ends, ...notes]) add(at(e.tick), e.ev);
-  // A1: audio clips, the ones already sounding at the start too, cut at the end as notes are.
+  // A1: audio clips, the ones already sounding at the start too, cut at the end. A frozen track's, as its notes would be.
   const clipStrip = (id: string) => {
     const t = song.tracks[id];
     const strip = t ? routing.stripOf(t) : -1;
     return t && routing.plugin.has(strip) ? strip : null;
   };
-  const sounding = clipsSoundingAt(song, clipStrip, range.from, range.to);
-  for (const c of [...sounding.starts, ...sounding.ends, ...clipEvents(song, clipStrip, range.from, range.to, range.to)]) midi.push({ slot: c.strip, delay: at(c.tick), data: c.data });
+  const sounding = clipsSoundingAt(song, clipStrip, range.from, range.to, cutAt);
+  for (const c of [...sounding.starts, ...sounding.ends, ...clipEvents(song, clipStrip, range.from, range.to, range.to, cutAt)]) midi.push({ slot: c.strip, delay: at(c.tick), data: c.data });
   // Stable: events at the same moment keep their order (a note-off before the next note-on).
   midi.sort((a, b) => a.delay - b.delay);
 

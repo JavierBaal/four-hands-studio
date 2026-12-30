@@ -122,6 +122,19 @@ export interface PassthroughEvent {
   event: { type: string; [field: string]: unknown };
 }
 
+/**
+ * A frozen track's own audio (frozen.ts): a file of the audio folder that starts with the song and
+ * lasts until its tail dies away.
+ */
+export interface FrozenAudio {
+  file: string;
+  seconds: number;
+  /** The tempo it was rendered at (`tempoSignature`): with another one it no longer fits. */
+  tempo: string;
+  /** Its effects are in the audio too. Absent: they still play after it. */
+  effects?: true;
+}
+
 /** Number of colours in the track palette (the names and tones live in the app). */
 export const TRACK_COLOR_COUNT = 10;
 
@@ -183,6 +196,8 @@ export interface Track {
    * default bank plays `program`. `program` stays the General MIDI program for MIDI export.
    */
   sound?: TrackSound;
+  /** Frozen: it plays this audio instead of its plugin, and its score cannot change (frozen.ts). Absent: it is not. */
+  frozen?: FrozenAudio;
 }
 
 /**
@@ -543,7 +558,9 @@ export function bpm(song: Pick<Song, "tempo">): number {
 export function songEnd(song: Song): number {
   let end = 0;
   for (const n of Object.values(song.notes)) end = Math.max(end, n.start + n.duration);
-  for (const p of Object.values(song.parts ?? {})) if (p.audio) end = Math.max(end, p.end);
+  for (const p of Object.values(song.parts ?? {}))
+    // A frozen track ends with its notes: its audio also has the tail (frozen.ts, `songAsHeard`).
+    if (p.audio && !song.tracks[p.trackId]?.frozen) end = Math.max(end, p.end);
   return end;
 }
 

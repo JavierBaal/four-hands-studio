@@ -247,6 +247,7 @@ Execution errors come back as results with `isError`, in musical language and wi
 | Range that does not exist | "Bar 90 does not exist: the song has 52 bars." |
 | A badly written line | "Line 3: 'E#9' is outside the MIDI range. Nothing was written." |
 | A note the user changed | "n482 changed since r1532 (now F5 at 17.2). Read it again with read_notes." |
+| A frozen track | "«Dron» is frozen: it plays as rendered audio […]. Only the user can unfreeze it […]: ask them to." |
 | Closed intervention | "Intervention i12 was closed after 5 minutes without activity. Start another with begin_intervention." |
 | Outside the instrument's range | Not an error: it is written, and `analyze` reports it |
 

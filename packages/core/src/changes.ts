@@ -186,6 +186,7 @@ export function changesText(before: Song, after: Song, options: ChangesOptions):
     if (old.pan !== t.pan) d.push(`pan ${Math.round(old.pan * 100)} → ${Math.round(t.pan * 100)}`);
     d.push(...routeChanges(before, after, old, t));
     if (old.mute !== t.mute) d.push(t.mute ? "muted" : "unmuted");
+    if (!old.frozen !== !t.frozen) d.push(t.frozen ? "frozen (plays as rendered audio)" : "unfrozen");
     const fx = chainChanges(old.inserts ?? [], t.inserts ?? []);
     if (fx) d.push(`effects: ${fx}`);
     if (JSON.stringify(old.pedal) !== JSON.stringify(t.pedal)) d.push("pedal rewritten");

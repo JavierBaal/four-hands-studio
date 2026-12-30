@@ -144,6 +144,9 @@ Link::Link (Engine& e, juce::String token, juce::File cache) : engine (e), expec
                        { "epoch", (double) juce::Time::currentTimeMillis() } }));
     };
     sequencer.start();
+    engine.stripInfo.act = [this] (const juce::String& action, const juce::String& who, int index, const juce::String& name) {
+        notify (obj ({ { "type", "event" }, { "event", "strip" }, { "action", action }, { "who", who }, { "index", index }, { "name", name } }));
+    };
     if (cacheFile.existsAsFile())
         if (auto xml = juce::parseXML (cacheFile))
             engine.known().recreateFromXml (*xml);
@@ -152,6 +155,7 @@ Link::Link (Engine& e, juce::String token, juce::File cache) : engine (e), expec
 Link::~Link()
 {
     sequencer.shutdown();
+    engine.stripInfo.act = nullptr;
     engine.cancelExport();
     exporter.removeAllJobs (true, 30000);
     loader.removeAllJobs (true, 30000);
@@ -278,7 +282,11 @@ juce::var Link::handle (const juce::var& m, Connection& from)
                       { "cores", juce::SystemStats::getNumPhysicalCpus() }, { "protection", true },
                       { "pluginLatency", engine.pluginLatencySeconds() }, { "outputs", true }, { "stretch", true },
                       // FX2: it has the transitions instrument ("load" with "fourhands:transitions").
-                      { "transitions", true } });
+                      { "transitions", true },
+                      // 30/12/2026: a strip over the plugin windows that automates the last control moved ("strips").
+                      { "paramStrip", true },
+                      // 30/12/2026: "export" can write a track's sound before its fader (stems "strip" and "source").
+                      { "freeze", true } });
 
     if (type == "plugins")
         return pluginList();
@@ -472,6 +480,27 @@ juce::var Link::handle (const juce::var& m, Connection& from)
     {
         const int slot = m["slot"];
         return obj ({ { "type", "state" }, { "slot", slot }, { "data", engine.state (slot).toBase64Encoding() } });
+    }
+
+    if (type == "strips")
+    {
+        // { texts: { hint, moved, automate, lane, all }, automated: [{ who, indexes }] }: what the strip over each
+        // plugin window says, and which parameters have a lane already. `who`: "x7" (an effect) or "#3" (a strip's instrument).
+        auto& info = engine.stripInfo;
+        const auto texts = m["texts"];
+        info.hint = texts["hint"].toString();
+        info.moved = texts["moved"].toString();
+        info.automate = texts["automate"].toString();
+        info.lane = texts["lane"].toString();
+        info.all = texts["all"].toString();
+        info.on = info.automate.isNotEmpty();
+        info.automated.clear();
+        if (auto* list = m["automated"].getArray())
+            for (const auto& a : *list)
+                if (auto* indexes = a["indexes"].getArray())
+                    for (const auto& i : *indexes)
+                        info.automated[a["who"].toString()].insert ((int) i);
+        return obj ({ { "type", "stripsSet" }, { "ok", true } });
     }
 
     if (type == "windows")
@@ -943,7 +972,8 @@ juce::var Link::handle (const juce::var& m, Connection& from)
         // "exportProgress" { seconds } a few times a second, then "exportDone" { path, seconds,
         // cancelled, error, lufs, truePeak, stems, sumResidual } with the engine back on the device.
         // `path` may be empty when `stems` ([{ path, kind: "track" | "bus" | "builtIn", index }]) are
-        // wanted alone (docs/audio-engine.md, 10.1).
+        // wanted alone (docs/audio-engine.md, 10.1). The kinds "strip" and "source" are the sound a track
+        // is frozen to, with its effects or without them (docs/audio-engine.md, 21).
         if (! engine.exporting())
             return error ("export", "exportBegin first");
         const auto path = m["path"].toString();
@@ -966,13 +996,13 @@ juce::var Link::handle (const juce::var& m, Connection& from)
                 Engine::StemSpec st;
                 const auto stemPath = item["path"].toString();
                 const auto kind = item["kind"].toString();
-                if (! juce::File::isAbsolutePath (stemPath) || (kind != "track" && kind != "bus" && kind != "builtIn"))
+                if (! juce::File::isAbsolutePath (stemPath) || (kind != "track" && kind != "bus" && kind != "builtIn" && kind != "strip" && kind != "source"))
                 {
                     stemsOk = false;
                     break;
                 }
                 st.file = juce::File (stemPath);
-                st.kind = kind == "track" ? Engine::StemSpec::track : kind == "bus" ? Engine::StemSpec::bus : Engine::StemSpec::builtIn;
+                st.kind = kind == "track" ? Engine::StemSpec::track : kind == "bus" ? Engine::StemSpec::bus : kind == "strip" ? Engine::StemSpec::strip : kind == "source" ? Engine::StemSpec::source : Engine::StemSpec::builtIn;
                 st.index = (int) item.getProperty ("index", 0);
                 spec.stems.push_back (st);
             }

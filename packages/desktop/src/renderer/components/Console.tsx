@@ -232,6 +232,8 @@ function FxChain({ audio, target, inserts, narrow }: { audio: AudioLayer; target
   const song = useSong();
   useSyncExternalStore(actions.subscribe, actions.getVersion);
   const [over, setOver] = useState<number | null>(null);
+  // In a frozen track's audio: they are there to be seen.
+  const frozen = !!song.tracks[target]?.frozen?.effects;
   if (narrow) {
     const names = inserts.map((x) => insertName(x, lang)).join(", ");
     return (
@@ -268,7 +270,7 @@ function FxChain({ audio, target, inserts, narrow }: { audio: AudioLayer; target
     setOver(at(index, e));
   };
   return (
-    <div className="cfx" onDragLeave={() => setOver(null)}>
+    <div className={frozen ? "cfx frozen" : "cfx"} title={frozen ? t("frozenWithFx") : undefined} onDragLeave={() => setOver(null)}>
       {inserts.map((x, i) => {
         const problem = audio.insertProblems.get(x.id);
         const name = insertName(x, lang);

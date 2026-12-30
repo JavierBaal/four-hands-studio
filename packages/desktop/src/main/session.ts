@@ -211,7 +211,7 @@ export class SongSession {
         case "run": {
           const results = this.doc.transact({ actor: USER, label: request.label }, (tx) => runCommands(tx, request.commands));
           // Before the window, which has the patch already, asks the engine for the clone's plugins.
-          for (const [i, c] of request.commands.entries()) if (c.type === "cloneTrack") this.trackCloned(c.id, results[i] as string);
+          for (const [i, c] of request.commands.entries()) if (c.type === "cloneTrack" || c.type === "frozenToAudio") this.trackCloned(c.id, results[i] as string);
           return { ok: true, results };
         }
         case "undo":

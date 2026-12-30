@@ -11,6 +11,7 @@
 import type { Authorship, IdPrefix, SharedContext, Song } from "./model.js";
 import { ensureParts, wrapLooseNotes } from "./parts-normalize.js";
 import { syncClipEnds } from "./clip-ends.js";
+import { frozenTouched } from "./frozen-lock.js";
 
 export type Path = readonly string[];
 
@@ -73,6 +74,14 @@ function touchKey(path: Path): string {
 
 export class CommandError extends Error {
   override name = "CommandError";
+}
+
+/** A change to what a frozen track has inside its audio (frozen-lock.ts). */
+export class FrozenTrackError extends CommandError {
+  override name = "FrozenTrackError";
+  constructor(readonly track: string) {
+    super(`«${track}» is frozen: it plays as rendered audio, so what is inside it (notes, parts, instrument, and its effects if they were included) cannot change. Only the user can unfreeze it, with the snowflake in its header: ask them to`);
+  }
 }
 
 interface UndoStep {
@@ -239,6 +248,8 @@ export class SongDocument {
         for (const op of p.ops) tx.apply(op);
       });
     } catch (error) {
+      // Only until the track is unfrozen: the proposal still fits.
+      if (error instanceof FrozenTrackError) throw error;
       p.stale = true;
       this.emit({ revision: this.song.revision, ops: [] });
       throw error;
@@ -308,6 +319,9 @@ export class SongDocument {
       wrapLooseNotes(tx.song, { set: (path, value) => tx.set(path, value), nextId: () => tx.nextId("p") });
       // A1: audio clips last seconds, so their ends follow the tempo (audio-clips.ts).
       syncClipEnds(tx.song, { set: (path, value) => tx.set(path, value) });
+      // A frozen track's score is closed, whatever the way of writing in it (frozen-lock.ts).
+      const frozen = frozenTouched(tx.song, tx.ops, tx.inverses);
+      if (frozen !== null) throw new FrozenTrackError(frozen);
     } catch (error) {
       tx.rollback();
       throw error;

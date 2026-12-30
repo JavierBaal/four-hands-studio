@@ -29,7 +29,7 @@ import type { EffectItem, SoundItem } from "../shared/sound-catalog.js";
 import { type LibraryCard, emptyCard, newCardId } from "../shared/library-cards.js";
 import type { ViewStore } from "./view.js";
 import type { SkillImportResult, SoundBankInfo } from "../shared/protocol.js";
-import type { Bridge } from "./bridge.js";
+import type { Bridge, StripEvent } from "./bridge.js";
 import type { BankPreset } from "../shared/soundbank-info.js";
 import type { Lang, Strings, Translate } from "../shared/i18n.js";
 import { activeTrack } from "./context.js";
@@ -47,8 +47,10 @@ import { SIZE, TRACK_PALETTE, trackColor, trackColorIndex } from "./theme.js";
 import { dbToVolume, formatDb, parseDb, parsePan, parseReverb, volumeToDb } from "../shared/mix.js";
 import { type FileTempo, formatBpm, formatGain, formatSeconds, signed, tempoForSong } from "../shared/clip-fit.js";
 import type { FileKey } from "../shared/clip-key.js";
+import { canFreeze, frozenStale } from "@fourhands/core";
 import { SILENCE_DB, type AutoPoint, laneValueAt, lanesOf, parseLaneKey } from "@fourhands/core";
 import { staticValue } from "../shared/automation.js";
+import { paramLabel } from "../shared/param-labels.js";
 
 /** A new send starts at half (−6 dB): heard, and with room both ways (F2.2 part D). */
 const DEFAULT_SEND = 0.5;
@@ -150,6 +152,13 @@ export class SongActions {
     private readonly viewStore: ViewStore | null = null,
   ) {
     // Also when the user's AI asked for it (get_clip_notes): the clip shows it the same.
+    this.bridge?.onEngineStrip((e) => this.stripAction(e));
+    if (this.audio) this.audio.onSay = (text) => this.say(text);
+    this.replica.onFrozen = (name) => {
+      const text = this.t("frozenLocked", { name });
+      this.say(text);
+      return text;
+    };
     this.bridge?.onNotesWorking((w) => {
       this.notesWorking = w;
       this.changed();
@@ -927,6 +936,94 @@ export class SongActions {
     void this.replica.setContext({ activeTrackId: reply.results[0] as string, selection: [] });
   }
 
+  // -------------------------------------------------------------------------
+  // Frozen tracks (core frozen.ts; docs/design.md, "Frozen tracks")
+
+  /** «Congelar varias pistas» is open. */
+  freezeOpen = false;
+
+  /** How many times in a row someone tried to change the frozen score they are looking at; the bar over it says why not. */
+  frozenTried = 0;
+
+  frozenTry(): void {
+    this.frozenTried++;
+    clearTimeout(this.triedTimer);
+    this.triedTimer = setTimeout(() => {
+      this.frozenTried = 0;
+      this.changed();
+    }, 4000);
+    this.changed();
+  }
+  private triedTimer: ReturnType<typeof setTimeout> | undefined;
+
+  openFreeze(open: boolean): void {
+    this.editor.closeMenus();
+    this.freezeOpen = open;
+    this.changed();
+  }
+
+  /** Tracks that can be frozen now, in the song's order. */
+  freezable(): Track[] {
+    return this.song.trackOrder.map((id) => this.song.tracks[id]).filter((t): t is Track => canFreeze(t));
+  }
+
+  /** Renders the tracks and freezes them, in one undo step. True when they are. */
+  async freeze(ids: readonly string[], effects = true): Promise<boolean> {
+    const audio = this.audio;
+    const list = ids.filter((id) => canFreeze(this.song.tracks[id]));
+    if (!audio || !list.length) return false;
+    const r = await audio.renderFrozen(list, effects);
+    if (!r.ok) {
+      if (r.error !== "cancelled") this.say(r.error === "failed" ? this.t("freezeFailed", { error: r.detail ?? "" }) : this.t(({ engine: "freezeNoEngine", plugins: "freezeNoPlugins", busy: "freezeNoPlay", changed: "freezeChanged" } as const)[r.error]));
+      return false;
+    }
+    const names = (some: readonly string[]) => some.map((id) => this.song.tracks[id]?.name ?? id).join(", ");
+    if (r.silent.length) this.say(this.t("freezeSilent", { name: names(r.silent) }));
+    if (!r.frozen.length) return false;
+    const label = r.frozen.length === 1 ? this.h("hFreeze", { name: names([r.frozen[0]!.id]) }) : this.h("hFreezeMany", { n: r.frozen.length });
+    return (await this.run(label, [{ type: "freezeTracks", tracks: r.frozen }])).ok;
+  }
+
+  async unfreeze(id: string): Promise<void> {
+    const track = this.song.tracks[id];
+    if (track?.frozen) await this.run(this.h("hUnfreeze", { name: track.name }), [{ type: "unfreezeTracks", ids: [id] }]);
+  }
+
+  /** The tempo changed: back to its plugin, and to audio again at the tempo of now. */
+  async refreeze(id: string): Promise<void> {
+    const effects = !!this.song.tracks[id]?.frozen?.effects;
+    if (this.audio?.freezing) return this.say(this.t("freezeNoPlay"));
+    await this.unfreeze(id);
+    await this.freeze([id], effects);
+  }
+
+  /** The track's sound as an audio track under it; it stays frozen and muted (frozen first, if it was not). */
+  async frozenToAudio(id: string): Promise<void> {
+    const track = this.song.tracks[id];
+    if (!track || (!track.frozen && !(await this.freeze([id])))) return;
+    const name = this.t("frozenAudioName", { name: track.name });
+    const reply = await this.run(this.h("hFrozenToAudio", { name: track.name }), [{ type: "frozenToAudio", id, name }]);
+    if (!reply.ok) return this.say(reply.error);
+    void this.replica.setContext({ activeTrackId: reply.results[0] as string, selection: [] });
+  }
+
+  /** The track menu's items: only where there is a plugin to take out of the engine. */
+  private freezeItems(track: Track): MenuItem[] {
+    if (!canFreeze(track)) return [];
+    const { t, audio } = this;
+    const close = (fn: () => void) => () => (this.editor.closeMenus(), fn());
+    if (audio?.freezing) return [{ separator: true }, { label: t("freezeCancel"), run: close(() => audio.cancelFreeze()) }];
+    const stale = frozenStale(this.song, track) || !!audio?.frozenLost(track);
+    return [
+      { separator: true },
+      ...(track.frozen
+        ? [{ label: t("unfreeze"), run: close(() => void this.unfreeze(track.id)) }, ...(stale ? [{ label: t("refreeze"), run: close(() => void this.refreeze(track.id)) }] : [])]
+        : [{ label: t("freeze"), run: close(() => void this.freeze([track.id])) }]),
+      { label: t("freezeMany"), run: () => this.openFreeze(true) },
+      { label: t("frozenToAudio"), disabled: stale, run: close(() => void this.frozenToAudio(track.id)) },
+    ];
+  }
+
   renameTrack(id: string, name: string): void {
     const track = this.song.tracks[id];
     const clean = name.trim();
@@ -1036,7 +1133,7 @@ export class SongActions {
     const fx = found ? insertName(found.insert, this.lang) : k.insert;
     if (k.kind === "plugin") return `${fx}: ${lanesOf(this.song, owner)[key]?.name ?? k.index}`;
     const def = found && found.insert.kind !== "plugin" ? paramDefs(found.insert.kind).find((d) => d.id === k.param) : undefined;
-    return `${fx}: ${def?.name ?? k.param}`;
+    return `${fx}: ${def ? paramLabel(def, this.lang) : k.param}`;
   }
 
   /** Opens an owner's lanes in the arrangement: only the user does (the council, 09/12/2026). */
@@ -1046,45 +1143,85 @@ export class SongActions {
     v.set({ autoOpen: [...v.state.autoOpen, owner] });
   }
 
+  /** The list that "Automate…" opens (components/AutomatePicker.tsx), over a channel or one of its effects. */
+  picker: { owner: string; only?: string; x: number; y: number } | null = null;
+  /** The last control the user moved in a plugin's window (the strip over it says so). */
+  lastMoved: { owner: string; key: string } | null = null;
+  /** The lane just started or asked for: the arrangement brings it into sight and lights it up a moment. */
+  freshLane: { owner: string; key: string } | null = null;
+  private freshTimer: ReturnType<typeof setTimeout> | null = null;
+
   /**
-   * "+ Automate" (and the console's "Automate"): the parameters this channel can automate that
-   * have no lane yet. Choosing one starts its lane at the static value, and opens the lanes.
+   * "Automate…": every parameter of this channel, or with `only` of one effect ("inst": its
+   * instrument). Reached from the track, the effect, the console, the lanes and the plugins' windows.
    */
-  automateMenu(owner: string, x: number, y: number): void {
-    const t = this.t;
-    const lanes = lanesOf(this.song, owner);
-    const items: MenuItem[] = [{ label: t("autoMenuHeader", { name: this.chainLabel(owner) }), header: true }];
-    const add = (key: string, label: string) => {
-      if (lanes[key]) return;
-      items.push({ label, run: () => (this.editor.closeMenus(), this.startLane(owner, key)) });
-    };
-    add("vol", t("autoVol"));
-    if (owner !== "master") add("pan", t("autoPan"));
-    const ch = this.song.tracks[owner] ?? this.song.buses?.[owner];
-    for (const send of ch?.sends ?? []) add(`send:${send.bus}`, t("autoSend", { bus: this.song.buses?.[send.bus]?.name ?? send.bus }));
-    const chain = owner === "master" ? (this.song.masterInserts ?? []) : (ch?.inserts ?? []);
-    for (const x2 of chain) {
-      if (x2.kind === "plugin") continue;
-      items.push({ separator: true }, { label: insertName(x2, this.lang), header: true });
-      for (const d of paramDefs(x2.kind)) add(`fx:${x2.id}:${d.id}`, d.name);
-    }
-    const own = isTransitions(this.song.tracks[owner]);
-    if (own) {
-      items.push({ separator: true }, { label: transitionsName(this.lang), header: true });
-      TRANSITION_CONTROLS.forEach((name, i) => {
-        if (!lanes[`inst:#${i}`]) items.push({ label: name, run: () => (this.editor.closeMenus(), this.startLane(owner, `inst:#${i}`, name)) });
-      });
-    }
-    if (chain.some((x2) => x2.kind === "plugin") || (this.song.tracks[owner]?.output === "plugin" && !own)) items.push({ separator: true }, { label: t("autoPluginsAsk"), disabled: true });
-    if (items.length === 1) items.push({ label: t("autoNothingLeft"), disabled: true });
-    this.editor.openMenu(x, y, items);
+  automateMenu(owner: string, x: number, y: number, only?: string): void {
+    this.editor.closeMenus();
+    this.picker = { owner, x, y, ...(only ? { only } : {}) };
+    this.changed();
   }
 
-  /** `name`: a control of an instrument, as the lane keeps it. */
-  private startLane(owner: string, key: string, name?: string): void {
-    const base = staticValue(this.song, owner, key);
-    void this.run(this.h("hAutoStart", { name: this.chainLabel(owner), what: name ?? this.laneWhat(owner, key) }), [{ type: "setAutomation", owner, key, points: [{ tick: 0, value: base }], ...(name ? { name } : {}) }]);
+  closePicker(): void {
+    if (!this.picker) return;
+    this.picker = null;
+    this.changed();
+  }
+
+  /** What the user did in the strip over a plugin's window. */
+  private stripAction(e: StripEvent): void {
+    const target = this.audio?.stripTarget(e.who, Math.max(0, e.index));
+    if (!target) return;
+    if (e.index >= 0) this.lastMoved = target;
+    if (e.action === "all") {
+      const k = parseLaneKey(target.key);
+      return this.automateMenu(target.owner, innerWidth / 2 - 180, 90, k?.kind === "plugin" ? k.insert : "inst");
+    }
+    if (e.action === "lane") return void this.startLane(target.owner, target.key);
+    if (e.action !== "automate") return;
+    const k = parseLaneKey(target.key);
+    // Its lane starts where the control has just been left.
+    void this.audio?.pluginParams(k?.kind === "plugin" ? { insert: k.insert } : { track: target.owner }).then((list) => {
+      const p = list?.find((q) => q.index === e.index);
+      if (p) void this.startLane(target.owner, target.key, p.name, p.value);
+    });
+  }
+
+  /**
+   * Opens a parameter's lane, starting it at the value it has now if it has none. `name`: as the
+   * lane keeps it (plugins and instruments). `value`: a plugin's, which the song does not know.
+   */
+  async startLane(owner: string, key: string, name?: string, value?: number): Promise<void> {
+    this.closePicker();
+    if (!lanesOf(this.song, owner)[key]) {
+      const k = parseLaneKey(key);
+      const named = name && (k?.kind === "plugin" || k?.kind === "instrument") ? name : undefined;
+      if (k?.kind === "plugin" && value === undefined) return;
+      const found = k?.kind === "plugin" ? findInsert(this.song, k.insert) : null;
+      const what = named ? (found ? `${insertName(found.insert, this.lang)}: ${named}` : named) : this.laneWhat(owner, key);
+      await this.run(this.h("hAutoStart", { name: this.chainLabel(owner), what }), [{ type: "setAutomation", owner, key, points: [{ tick: 0, value: value ?? staticValue(this.song, owner, key) }], ...(named ? { name: named } : {}) }]);
+      if (!lanesOf(this.song, owner)[key]) return;
+    }
     this.openLanes(owner);
+    // With the console over the whole window there is no arrangement to see it in.
+    if (this.viewStore?.state.mixMax) this.viewStore.set({ mixMax: false });
+    this.freshLane = { owner, key };
+    if (this.freshTimer) clearTimeout(this.freshTimer);
+    this.freshTimer = setTimeout(() => {
+      this.freshLane = null;
+      this.changed();
+    }, 1800);
+    this.changed();
+  }
+
+  /** Right click on a control of an own effect's window. */
+  paramMenu(owner: string, key: string, name: string, x: number, y: number): void {
+    const has = !!lanesOf(this.song, owner)[key];
+    const close = (fn: () => void) => () => (this.editor.closeMenus(), fn());
+    this.editor.openMenu(x, y, [
+      { label: name, header: true },
+      { label: has ? this.t("autoSeeLane") : this.t("autoDoParam", { param: name }), run: close(() => void this.startLane(owner, key)) },
+      ...(has ? [{ label: this.t("autoClearLane"), run: close(() => this.setLane(owner, key, [], "hAutoClear")) }] : []),
+    ]);
   }
 
   /** Right click on a lane: never deletes by itself (docs/piano-roll.md); it offers. */
@@ -1264,6 +1401,7 @@ export class SongActions {
       { label: bus.name, header: true },
       { label: t("fxRename"), run: close(() => this.type({ kind: "busName", id })) },
       { label: t("trackMenuColor"), swatch: trackColor(bus.color), shortcut: "›", run: () => this.busColorMenu(id, x, y) },
+      { label: t("autoDo"), run: close(() => this.automateMenu(id, x, y)) },
       { label: t("busOutput"), shortcut: `${this.outputName(bus.bus)} ›`, run: () => this.routeMenu(id, x, y) },
       { separator: true },
       { label: t("busRemove"), shortcut: "Supr", run: close(() => this.removeBus(id)) },
@@ -1415,6 +1553,7 @@ export class SongActions {
     this.editor.openMenu(x, y, [
       { label: name, header: true },
       { label: t("fxOpen"), run: close(() => this.openEffectWindow(id)) },
+      { label: t("autoDo"), run: close(() => this.automateMenu(found.target, x, y, id)) },
       { label: found.insert.bypass ? t("fxEnable") : t("fxBypass"), run: close(() => this.setEffectBypass(id, !found.insert.bypass)) },
       { label: t("fxRename"), run: close(() => this.type({ kind: "effectName", id })) },
       ...(found.insert.name ? [{ label: t("fxRenameBack", { name: kindName(found.insert, this.lang) }), run: close(() => this.renameEffect(id, "")) }] : []),
@@ -1457,6 +1596,8 @@ export class SongActions {
     const found = findInsert(this.song, id);
     if (!found) return;
     if (found.insert.kind === "plugin") {
+      const track = this.song.tracks[found.target];
+      if (track?.frozen?.effects) return this.say(this.t("frozenLocked", { name: track.name }));
       void this.audio?.showInsert(id);
       return;
     }
@@ -1645,8 +1786,10 @@ export class SongActions {
     this.editor.openMenu(x, y, [
       { label: track.name, header: true },
       ...sound,
+      { label: t("autoDo"), run: close(() => this.automateMenu(id, x, y)) },
       { label: t("trackMenuColor"), swatch: trackColor(track.color), shortcut: "›", run: () => this.colorMenu(id, x, y) },
       { label: t("trackMenuRename"), run: close(() => this.type({ kind: "trackName", id })) },
+      ...this.freezeItems(track),
       { separator: true },
       { label: t("trackMenuClone"), run: close(() => void this.cloneTrack(id, false)) },
       { label: t(isAudioTrack(track) ? "trackMenuCloneAudio" : "trackMenuCloneFull"), run: close(() => void this.cloneTrack(id, true)) },
@@ -1660,7 +1803,7 @@ export class SongActions {
 
   /** For a track that sounds through a plugin: its window, or why it is not sounding. */
   private pluginItems(track: Track): MenuItem[] {
-    if (track.output !== "plugin" || !track.plugin) return [];
+    if (track.output !== "plugin" || !track.plugin || track.frozen) return [];
     const plugin = track.plugin;
     const problem = this.audio?.pluginProblem;
     if (problem && problem.name === plugin.name && !this.audio?.pluginReady(track.id, plugin.id)) {

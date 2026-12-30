@@ -50,6 +50,16 @@ The goal is to finish a piece without leaving Four Hands: your own instruments (
 - **The built-in sounds also play in the engine** (SoundFont banks read by TinySoundFont, with voices modelled on SpessaSynth and the GS reverb and chorus), so everything leaves through the same output. Without the engine, the window's own synthesizer plays them ([architecture.md](architecture.md), 7.1).
 - **Measuring:** the engine measures every track, bus and the master on a separate thread (LUFS following BS.1770, true peak, range, seven bands and stereo width, second by second with their position in the song). The app reads that with the score for the AI (`analyze_mix`, [mcp.md](mcp.md), 4).
 
+### 3.1 The strip over a plugin's window
+
+Approved by Fran on 30/12/2026. The app cannot draw in a plugin's window, so the engine does (`engine/src/PluginWindow.h`): a 38 px strip over the plugin's own interface that says which control the user has just moved and its value, with a button that automates it and another that lists every parameter.
+
+- **Which control:** the one whose gesture the plugin announces to its host (VST3 `beginEdit`). For the plugins that announce none, a single parameter that changes by itself while the mouse button is down; several at once are a preset, not a hand. Automation and the AI set values without telling the host (`setValue`), so they are never taken for the user. Plugins may call from the audio thread: nothing there waits or allocates.
+- **`strips { texts: { hint, moved, automate, lane, all }, automated: [{ who, indexes }] }`** (reply `stripsSet`): what the strips say, in the app's language, and which parameters have a lane already (the button then shows it). `who` is an effect's id (`x7`) or `#3`, the instrument of strip 3. Until it comes, windows have no strip, so an older app sees them as before.
+- **Event `strip { action, who, index, name }`:** `touched`, `automate`, `lane` or `all`. Before `lane` and `all` the engine lets the app come to the front, which on Windows only the program in use can allow. The lane is the app's: the engine only says what was pressed.
+- **Size:** whatever the plugin ends up with, plus the strip. Some plugins refuse a size and take another, so the window always follows the plugin.
+- **Self-test:** code 119. On Linux, also by hand with the test synth's real VST3 window. **Not tried yet on Windows** (30/12/2026).
+
 ## 4. Why JUCE
 
 | Option | For | Against |
@@ -361,3 +371,17 @@ Checks: `--selftest` codes 130 to 135 (alone, `--transitions-test`): level, end 
 - **It is not music to the analysis** (`isKit` in the core): harmony, register and range skip it, as they skip drums.
 
 Checks: codes 136 to 139: the note's length, starting in the middle, backwards, tuning, letting go, the stop, the limit of voices and its controls. In the app, `shared/transitions.test.ts`.
+
+## 21. Freezing tracks (30/12/2026)
+
+A frozen track (docs/architecture.md, 4.6) plays its own sound from a file, so its plugins cost nothing while the song plays.
+
+- **Rendering.** `export` takes two more kinds of stem: `strip`, a track's sound after its effects and before its fader, and `source`, the same before its effects. Both are taken whether the track is muted or not and wherever its fader is. All the tracks asked for are rendered in one pass, without a mix, until they are silent (30 s after their last note at most), in 32-bit floating point (before the fader a plugin may pass 0 dBFS) and at the rate of the device. The hello says `freeze: true`.
+- **Its place.** The files start with the song: what the plugins' latency adds in front is left out, and a `source` waits for what its effects would have added. `--selftest` (code 120) freezes an instrument that is 1000 samples late and at +6 dBFS, plays the file in its place with another track 2000 samples late, and asks for the same samples: the difference is 0.
+- **What plays to render it** (`audio/freeze-plan.ts`): those tracks alone and, if the effects go inside, the tracks whose notes their effects listen to.
+- **Playing it.** The clip player (16) takes the track's slot, and the plugin that was there goes as when a track changes instrument. Its state is read first and kept with the song, and it comes back with it.
+- **Its notes for others.** An effect of another track may be listening to a frozen track's notes. They go to its slot on MIDI channel 16, where the engine's key reader finds them and the clip player leaves them alone (`ClipPlayer::forClips`: it listens on channel 1 only).
+- **While it renders the engine does not play,** as when it exports, and it renders one thing at a time. If what goes into the audio changes meanwhile, the track is not frozen.
+- **Size on disk:** 8 bytes per sample frame, about 23 MB a minute at 48 kHz. The files go to the audio folder, by content; Four Hands does not delete the ones no song uses any more.
+- **What it does not relieve:** the buses and the Master, and the few plugins that stay in memory because destroying them crashes (3): they stop working but keep their memory.
+- **In the real app:** `scripts/congelar.mjs` exports a track as it is, frozen, unfrozen, frozen without its effects and turned into audio, and compares the files.

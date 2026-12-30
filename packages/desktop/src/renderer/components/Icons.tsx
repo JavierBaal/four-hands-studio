@@ -173,6 +173,12 @@ export const PluginWindowIcon = () => (
     <circle cx="7.5" cy="5.25" r=".9" fill="currentColor" />
   </svg>
 );
+/** A frozen track (approved sketch congelar_2). */
+export const FrozenIcon = () => (
+  <svg {...svg}>
+    <path d="M8 2v12M2.8 5l10.4 6M13.2 5L2.8 11M6.5 3.2L8 4.6l1.5-1.4M6.5 12.8L8 11.4l1.5 1.4" {...line} />
+  </svg>
+);
 export const WindowIcon = () => (
   <svg {...svg}>
     <rect x="2.5" y="3.5" width="11" height="9" rx="1" {...line} />

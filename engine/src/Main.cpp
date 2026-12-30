@@ -23,8 +23,10 @@
 #include "Curves.h"
 #include "TransitionTest.h"
 #include "KeptPlugins.h"
+#include "PluginWindow.h"
 #include "OutputFollow.h"
 #include "SongPlaceTest.h"
+#include "FreezeTest.h"
 #include "ParamText.h"
 #include "ParallelTest.h"
 #include "TruePeak.h"
@@ -1467,6 +1469,8 @@ int selfTest (const juce::String& folder)
         return lat;
     if (const auto out = fh::outputFollowSelfTest(); out != 0)
         return out;
+    if (const auto freeze = fh::freezeSelfTest(); freeze != 0)
+        return freeze;
     if (const auto place = fh::songPlaceSelfTest(); place != 0)
         return place;
     if (const auto clips = fh::clipSelfTest(); clips != 0)
@@ -1475,6 +1479,8 @@ int selfTest (const juce::String& folder)
         return text;
     if (const auto kept = fh::keptPluginsSelfTest(); kept != 0)
         return kept;
+    if (const auto window = fh::pluginWindowSelfTest(); window != 0)
+        return window;
     if (const auto curves = fh::curvesSelfTest(); curves != 0)
         return curves;
     if (const auto transitions = fh::transitionsSelfTest(); transitions != 0)

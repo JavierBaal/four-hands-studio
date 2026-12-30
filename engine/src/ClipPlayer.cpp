@@ -200,6 +200,8 @@ std::array<juce::uint8, 3> ClipPlayer::stopMessage (int voice)
 
 void ClipPlayer::scheduled (const juce::MidiMessage& m)
 {
+    if (! forClips (m))
+        return;
     // Decode as the audio thread will, and announce each start to the stream that will play it, so
     // its first seconds are read before it sounds.
     if (m.isController())
@@ -417,6 +419,8 @@ void ClipPlayer::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffe
     {
         renderTo (juce::jlimit (0, buffer.getNumSamples(), meta.samplePosition));
         const auto m = meta.getMessage();
+        if (! forClips (m))
+            continue;
         if (m.isController())
         {
             const int cc = m.getControllerNumber();

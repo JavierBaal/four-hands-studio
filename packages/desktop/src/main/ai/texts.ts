@@ -71,11 +71,11 @@ export function panText(pan: number): string {
 }
 
 /** "mix vol 80 pan L30", "mix vol 80 pan C → Voces send Reverb 20 pre muted": volume, pan, where it goes and its sends (part D). */
-export function mixText(track: Pick<Track, "volume" | "pan" | "mute" | "solo" | "bus" | "sends">, song: Song): string {
+export function mixText(track: Pick<Track, "volume" | "pan" | "mute" | "solo" | "bus" | "sends" | "frozen">, song: Song): string {
   const level = (n: number) => Math.round(n * 100);
   const out = track.bus ? ` → ${song.buses?.[track.bus]?.name ?? track.bus}` : "";
   const sends = (track.sends ?? []).map((x) => ` send ${song.buses?.[x.bus]?.name ?? x.bus} ${level(x.level)}${x.pre ? " pre" : ""}`).join("");
-  return `mix vol ${level(track.volume)} pan ${panText(track.pan)}${out}${sends}${track.mute ? " muted" : ""}${track.solo ? " solo" : ""}`;
+  return `mix vol ${level(track.volume)} pan ${panText(track.pan)}${out}${sends}${track.mute ? " muted" : ""}${track.solo ? " solo" : ""}${track.frozen ? ` frozen (it plays rendered audio${track.frozen.effects ? " with its effects inside" : ""}: only the user can unfreeze it to change what is inside)` : ""}`;
 }
 
 function bars(from: number, to: number): string {

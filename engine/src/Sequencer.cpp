@@ -306,7 +306,7 @@ std::map<int, Said> saidBefore (const Sequencer::Plan& plan, double t, const std
     {
         if (e.t >= t)
             break;
-        if (! isClips (e.slot))
+        if (! isClips (e.slot) || (e.data[0] & 0x0f) != 0) // on channel 1 only (ClipPlayer::forClips)
             continue;
         const int key = e.slot * 128 + e.data[1];
         if ((e.data[0] & 0xf0) == 0xb0)

@@ -4,7 +4,7 @@
  * as one command at the end, so the whole take undoes in one step, and it is never quantized.
  */
 import { currentProposal, songWithProposal } from "./proposals.js";
-import { type Note, OWN_EFFECTS, type PedalSpan, type Song, type Track, PPQ, allInserts, audible, isTransitions, barAt, barStart, busList, orderedSections, reverbLevel, secondsBetween, isAudioTrack, trackParts, type Part } from "@fourhands/core";
+import { type Note, OWN_EFFECTS, type PedalSpan, type Song, type Track, PPQ, allInserts, audible, findInsert, isTransitions, barAt, barStart, busList, orderedSections, reverbLevel, secondsBetween, isAudioTrack, trackParts, songAsHeard, type FreezeSpec, type Part } from "@fourhands/core";
 import { PREVIEW_MS, previewControllers } from "../shared/transitions.js";
 import { clipFiles } from "../shared/clip-events.js";
 import { type FileFacts, type FitState, type FitWanted, clipPlays, fitsWanted, isFittedFile, isSteady } from "../shared/clip-fit.js";
@@ -13,10 +13,11 @@ import { Engine } from "../audio/engine.js";
 import { INITIAL_KEYBOARD, type KeyboardState, keyAction } from "../audio/keyboard.js";
 import { HIDDEN_LOOKAHEAD, Player, type Target } from "../audio/player.js";
 import { type EnginePort, type MidiPort, SoundRouter, isOwnLoopback } from "../audio/router.js";
-import { type EngineCost, type EngineLevels, type EngineLoad, type KeySource, addCost, costReport, busChainKey, engineBuses, engineChain, engineRouting, engineStrips, keyFlagsFor, levelsReport, masterGain } from "../shared/mix.js";
+import { type EngineCost, type EngineLevels, type EngineLoad, type KeySource, addCost, costReport, busChainKey, engineBuses, engineChain, engineRouting, engineStrips, keyFlagsFor, levelsReport, masterGain, shareOfWork } from "../shared/mix.js";
 import { BusMap, METRONOME_KEY, StripMap } from "../shared/strips.js";
 import type { ExportPlan, ExportRangeKind } from "../shared/export.js";
 import { exportMessages, exportRange } from "../audio/export-plan.js";
+import { freezePlan, frozenInput } from "../audio/freeze-plan.js";
 import { audibleTracks } from "../audio/schedule.js";
 import type { LibraryCard, LibraryCatalog } from "../shared/library-cards.js";
 import { type EffectItem, NO_SOUND_PREFS, type SoundItem, type SoundPrefs, buildCatalog, buildEffectCatalog, withRecent } from "../shared/sound-catalog.js";
@@ -28,6 +29,7 @@ import { barRange } from "./music.js";
 import type { Replica } from "./replica.js";
 import { checkSum, stemPlan, type StemKey } from "../shared/stems.js";
 import { type AutomationResolvers, automationSignature } from "../shared/automation.js";
+import { type PluginParam, type PluginRef, automatedPlugins } from "../shared/automatable.js";
 
 export type SoundStatus = "loading" | "ready" | "none" | "error";
 
@@ -55,6 +57,10 @@ function loadGuide(): boolean {
 const MEASURE_PREPARATION_BARS = 2;
 /** A4a: how long the song's tempo stands still before its clips are stretched to it. */
 const FIT_WAIT_MS = 600;
+
+/** How long freezing waits for plugins that are still loading, and then for the samples they read. */
+const PLUGINS_BACK_MS = 120_000;
+const SAMPLES_BACK_MS = 3_000;
 
 export class AudioLayer {
   readonly player: Player;
@@ -139,6 +145,8 @@ export class AudioLayer {
   private buses = new BusMap();
   private routingSent = "";
   private automationSig = "";
+  /** What the strips over the plugins' windows were last told (and by which run of the engine). */
+  private stripsSent = "";
   private stripReset: number[] = [];
   /**
    * The song that is on its way out: main has opened another and the replica still has this one.
@@ -204,6 +212,7 @@ export class AudioLayer {
       if (this.player.planReport) this.bridge.log({ type: "engine_plan", ...this.player.planReport });
       if (this.playCost && this.playCost.blocks > 0) {
         const tracks = this.replica.song.trackOrder.map((id) => this.replica.song.tracks[id]!).filter(Boolean);
+        this.workShares = shareOfWork(this.playCost, (strip) => tracks.find((t) => this.stripOf(t) === strip)?.id);
         this.bridge.log({ type: "engine_cost", ...costReport(this.playCost, tracks.map((t) => ({ name: t.name, strip: this.stripOf(t) }))) });
       }
       this.playCost = null;
@@ -235,7 +244,7 @@ export class AudioLayer {
       this.syncStrips();
       const sig = this.replica.song.trackOrder.map((id) => {
         const tr = this.replica.song.tracks[id];
-        return tr ? `${this.stripOf(tr)}:${tr.output ?? ""}:${tr.channel}:${tr.program}:${tr.volume}:${tr.pan}${tr.automation?.pan ? "A" : ""}:${reverbLevel(this.replica.song, tr)}:${tr.sound ? `${tr.sound.bank}/${tr.sound.bankMSB}/${tr.sound.program}` : ""}` : "";
+        return tr ? `${this.stripOf(tr)}:${tr.output ?? ""}:${tr.frozen?.file ?? ""}:${tr.channel}:${tr.program}:${tr.volume}:${tr.pan}${tr.automation?.pan ? "A" : ""}:${reverbLevel(this.replica.song, tr)}:${tr.sound ? `${tr.sound.bank}/${tr.sound.bankMSB}/${tr.sound.program}` : ""}` : "";
       }).join("|");
       // F2.2 part B: mute, solo and the master fader go to the engine (they do not re-set the player);
       // part D: so do the buses and where every track goes.
@@ -260,6 +269,7 @@ export class AudioLayer {
         this.automationSig = autoSig;
         this.player.syncAutomation();
       }
+      this.syncStripsInfo();
       if (sig !== this.trackSignature) {
         this.trackSignature = sig;
         this.sendMix();
@@ -287,6 +297,11 @@ export class AudioLayer {
     void this.bridge.engineStatus().then((s) => this.engineChanged(s));
     void this.bridge.protection().then((level) => {
       this.protection = level;
+      this.changed();
+    });
+    this.bridge.onFreezeProgress((fraction) => {
+      if (!this.freezing) return;
+      this.freezing = { ...this.freezing, fraction };
       this.changed();
     });
     this.bridge.onAudioFits((states) => this.setFits(states));
@@ -417,6 +432,7 @@ export class AudioLayer {
       this.ensurePlugins();
       this.ensureEngineSounds();
       this.player.syncAutomation();
+      this.syncStripsInfo();
     }
     // It stopped by itself (a plugin crashed it): start it again with the plugins of the song.
     if (status.state === "failed" && was === "ready") {
@@ -497,7 +513,7 @@ export class AudioLayer {
   }
 
   private planFor(range: { from: number; to: number }, stems?: { keys: readonly StemKey[]; builtInName: string }): { plan: ExportPlan } | { error: "engine" | "sounds" | "plugins" | "clips" | "clipsFailed"; tracks?: string[] } {
-    const song = this.replica.song;
+    const song = songAsHeard(this.replica.song);
     if (this.engineStatus.state !== "ready") return { error: "engine" };
     const audible = audibleTracks(song);
     const tracks = [...audible].map((id) => song.tracks[id]!).filter(Boolean);
@@ -526,6 +542,84 @@ export class AudioLayer {
     return { plan };
   }
 
+  // -------------------------------------------------------------------------
+  // Freezing tracks (core frozen.ts; docs/audio-engine.md, 21)
+
+  /** The tracks being frozen, and how far they are (0 to 1). While there are any, nothing plays. */
+  freezing: { ids: ReadonlySet<string>; fraction: number } | null = null;
+
+  /**
+   * Renders tracks to audio, all in one pass. Changes nothing in the song: whoever asked freezes them
+   * with what comes back. The engine cannot play meanwhile, as when it exports.
+   */
+  async renderFrozen(ids: readonly string[], effects: boolean): Promise<{ ok: true; frozen: FreezeSpec[]; silent: string[] } | { ok: false; error: "engine" | "plugins" | "busy" | "changed" | "cancelled" | "failed"; detail?: string }> {
+    if (this.freezing) return { ok: false, error: "busy" };
+    if (this.engineStatus.state !== "ready") return { ok: false, error: "engine" };
+    if (this.player.playing) this.stop();
+    this.freezing = { ids: new Set(ids), fraction: 0 };
+    this.changed();
+    try {
+      // Just unfrozen (to freeze it again) or just opened: its plugins may still be coming back.
+      if (!(await this.pluginsBack(ids))) return { ok: false, error: "plugins" };
+      const song = this.replica.song;
+      const made = freezePlan(song, ids, effects, {
+        stripOf: (t) => this.stripOf(t),
+        soundFor: this.player.soundFor,
+        plugin: this.pluginStrips(),
+        external: this.externalStrips(),
+        metronomeStrip: this.strips.of(METRONOME_KEY, 15),
+        automation: this.automationResolvers(),
+      });
+      if (!made) return { ok: true, frozen: [], silent: [...ids] };
+      const before = frozenInput(song, ids, effects);
+      const result = await this.bridge.freeze({ tracks: ids.map((id) => ({ id, strip: this.stripOf(song.tracks[id]!) })), effects, plan: made });
+      if (!result.ok) return result.cancelled ? { ok: false, error: "cancelled" } : { ok: false, error: "failed", detail: result.error };
+      // The user (or their AI) went on writing in them: that audio is not theirs any more.
+      if (frozenInput(this.replica.song, ids, effects) !== before) return { ok: false, error: "changed" };
+      return {
+        ok: true,
+        frozen: result.files.flatMap((f) => (f.file ? [{ id: f.id, file: f.file, seconds: f.seconds, ...(effects ? { effects: true } : {}) }] : [])),
+        silent: result.files.flatMap((f) => (f.file ? [] : [f.id])),
+      };
+    } finally {
+      this.freezing = null;
+      this.changed();
+    }
+  }
+
+  cancelFreeze(): void {
+    this.bridge.freezeCancel();
+  }
+
+  /** The tracks' instruments and every effect are in the engine, with what the song has in them. */
+  private async pluginsBack(ids: readonly string[]): Promise<boolean> {
+    const failed = () => !!this.pluginProblem && ids.some((id) => this.replica.song.tracks[id]?.plugin?.name === this.pluginProblem?.name);
+    const back = () => !this.chainsBusy && ids.every((id) => this.pluginReady(id, this.replica.song.tracks[id]?.plugin?.id ?? ""));
+    if (back()) return true;
+    for (let waited = 0; waited < PLUGINS_BACK_MS; waited += 200) {
+      await new Promise((r) => setTimeout(r, 200));
+      if (this.engineStatus.state !== "ready" || failed()) return false;
+      if (back()) {
+        // A sampler says it is there while it is still reading its samples.
+        await new Promise((r) => setTimeout(r, SAMPLES_BACK_MS));
+        return true;
+      }
+    }
+    return false;
+  }
+  private chainsBusy = 0;
+
+  /** Each track's share of the engine's work in the last playback (0 to 1); null before there is one. */
+  workShares: ReadonlyMap<string, number> | null = null;
+
+  /** A frozen track whose audio is not in the audio folder (a song from another computer): it has to be frozen again. */
+  frozenLost(track: Track): boolean {
+    return !!track.frozen && this.peaks(track.frozen.file) === null;
+  }
+
+  /** Says something at the bottom of the window (set by App's actions). */
+  onSay: (text: string) => void = () => {};
+
   /** Starts the engine (asking for its plugins does); its status comes back as it changes. */
   startEngine(): void {
     void this.bridge.enginePlugins(false);
@@ -539,9 +633,14 @@ export class AudioLayer {
     return out;
   }
 
+  /** Those whose slot plays audio: audio tracks, and frozen ones. */
+  private clipStrips(): Set<number> {
+    return new Set(this.heardTracks().filter(isAudioTrack).map((t) => this.stripOf(t)));
+  }
+
   /** The song's tracks (read for every event: not the song with a proposal, which is built each time). */
   private heardTracks(): Track[] {
-    const song = this.replica.song;
+    const song = songAsHeard(this.replica.song);
     return song.trackOrder.map((id) => song.tracks[id]!).filter(Boolean);
   }
 
@@ -586,6 +685,37 @@ export class AudioLayer {
     };
   }
 
+  /** The strips over the plugins' windows: their texts, and which parameters have a lane (docs/audio-engine.md, 3.1). */
+  private syncStripsInfo(): void {
+    if (this.engineStatus.state !== "ready" || this.leaving) return;
+    const song = this.replica.song;
+    const automated = automatedPlugins(song, (id) => this.stripOf(song.tracks[id]!));
+    const sig = `${this.engineStatus.generation}:${JSON.stringify(automated)}`;
+    if (sig === this.stripsSent) return;
+    this.stripsSent = sig;
+    this.bridge.engineStrips({ texts: { hint: this.t("stripHint"), moved: this.t("stripMoved"), automate: this.t("stripAutomate"), lane: this.t("stripLane"), all: this.t("stripAll") }, automated });
+  }
+
+  /** What a plugin of the song publishes to automate; null if the engine has not loaded it. */
+  async pluginParams(ref: PluginRef): Promise<PluginParam[] | null> {
+    if (this.engineStatus.state !== "ready") return null;
+    if ("insert" in ref) return this.bridge.engineParams({ id: ref.insert });
+    const track = this.replica.song.tracks[ref.track];
+    // A slot still loading may hold the last instrument: its parameters would be another plugin's.
+    return track?.plugin && this.pluginReady(track.id, track.plugin.id) ? this.bridge.engineParams({ slot: this.stripOf(track) }) : null;
+  }
+
+  /** The channel and lane key of a plugin parameter, as the engine's strips name it. */
+  stripTarget(who: string, index: number): { owner: string; key: string } | null {
+    const song = this.replica.song;
+    if (!who.startsWith("#")) {
+      const found = findInsert(song, who);
+      return found ? { owner: found.target, key: `fx:${who}:#${index}` } : null;
+    }
+    const track = song.trackOrder.map((id) => song.tracks[id]!).find((t) => t?.output === "plugin" && this.stripOf(t) === Number(who.slice(1)));
+    return track ? { owner: track.id, key: `inst:#${index}` } : null;
+  }
+
   /** A bus's place in the engine (-1: none). */
   busIndexOf(id: string): number {
     if (this.buses.of(id) < 0) this.syncBuses();
@@ -623,7 +753,8 @@ export class AudioLayer {
       if (was === sig || (was === undefined && chain.length === 0)) continue;
       if (chain.length === 0) this.chainsSent.delete(strip);
       else this.chainsSent.set(strip, sig);
-      void this.bridge.engineInserts(strip, chain).then((r) => {
+      this.chainsBusy++;
+      void this.bridge.engineInserts(strip, chain).finally(() => this.chainsBusy--).then((r) => {
         for (const x of chain) this.insertProblems.delete(x.id);
         for (const e of r.errors) if (e.id) this.insertProblems.set(e.id, e.error);
         if (r.errors.length) this.bridge.log({ type: "insert_problems", strip, errors: r.errors });
@@ -825,6 +956,8 @@ export class AudioLayer {
       if (this.clipsSent.get(strip) !== sig) {
         this.bridge.audioClips(strip, files);
         this.clipsRound++;
+        // The clip player takes the slot (a track just frozen had its plugin there).
+        this.engineLoaded.delete(strip);
       }
     }
     this.clipsSent = now;
@@ -914,7 +1047,7 @@ export class AudioLayer {
     if (this.engineStatus.state === "missing" || this.engineStatus.state === "starting") return;
     for (const id of this.replica.song.trackOrder) {
       const track = this.replica.song.tracks[id];
-      if (track?.output !== "plugin" || !track.plugin) continue;
+      if (track?.output !== "plugin" || !track.plugin || track.frozen) continue;
       const slot = this.stripOf(track);
       const plugin = track.plugin;
       const key = `${slot}:${plugin.id}`;
@@ -926,7 +1059,8 @@ export class AudioLayer {
         if (epoch !== this.songEpoch) return;
         this.engineLoading.delete(key);
         if (r.ok) {
-          this.engineLoaded.set(slot, plugin.id);
+          // Frozen while it loaded: its slot plays its audio now.
+          if (!this.replica.song.tracks[id]?.frozen) this.engineLoaded.set(slot, plugin.id);
           if (this.pluginProblem?.name === plugin.name) this.pluginProblem = null;
         } else if (this.engineStatus.state === "ready" && this.engineStatus.generation === generation && !/link with the engine closed|engine stopped|not running/i.test(r.error)) {
           // The plugin itself failed: not again on its own (the user can choose it again).
@@ -981,10 +1115,11 @@ export class AudioLayer {
     const p = currentProposal(this.replica.undo.proposals);
     const withIt = !!p && !p.stale && this.proposalListen === "with";
     const without = this.compare === "without" && !!this.before;
-    if (!withIt && !without) return song;
+    // A frozen track sounds as the audio track it is meanwhile (core frozen.ts).
+    if (!withIt && !without) return songAsHeard(song);
     // The same song while nothing changes (P1: the player sends the engine a new song when this
     // one changes, and the player asks every 25 ms).
-    const key = [song, p, withIt, without, this.before?.song];
+    const key = [song, song.revision, p, withIt, without, this.before?.song];
     const cached = this.heardCache;
     if (cached && cached.key.every((v, i) => Object.is(v, key[i]))) return cached.song;
     let out = song;
@@ -993,6 +1128,7 @@ export class AudioLayer {
       if (proposed) out = { ...proposed, context: song.context };
       else if (without) out = { ...this.before!.song, context: song.context };
     } else out = { ...this.before!.song, context: song.context };
+    out = songAsHeard(out);
     this.heardCache = { key, song: out };
     return out;
   }
@@ -1073,6 +1209,7 @@ export class AudioLayer {
         port: () => this.outPort(),
         delayMs: () => engine.outputLatencyMs,
         plugin: () => this.pluginStrips(),
+        clips: () => this.clipStrips(),
         engine: () => this.enginePort(),
         builtin: () => this.builtinPort(),
       });
@@ -1170,6 +1307,7 @@ export class AudioLayer {
 
   playStop(): void {
     if (this.player.playing) this.stop();
+    else if (this.freezing) this.onSay(this.t("freezeNoPlay"));
     else this.player.play(this.replica.song.context.cursor);
   }
 
@@ -1241,6 +1379,9 @@ export class AudioLayer {
     }
     const track = activeTrack(this.replica.song);
     if (!track) return;
+    if (this.freezing) return this.onSay(this.t("freezeNoPlay"));
+    // A take in it would have nowhere to go.
+    if (track.frozen) return this.onSay(this.t("frozenNoRecord", { name: track.name }));
     this.resetCompare(); // a take goes into the song as it is, so it is heard as it is
     if (this.player.playing) this.player.stop();
     const from = this.replica.song.context.cursor;
