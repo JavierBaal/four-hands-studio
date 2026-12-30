@@ -1180,7 +1180,7 @@ export const TOOLS: readonly ToolDefinition[] = [
       "Looks in the user's own sample folders (Sounds › Samples), whatever the brand: loops and one-shots with their tempo, key, length and whole path. Those that go best with the song at the cursor come first: least stretching (counting half and double tempo) and least transposition. " +
       "What is not in the file's name was worked out by listening ('~') and can be wrong. You cannot hear them: go by name, folder, tempo and key, let the user hear the candidates (preview_sample) and let them choose.",
     inputSchema: {
-      search: z.string().max(200).optional().describe("Words of the name or its folders, all of them: 'dark pad', 'kick'. Sample packs are usually named in English"),
+      search: z.string().max(200).optional().describe("Words of the name, its folders or its tags, all of them: 'dark pad', 'kick', 'cinematic strings'. Sample packs are usually named in English"),
       kind: z.enum(["loops", "one_shots", "favourites"]).optional(),
       key: z.string().optional().describe("'song' (the same notes as the song's key), or a key: 'F# minor'"),
       tempo: z.string().optional().describe("'song' (near the song's, or its half or double), or BPM: '120', '118-124'"),

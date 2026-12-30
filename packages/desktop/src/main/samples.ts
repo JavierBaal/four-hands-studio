@@ -6,7 +6,8 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { LISTEN_MAX_SECONDS, type Sample, type SampleFacts, type SamplesChange, type SamplesState, describeSample, worthListening } from "../shared/samples.js";
+import { type AcidFacts, type KnownSample, LISTEN_MAX_SECONDS, type Sample, type SampleFacts, type SamplesChange, type SamplesState, describeSample, worthListening } from "../shared/samples.js";
+import { packPath } from "./splice.js";
 import { isAudioPath } from "./audio-library.js";
 
 interface Kept extends SampleFacts {
@@ -19,6 +20,8 @@ export interface SamplesOptions {
   file: string;
   folders: () => string[];
   stars: () => string[];
+  /** What Splice's app says of its samples, by `packPath`; asked only when a folder has some. */
+  splice?: () => Promise<Map<string, KnownSample>>;
   /** Length, waveform and, with `listen`, beat and notes of any audio file. */
   hear: (file: string, listen: boolean) => Promise<SampleFacts>;
   /** While true, only the files in sight are listened to (the song plays, an export). */
@@ -30,31 +33,52 @@ export interface SamplesOptions {
   saveMs?: number;
 }
 
-/** The length of a WAV, from its header; undefined for anything else. */
-export async function wavSeconds(file: string): Promise<number | undefined> {
-  if (path.extname(file).toLowerCase() !== ".wav") return undefined;
+/** What a WAV says of itself without reading its audio: its length and its "acid" chunk. */
+export interface WavSays {
+  seconds?: number;
+  acid: AcidFacts | null;
+}
+
+/** The "acid" chunk: flags, root note, beats, tempo. Many programs leave a 120 nobody wrote, so the beats have to last what the file does. */
+export function readAcid(b: Buffer, seconds: number): AcidFacts | null {
+  if (b.length < 24) return null;
+  const flags = b.readUInt32LE(0);
+  const beats = b.readUInt32LE(12);
+  const bpm = b.readFloatLE(20);
+  const right = beats > 0 && bpm >= 40 && bpm <= 300 && Math.abs((beats * 60) / bpm / seconds - 1) < 0.02;
+  const out: AcidFacts = { ...(right && !(flags & 1) ? { loop: true as const } : {}), ...(right ? { bpm } : {}), ...(flags & 2 ? { tonic: b.readUInt16LE(4) % 12 } : {}) };
+  return Object.keys(out).length ? out : null;
+}
+
+export async function wavSays(file: string): Promise<WavSays> {
+  const nothing: WavSays = { acid: null };
+  if (path.extname(file).toLowerCase() !== ".wav") return nothing;
   let handle: fs.promises.FileHandle | undefined;
   try {
     handle = await fs.promises.open(file, "r");
     const { size } = await handle.stat();
     const head = Buffer.alloc(24);
     await handle.read(head, 0, 12, 0);
-    if (head.toString("latin1", 0, 4) !== "RIFF" || head.toString("latin1", 8, 12) !== "WAVE") return undefined;
+    if (head.toString("latin1", 0, 4) !== "RIFF" || head.toString("latin1", 8, 12) !== "WAVE") return nothing;
     let bytesPerSecond = 0;
+    let seconds: number | undefined;
+    let acid: Buffer | undefined;
     for (let at = 12, chunks = 0; at + 8 <= size && chunks < 64; chunks++) {
       await handle.read(head, 0, 24, at);
       const id = head.toString("latin1", 0, 4);
       const length = head.readUInt32LE(4);
       if (id === "fmt ") bytesPerSecond = head.readUInt32LE(16);
-      if (id === "data") return bytesPerSecond > 0 ? Math.min(length, size - at - 8) / bytesPerSecond : undefined;
+      if (id === "data" && bytesPerSecond > 0) seconds = Math.min(length, size - at - 8) / bytesPerSecond;
+      if (id === "acid" && length >= 24) await handle.read((acid = Buffer.alloc(24)), 0, 24, at + 8);
       at += 8 + length + (length & 1);
     }
+    return seconds === undefined ? nothing : { seconds, acid: acid ? readAcid(acid, seconds) : null };
   } catch {
     // Unreadable now: it is said when it is listened to.
   } finally {
     await handle?.close().catch(() => {});
   }
-  return undefined;
+  return nothing;
 }
 
 /** How many headers are read at once. */
@@ -64,6 +88,8 @@ export class SampleIndex {
   private kept = new Map<string, Kept>();
   private samples = new Map<string, Sample>();
   private folderState: SamplesState["folders"] = [];
+  private splice = new Map<string, KnownSample>();
+  private spliceRead: number | null = null;
   private scanning = false;
   private scan = 0;
   private started = false;
@@ -127,6 +153,13 @@ export class SampleIndex {
       let count = 0;
       for await (const file of this.walk(folder, mine)) {
         if (found.has(file)) continue;
+        if (this.spliceRead !== mine && this.options.splice && packPath(file)) {
+          this.spliceRead = mine;
+          this.splice = await this.options.splice().catch((error: Error) => {
+            this.options.log?.({ type: "splice_unread", error: error.message });
+            return new Map();
+          });
+        }
         found.set(file, this.describe(file, folder));
         count++;
       }
@@ -144,9 +177,9 @@ export class SampleIndex {
     if (mine !== this.scan) return;
     this.scanning = false;
     this.failed.clear();
-    this.queue = [...this.samples.values()].filter((s) => worthListening(s) && this.kept.get(s.id)?.tempo === undefined).map((s) => s.id);
+    this.queue = [...this.samples.values()].filter((s) => worthListening(s, this.known(s.id)) && this.kept.get(s.id)?.tempo === undefined).map((s) => s.id);
     this.of = this.queue.length;
-    this.options.log?.({ type: "samples_scanned", ms: Date.now() - began, folders: folders.map((f) => ({ count: f.count, ...(f.missing ? { missing: true } : {}) })), files: found.size, toHear: this.of });
+    this.options.log?.({ type: "samples_scanned", ms: Date.now() - began, folders: folders.map((f) => ({ count: f.count, ...(f.missing ? { missing: true } : {}) })), files: found.size, splice: [...found.keys()].filter((f) => this.known(f)).length, toHear: this.of });
     this.tell(true);
     void this.work();
   }
@@ -167,9 +200,14 @@ export class SampleIndex {
     }
   }
 
+  private known(file: string): KnownSample | undefined {
+    const at = this.splice.size ? packPath(file) : null;
+    return at ? this.splice.get(at) : undefined;
+  }
+
   private describe(file: string, folder: string): Sample {
     const dir = path.relative(folder, path.dirname(file));
-    return describeSample(file, folder, dir, path.basename(file, path.extname(file)), this.kept.get(file) ?? {});
+    return describeSample(file, folder, dir, path.basename(file, path.extname(file)), this.kept.get(file) ?? {}, this.known(file));
   }
 
   /** Lengths, and what changed since it was listened to. */
@@ -181,9 +219,11 @@ export class SampleIndex {
         const st = await fs.promises.stat(file).catch(() => null);
         if (!st) continue;
         const kept = this.kept.get(file);
-        if (kept && kept.size === st.size && Math.abs(kept.mtime - st.mtimeMs) < 2) continue;
-        const seconds = await wavSeconds(file);
-        this.kept.set(file, { size: st.size, mtime: st.mtimeMs, ...(seconds === undefined ? {} : { seconds }) });
+        const same = kept && kept.size === st.size && Math.abs(kept.mtime - st.mtimeMs) < 2;
+        if (same && kept.acid !== undefined) continue;
+        const says = await wavSays(file);
+        // Listened to before the "acid" chunk was read: what was heard still holds.
+        this.kept.set(file, { ...(same ? kept : {}), size: st.size, mtime: st.mtimeMs, ...says });
         this.update(file);
       }
     };
@@ -209,7 +249,7 @@ export class SampleIndex {
   /** What is known of one file, listened to now if it was not (to hear it, or for the AI). */
   async know(id: string): Promise<Sample | undefined> {
     const s = this.samples.get(id);
-    if (s && (s.seconds === undefined || (worthListening(s) && this.kept.get(id)?.tempo === undefined)) && !this.failed.has(id)) await this.hear(id);
+    if (s && (s.seconds === undefined || (worthListening(s, this.known(id)) && this.kept.get(id)?.tempo === undefined)) && !this.failed.has(id)) await this.hear(id);
     return this.samples.get(id);
   }
 
@@ -220,7 +260,7 @@ export class SampleIndex {
       const st = await fs.promises.stat(id);
       const listen = (s.seconds ?? 0) <= LISTEN_MAX_SECONDS;
       const facts = await this.options.hear(id, listen);
-      this.kept.set(id, { size: st.size, mtime: st.mtimeMs, ...facts, ...(facts.tempo === undefined ? { tempo: null } : {}), ...(facts.notes === undefined ? { notes: null } : {}) });
+      this.kept.set(id, { ...this.kept.get(id), size: st.size, mtime: st.mtimeMs, ...facts, ...(facts.tempo === undefined ? { tempo: null } : {}), ...(facts.notes === undefined ? { notes: null } : {}) });
       this.update(id);
     } catch (error) {
       this.failed.add(id);

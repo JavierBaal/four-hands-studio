@@ -96,11 +96,16 @@ function tonicOf(letter: number, accidental: string | undefined): number {
   return (letter + by + 12) % 12;
 }
 
+/** Major or minor, for a file that only says its tonic. */
+export function modeHeard(tonic: number, notes: HeardNotes | null): KeySignature["mode"] {
+  return notes && notes.tonal >= TONAL ? keysLike(notes.chroma).find((k) => k.tonic === tonic)!.key.mode : "major";
+}
+
 export function fileKey(name: string, notes: HeardNotes | null, said?: KeySignature): FileKey | null {
   if (said) return { key: said, from: "user" };
   const named = keyInName(name);
   if (named) {
-    const mode = named.mode ?? (notes && notes.tonal >= TONAL ? keysLike(notes.chroma).find((k) => k.tonic === named.tonic)!.key.mode : "major");
+    const mode = named.mode ?? modeHeard(named.tonic, notes);
     return { key: keyOf(named.tonic, mode), from: "name" };
   }
   const key = heardKey(notes);

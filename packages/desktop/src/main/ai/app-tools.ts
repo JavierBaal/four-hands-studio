@@ -520,6 +520,7 @@ export function appTools(kit: DeskKit): Record<string, Tool> {
       s.bpm === undefined ? (s.loop ? "tempo unknown" : null) : `${heard(s.bpmFrom)}${round(s.bpm)} BPM${s.loop && f.times !== 1 ? ` (as ${round(s.bpm * f.times)})` : ""}`,
       s.key ? `${heard(s.keyFrom)}${keyText(s.key)}${f.shift ? ` (${f.shift > 0 ? "+" : ""}${f.shift} to the song's)` : ""}` : "key unknown",
       s.seconds === undefined ? null : `${round(s.seconds)} s`,
+      s.tags?.length ? s.tags.join(", ") : null,
       s.id,
     ].filter(Boolean).join(" · ");
   };

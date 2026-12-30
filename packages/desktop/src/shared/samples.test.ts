@@ -19,6 +19,24 @@ describe("what a sample is", () => {
     expect(made("Deep Kick 07", "", { seconds: 0.5 }).loop).toBe(false);
   });
 
+  it("reads the names of the packs: the tempo of a loop with a tail, by its folder, and a note on its own", () => {
+    expect(made("SS_FW_128_synth_loop_name_F#m", "", { seconds: 9.1 })).toMatchObject({ bpm: 128, keyFrom: "name" });
+    expect(made("ahe_syn120_tube_loop", "", { seconds: 9.1 }).bpm).toBe(120);
+    expect(made("079_AT_Drum_loop_Full_128", "", { seconds: 7.9 }).bpm).toBe(128);
+    expect(made("Lead_Dry", "Pack/Kit_15_128bpm_Gm/Loops", { seconds: 9.1 }).bpm).toBe(128);
+    expect(made("Kick 101", "One Shots", { seconds: 0.4 }).bpm).toBeUndefined();
+    const note = made("Bpm127_Loop_Staged_Bass_E_PL_01", "", { seconds: 9 });
+    expect(note).toMatchObject({ keyFrom: "heard" }); // the note is written; major or minor, not
+    expect(worthListening(note)).toBe(true);
+  });
+
+  it("puts what its library says before its name, and the file's own tempo after it", () => {
+    const known = { loop: true, bpm: 140, tonic: 9, mode: "minor" as const, tags: ["dark"] };
+    expect(describeSample("x", "/s", "One Shots", "Box_loop_105_C", { seconds: 8 }, known)).toMatchObject({ loop: true, bpm: 140, key: { fifths: 0, mode: "minor" }, tags: ["dark"] });
+    expect(made("Pad", "", { seconds: 8, acid: { loop: true, bpm: 120 }, tempo: { bpm: 90, loop: true } })).toMatchObject({ bpm: 120, bpmFrom: "name" });
+    expect(made("Pad loop 100bpm", "", { seconds: 8, acid: { bpm: 120 } }).bpm).toBe(100);
+  });
+
   it("listens only to what the name does not say, and never to a whole recording", () => {
     expect(worthListening(made("Loop_120_Am", "", { seconds: 8 }))).toBe(false);
     expect(worthListening(made("Loop_120", "", { seconds: 8 }))).toBe(true);

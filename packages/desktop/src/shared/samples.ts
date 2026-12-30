@@ -4,7 +4,8 @@
  * and goes in. Pure: the main process reads the folders (main/samples.ts), the window shows them.
  */
 import { CLIP_BPM_MAX, CLIP_BPM_MIN, type ClipFile, type KeySignature, keyShift } from "@fourhands/core";
-import { type HeardNotes, fileKey, keyInName } from "./clip-key.js";
+import { type HeardNotes, heardKey, keyOf, modeHeard } from "./clip-key.js";
+import { keyInPack, tempoInPack } from "./pack-names.js";
 import { tempoInName } from "./clip-fit.js";
 
 export interface Sample {
@@ -17,11 +18,14 @@ export interface Sample {
   /** Absent until its header is read. */
   seconds?: number;
   bpm?: number;
+  /** Written (by its library's app, in the name, the folder or the file) or heard. */
   bpmFrom?: "name" | "heard";
   key?: KeySignature;
   keyFrom?: "name" | "heard";
   /** Played once (a hit), or a loop. */
   loop: boolean;
+  /** What its library's app says it is: "cinematic", "strings". */
+  tags?: string[];
   /** Its waveform, `SHAPE_POINTS` levels in base64, once it has been drawn. */
   shape?: string;
 }
@@ -54,6 +58,21 @@ export interface SampleFacts {
   tempo?: { bpm: number; loop: boolean } | null | undefined;
   notes?: HeardNotes | null | undefined;
   shape?: string | undefined;
+  /** What the file itself says (the "acid" chunk of a WAV); null, nothing; absent, not looked at. */
+  acid?: AcidFacts | null | undefined;
+}
+export interface AcidFacts {
+  loop?: true;
+  bpm?: number;
+  tonic?: number;
+}
+/** What the app of a sample library says of one (main/splice.ts). */
+export interface KnownSample {
+  loop: boolean;
+  bpm?: number;
+  tonic?: number;
+  mode?: KeySignature["mode"] | null;
+  tags: string[];
 }
 
 export const SHAPE_POINTS = 96;
@@ -65,16 +84,17 @@ const ONCE = /one[\s_-]?shots?|(?<!\p{L})(single[\s_-]?)?(shots|hits)(?!\p{L})/i
 const HIT = /(?<!\p{L})(kicks?|snares?|claps?|hits?|stabs?|impacts?)(?!\p{L})/iu;
 const LOOP = /(?<!\p{L})loops?(?!\p{L})/iu;
 
-/** What a file is, from its name, where it is and what was heard in it. The name wins. */
-export function describeSample(id: string, folder: string, dir: string, name: string, facts: SampleFacts = {}): Sample {
-  const { seconds, tempo, notes, shape } = facts;
-  const named = tempoInName(name, seconds);
+/** What a file is, from what its library's app says of it, its name, where it is, itself and what was heard in it, in that order. */
+export function describeSample(id: string, folder: string, dir: string, name: string, facts: SampleFacts = {}, known?: KnownSample): Sample {
+  const { seconds, tempo, notes, shape, acid } = facts;
   // The name first, then the nearest folder that says it: "Drums/Loops/Kick 125" is a loop.
   const outright = [name, ...dir.split(/[\\/]/).reverse()].map((x) => (LOOP.test(x) ? true : ONCE.test(x) ? false : undefined)).find((x) => x !== undefined);
-  const saysLoop = outright ?? (named !== null && (seconds ?? 0) > 1 ? true : HIT.test(name) || HIT.test(dir) ? false : undefined);
-  const loop = saysLoop ?? (named !== null ? seconds === undefined || seconds > 1 : !!tempo?.loop && (seconds ?? 0) > 1.5);
-  const key = fileKey(name, notes ?? null);
-  const bpm = named ?? (loop ? tempo?.bpm : undefined);
+  const strict = tempoInName(name, seconds);
+  const says = known?.loop ?? outright ?? (acid?.loop || (strict !== null && (seconds ?? 0) > 1) ? true : HIT.test(name) || HIT.test(dir) ? false : undefined);
+  const loop = says ?? (strict !== null ? seconds === undefined || seconds > 1 : !!tempo?.loop && (seconds ?? 0) > 1.5);
+  const written = known?.bpm ?? (loop ? tempoInPack(name, dir, seconds) : strict) ?? (loop ? acid?.bpm : undefined);
+  const bpm = written ?? (loop ? tempo?.bpm : undefined);
+  const key = keyOfSample(name, facts, known);
   return {
     id,
     name,
@@ -82,15 +102,31 @@ export function describeSample(id: string, folder: string, dir: string, name: st
     dir,
     loop,
     ...(seconds === undefined ? {} : { seconds }),
-    ...(bpm === undefined ? {} : { bpm: Math.round(bpm * 100) / 100, bpmFrom: named !== null ? ("name" as const) : ("heard" as const) }),
-    ...(key ? { key: key.key, keyFrom: key.from === "name" ? ("name" as const) : ("heard" as const) } : {}),
+    ...(bpm === undefined || bpm === null ? {} : { bpm: Math.round(bpm * 100) / 100, bpmFrom: written === undefined || written === null ? ("heard" as const) : ("name" as const) }),
+    ...(key ? { key: key.key, keyFrom: key.from } : {}),
+    ...(known?.tags.length ? { tags: known.tags } : {}),
     ...(shape ? { shape } : {}),
   };
 }
 
-/** Whether listening to it would say something its name does not. */
-export function worthListening(s: Sample): boolean {
-  return (s.seconds ?? 0) <= LISTEN_MAX_SECONDS && ((s.loop && s.bpm === undefined) || !keyInName(s.name));
+/** Written, or heard: also when only the note is written and whether it is major or minor was heard. */
+function keyOfSample(name: string, { notes, acid }: SampleFacts, known?: KnownSample): { key: KeySignature; from: "name" | "heard" } | null {
+  const named = keyInPack(name);
+  // Splice may know only the note, and the name the rest.
+  const said = known?.tonic === undefined ? named : { tonic: known.tonic, mode: known.mode ?? (named?.tonic === known.tonic ? named.mode : null) };
+  const tonic = said?.tonic ?? (known ? undefined : acid?.tonic);
+  if (tonic !== undefined) return said?.mode ? { key: keyOf(tonic, said.mode), from: "name" } : { key: keyOf(tonic, modeHeard(tonic, notes ?? null)), from: "heard" };
+  // Its library's app says it has no key: drums, effects.
+  if (known) return null;
+  const heard = heardKey(notes ?? null);
+  return heard && { key: heard, from: "heard" };
+}
+
+/** Whether listening to it would say something that is not written. */
+export function worthListening(s: Sample, known?: KnownSample): boolean {
+  if ((s.seconds ?? 0) > LISTEN_MAX_SECONDS) return false;
+  if (s.loop && s.bpm === undefined) return true;
+  return s.keyFrom !== "name" && (!known || known.tonic !== undefined);
 }
 
 /** The song where the sample would go. */
@@ -143,7 +179,7 @@ export function filterSamples(all: readonly Sample[], f: SampleFilter, stars: Re
       if (f.tempo === "song" ? Math.abs(Math.log2((s.bpm * nearestTimes(s.bpm, song.bpm)) / song.bpm)) > 0.111 : s.bpm < f.tempo[0] || s.bpm >= f.tempo[1]) return false;
     }
     if (!words.length) return true;
-    const text = plain(`${s.dir} ${s.name}`);
+    const text = plain(`${s.dir} ${s.name} ${s.tags?.join(" ") ?? ""}`);
     return words.every((w) => text.includes(w));
   });
   const byName = (a: Sample, b: Sample) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);

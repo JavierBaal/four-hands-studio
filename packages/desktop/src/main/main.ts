@@ -24,6 +24,7 @@ import { PluginWatch } from "./plugin-watch.js";
 import { InsertChains, type ChainLink } from "./insert-chains.js";
 import { LoadedPlugins } from "./loaded-plugins.js";
 import { type PluginStates, type Song, ai, allInserts, runCommands } from "@fourhands/core";
+import { readSplice, spliceFiles } from "./splice.js";
 import { SampleIndex } from "./samples.js";
 import type { PreviewRequest, SampleFacts } from "../shared/samples.js";
 import type { AppControl, AskWindow, WindowAskKind } from "../shared/ai-control.js";
@@ -1320,6 +1321,7 @@ const sampleIndex = () =>
     folders: () => readSettings().sampleFolders ?? [],
     stars: () => readSettings().sampleStars ?? [],
     hear: hearSample,
+    splice: () => readSplice(spliceFiles(), path.join(dataDir(), "temp")),
     busy: () => enginePlaying || rendering(),
     onChange: (change) => win?.webContents.send(CH.samplesChanged, change),
     log: appendLog,

@@ -3,7 +3,8 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import type { SampleFacts, SamplesChange } from "../shared/samples.js";
-import { SampleIndex, wavSeconds } from "./samples.js";
+import { readSplice } from "./splice.js";
+import { SampleIndex, readAcid, wavSays } from "./samples.js";
 
 let root: string;
 let folders: string[];
@@ -121,8 +122,56 @@ it("tells the window what changed", async () => {
 });
 
 it("reads the length of a WAV from its header, and nothing from a broken one", async () => {
-  expect(await wavSeconds(put("A/x.wav", 2.5))).toBeCloseTo(2.5);
+  expect((await wavSays(put("A/x.wav", 2.5))).seconds).toBeCloseTo(2.5);
   const bad = path.join(root, "bad.wav");
   fs.writeFileSync(bad, "RIFF");
-  expect(await wavSeconds(bad)).toBeUndefined();
+  expect(await wavSays(bad)).toEqual({ acid: null });
+});
+
+it("takes a WAV's own tempo only when its beats last what the file does", () => {
+  const acid = (flags: number, root: number, beats: number, bpm: number) => {
+    const b = Buffer.alloc(24);
+    b.writeUInt32LE(flags, 0), b.writeUInt16LE(root, 4), b.writeUInt32LE(beats, 12), b.writeFloatLE(bpm, 20);
+    return b;
+  };
+  expect(readAcid(acid(2, 57, 16, 140), (16 * 60) / 140)).toEqual({ loop: true, bpm: 140, tonic: 9 });
+  expect(readAcid(acid(0, 60, 4, 120), 10)).toBeNull(); // the 120 nobody wrote
+});
+
+it("reads what Splice's app says of its samples, wherever the library was moved, and leaves its file alone", async () => {
+  const users = path.join(root, "users", "yo");
+  fs.mkdirSync(users, { recursive: true });
+  const file = path.join(users, "sounds.db");
+  const { DatabaseSync } = process.getBuiltinModule("node:sqlite");
+  const db = new DatabaseSync(file);
+  db.exec("CREATE TABLE samples (local_path TEXT, bpm INTEGER, audio_key TEXT, chord_type TEXT, sample_type TEXT, tags TEXT)");
+  const add = db.prepare("INSERT INTO samples VALUES (?, ?, ?, ?, ?, ?)");
+  add.run("H:\\SPLICE\\Samples\\packs\\Pack\\Sello\\Uno.wav", 97, "f#", "minor", "loop", "strings,cinematic");
+  add.run("H:\\SPLICE\\Samples\\packs\\Pack\\Sello\\Dos.wav", null, null, null, "oneshot", "drums");
+  db.close();
+  const before = fs.readFileSync(file);
+  put("A/Samples/packs/Pack/Sello/Uno.wav");
+  put("A/Samples/packs/Pack/Sello/Dos.wav");
+  put("A/otro.wav");
+  const i = new SampleIndex({ file: path.join(root, "s.json"), folders: () => folders, stars: () => [], hear: async (f) => (heard.push(path.basename(f)), { seconds: 4 }), splice: () => readSplice([file], path.join(root, "temp")), onChange: () => {}, tellMs: 1 });
+  made.push(i);
+  await i.start();
+  const of = (n: string) => i.all().samples.find((s) => s.name === n);
+  expect(of("Uno")).toMatchObject({ loop: true, bpm: 97, bpmFrom: "name", keyFrom: "name", key: { mode: "minor" }, tags: ["strings", "cinematic"] });
+  expect(of("Dos")).toMatchObject({ loop: false, tags: ["drums"] });
+  await until(() => heard.length === 1 && i.state().pending === 0);
+  expect(heard).toEqual(["otro.wav"]); // nothing to find out of the other two
+  expect(fs.readFileSync(file).equals(before)).toBe(true);
+  expect(fs.readdirSync(users)).toEqual(["sounds.db"]);
+  expect(fs.readdirSync(path.join(root, "temp"))).toEqual([]);
+});
+
+it("goes on without Splice when its file is not as expected", async () => {
+  const file = path.join(root, "sounds.db");
+  fs.writeFileSync(file, "no es una base de datos");
+  put("A/Samples/packs/P/x_120_Am_loop.wav");
+  const i = new SampleIndex({ file: path.join(root, "s.json"), folders: () => folders, stars: () => [], hear: async () => ({}), splice: () => readSplice([file], path.join(root, "temp")), onChange: () => {}, tellMs: 1 });
+  made.push(i);
+  await i.start();
+  expect(i.all().samples).toMatchObject([{ bpm: 120, loop: true }]);
 });
